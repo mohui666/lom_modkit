@@ -518,6 +518,12 @@ fn fields_in_context(node: &Value, parallel_action: bool) -> Result<&str> {
             );
         }
     }
+    if ntype == "dim" {
+        ensure!(
+            (node["all"] == true) != has(node, "character"),
+            "压暗需选择单个人物（character）或所有已登场人物（all=true）"
+        );
+    }
     if ntype == "free_trigger" {
         int_field(node, "when_affinity_min", i32::MIN as i64, i32::MAX as i64)?;
     }
@@ -587,7 +593,44 @@ fn talents(node: &Value, field: &str, catalog: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn uses_combat_rounds(node: &Value) -> bool {
+    node["type"] == "combat"
+        && (node.get("round_limit").is_some() || !array(&node["round_dialogues"]).is_empty())
+}
+
+pub(crate) fn combat_round_script(node: &Value) -> Result<Option<String>> {
+    if !uses_combat_rounds(node) {
+        return Ok(None);
+    }
+    let payload = serde_json::to_string(&json!({
+        "limit": node["round_limit"].as_i64().unwrap_or(0),
+        "dialogues": array(&node["round_dialogues"]),
+    }))?;
+    ensure!(payload.len() <= 64 * 1024, "回合对白合计超过 64 KiB");
+    Ok(Some(payload))
+}
+
 fn combat(n: &Value, catalog: &Value) -> Result<()> {
+    int_field(n, "round_limit", 1, i32::MAX as i64)?;
+    let limit = n["round_limit"].as_i64().unwrap_or(i32::MAX as i64);
+    for (index, row) in array(&n["round_dialogues"]).iter().enumerate() {
+        let label = format!("第 {} 条回合对白", index + 1);
+        allowed(row, &["round", "speaker", "text"], &label)?;
+        ensure!(
+            int_range(&row["round"], 1, i32::MAX as i64),
+            "{label}的 round 必须是正整数"
+        );
+        ensure!(
+            row["round"].as_i64().unwrap() <= limit,
+            "{label}晚于结束回合 {limit}"
+        );
+        ensure!(
+            matches!(row["speaker"].as_str(), Some("player" | "enemy")),
+            "{label}的 speaker 必须是 player 或 enemy"
+        );
+        ensure!(nonblank(&row["text"]), "{label}的台词不能为空");
+    }
+    combat_round_script(n)?;
     for field in [
         "player_supports",
         "enemy_supports",

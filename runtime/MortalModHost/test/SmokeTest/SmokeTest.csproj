@@ -85,6 +85,7 @@
     <Compile Include="..\..\src\ProvenanceWatermarkProtocol.cs" />
     <Compile Include="..\..\src\ProvenanceWatermarkCodec.cs" />
     <Compile Include="..\..\src\GameplaySession.cs" />
+    <Compile Include="..\..\src\CombatRoundScript.cs" />
     <Compile Include="..\..\src\CharacterDimmingState.cs" />
     <Compile Include="..\..\src\CharacterRotationRuntime.cs" />
     <Compile Include="..\..\src\CharacterMovementRuntime.cs" />

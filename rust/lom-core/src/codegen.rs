@@ -1195,16 +1195,23 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
         }
         "dim" => {
             let dim = b(node, "dimmed", false);
-            if !user && !ctx.preloaded {
-                out.push(load(&c));
-            }
-            out.push(if matches!(s(node, "mode"), "until_dialogue" | "auto") {
-                format!("\tmod_char_dim_mode({c}, {dim}, {})", q(node, "mode"))
-            } else if ctx.previous_visual_calls && !user {
-                format!("\tstage.SetDimmed(characters.Get({c}), {dim})")
+            if node["all"] == true {
+                out.push(call(
+                    "mod_char_dim_all",
+                    &[dim.to_string(), qd(node, "mode", "manual")],
+                ));
             } else {
-                format!("\tmod_char_dim({c}, {dim})")
-            });
+                if !user && !ctx.preloaded {
+                    out.push(load(&c));
+                }
+                out.push(if matches!(s(node, "mode"), "until_dialogue" | "auto") {
+                    format!("\tmod_char_dim_mode({c}, {dim}, {})", q(node, "mode"))
+                } else if ctx.previous_visual_calls && !user {
+                    format!("\tstage.SetDimmed(characters.Get({c}), {dim})")
+                } else {
+                    format!("\tmod_char_dim({c}, {dim})")
+                });
+            }
         }
         "message" => out.push(call("mainui.DisplayMessageText", &[q(node, "text")])),
         "dayenv" => out.push(call(
@@ -1453,10 +1460,11 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                     q(node, "lose"),
                 ],
             ));
-            out.push(call(
-                "mod_gameplay_configure",
-                &[lua_str(kind), lua_str(&encoded)],
-            ));
+            let mut args = vec![lua_str(kind), lua_str(&encoded)];
+            if let Some(rounds) = crate::validate::combat_round_script(node)? {
+                args.push(lua_str(&rounds));
+            }
+            out.push(call("mod_gameplay_configure", &args));
             out.extend([
                 "\tmod_stop_voice()".into(),
                 "\tmod_hide_all()".into(),

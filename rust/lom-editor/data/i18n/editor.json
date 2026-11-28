@@ -1913,12 +1913,63 @@
   "editor.form.dimmed": {
     "chs": "压暗", "cht": "壓暗", "en": "Dim", "ja": "暗くする", "ko": "어둡게"
   },
+  "editor.combat.round_settings": {
+    "chs": "回合对白与结束", "cht": "回合對白與結束", "en": "Round dialogue and ending", "ja": "回合の台詞と決着", "ko": "라운드 대사와 종료"
+  },
+  "editor.combat.round_limit": {
+    "chs": "指定回合结束后走胜利分支", "cht": "指定回合結束後走勝利分支", "en": "Win after round", "ja": "指定回合の終了後に勝利", "ko": "지정 라운드가 끝나면 승리"
+  },
+  "editor.combat.round_dialogue_hint": {
+    "chs": "每条对白在对应回合结算后播放。同回合按列表顺序播放。",
+    "cht": "每條對白在對應回合結算後播放。同回合按列表順序播放。",
+    "en": "Dialogue plays after the round resolves. Lines in the same round play in list order.",
+    "ja": "各回合の終了後に台詞が表示されます。同じ回合では一覧の順に再生されます。",
+    "ko": "해당 라운드가 끝나면 대사가 나옵니다. 같은 라운드에서는 목록 순서로 재생됩니다."
+  },
+  "editor.combat.dialogue_round": {
+    "chs": "回合", "cht": "回合", "en": "Round", "ja": "回合", "ko": "라운드"
+  },
+  "editor.combat.dialogue_player": {
+    "chs": "赵活", "cht": "趙活", "en": "Zhao Huo", "ja": "趙活", "ko": "조활"
+  },
+  "editor.combat.dialogue_enemy": {
+    "chs": "对手", "cht": "對手", "en": "Opponent", "ja": "対戦相手", "ko": "상대"
+  },
+  "editor.combat.dialogue_text": {
+    "chs": "输入台词", "cht": "輸入台詞", "en": "Dialogue text", "ja": "台詞を入力", "ko": "대사 입력"
+  },
+  "editor.combat.add_round_dialogue": {
+    "chs": "添加回合对白", "cht": "新增回合對白", "en": "Add round dialogue", "ja": "回合の台詞を追加", "ko": "라운드 대사 추가"
+  },
+  "editor.form.dim_single": {
+    "chs": "指定人物", "cht": "指定人物", "en": "Single character", "ja": "人物を指定", "ko": "인물 지정"
+  },
+  "editor.form.dim_all_bright": {
+    "chs": "人物全亮", "cht": "人物全亮", "en": "Brighten all", "ja": "全員を明るく", "ko": "모두 밝게"
+  },
+  "editor.form.dim_all_dark": {
+    "chs": "人物全暗", "cht": "人物全暗", "en": "Dim all", "ja": "全員を暗く", "ko": "모두 어둡게"
+  },
+  "editor.form.dim_all_auto": {
+    "chs": "所有已登场人物恢复自动明暗",
+    "cht": "所有已登場人物恢復自動明暗",
+    "en": "Restore automatic dimming for all onstage characters",
+    "ja": "登場中の全員を自動調光に戻す",
+    "ko": "무대에 있는 모든 인물을 자동 밝기로 복원"
+  },
+  "editor.form.dim_all_hint": {
+    "chs": "作用于播放到这一步时所有已登场的人物。",
+    "cht": "作用於播放到這一步時所有已登場的人物。",
+    "en": "Affects every character onstage when this step plays.",
+    "ja": "このステップの再生時に登場している全員に適用します。",
+    "ko": "이 단계가 재생될 때 무대에 있는 모든 인물에 적용됩니다."
+  },
   "editor.form.dimming_hint": {
-    "chs": "“保持明亮”会让所选人物变亮；让两人一起亮起时，分别为两人设置此状态。生效时长由“生效方式”决定。",
-    "cht": "「保持明亮」會讓所選人物變亮；讓兩人一起亮起時，分別為兩人設定此狀態。生效時長由「生效方式」決定。",
-    "en": "Keep bright lights up the selected character. Apply it to each character to light both together. The duration is controlled by the effect mode.",
-    "ja": "「明るさを保つ」は選んだ人物を明るくします。二人を同時に明るくするには、それぞれに設定してください。持続時間は適用方法で決まります。",
-    "ko": "밝게 유지는 선택한 인물을 밝게 만듭니다. 두 인물을 함께 밝게 하려면 각각 설정하세요. 지속 시간은 적용 방식에 따릅니다."
+    "chs": "“保持明亮”会让所选人物变亮，生效时长由“生效方式”决定。",
+    "cht": "「保持明亮」會讓所選人物變亮，生效時長由「生效方式」決定。",
+    "en": "Keep bright lights up the selected character for the chosen effect mode.",
+    "ja": "「明るさを保つ」は選んだ人物を明るくします。持続時間は適用方法で決まります。",
+    "ko": "밝게 유지는 선택한 인물을 밝게 만듭니다. 지속 시간은 적용 방식에 따릅니다."
   },
   "editor.preview.bubble_dimmed": {
     "chs": "{character} 仍处于压暗状态，气泡播放时会隐藏。请先设为“保持明亮”，或在前一步换表情中选择“变亮”。编辑时的临时高亮仅供调整，不会写入作品。",

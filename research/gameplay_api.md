@@ -550,3 +550,13 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 ## 2026-11-16 游戏内 MOD 工坊样式
 
 实时只读核对当前安装 `UnityEngine.IMGUIModule.dll` 的 `GUI.Window`、`GUI.matrix`、`GUIUtility.ScaleAroundPivot(Vector2,Vector2)` 及 `GUIStyle` 的字体、边距、边框与状态背景；当前 `UnityEngine.TextRenderingModule.dll` 提供 `Font.CreateDynamicFontFromOSFont(string[],int)`。Host 克隆自己的 GUISkin，创建自己的动态字体与小纹理，退出时销毁；不修改游戏皮肤、字体资产和剧情文本的字号。窗口用统一逻辑坐标随分辨率缩放，退出绘制后恢复原 GUI.skin／matrix。菜单遮挡沿用已有的独立透明 UGUI 射线接收层，菜单打开时覆盖画面，关闭后撤去。任务列表只绘制可见行，原版事件数据、选中日期和跳转调用保持原契约。
+
+## 2026-11-28 全场人物明暗
+
+全场人物明暗使用 `Fungus.Stage.GetActiveStage()` 和 `Stage.CharactersOnStage` 枚举当前已登场人物。现场读取 `Mortal.Story.CharacterPlaceholder.LoadCharacterAsset` 与 `Mortal.Core.StoryCharacterData.Id`，确认 `StoryCharacterController.Data.Id` 与登记人物时的键一致。原版人物沿用 `StoryStageController.SetDimmed(Character, bool)`，其中压暗时会隐藏气泡。自定义人物沿用 Host 的可见立绘快照与明暗补间。
+
+本机 `Fungus.SayDialog.SetCharacter(Character)` 在有发言人物时按 `Stage.DimPortraits` 设置舞台上其他人物的明暗。Host 在同一入口更新自定义立绘；自定义人物发言走 Host 自己的发言入口，沿用这一舞台规则，也保留作者固定的亮暗和现有的聚焦顺序。
+
+## 2026-11-28 决斗回合对白与结算
+
+本机 `Mortal.Combat.CombatManager.StartAction` 完成动作、死亡判定和双方回合结束效果后，依次调用 `CombatRound.NextRound()`、`StartRound()`。Host 在这两调用前读取 `CurrentRounds`，使用 `CombatActionController.Say(string)` 播放该回合的对白。它用原版 `CombatDialogUI.Say`、`WaitNextInput()` 和 `Hide()`。双方存活且到达结束回合时走 `GameOver(true)`。初始化回合、普通胜负和未配置回合对白的决斗沿用原版入口。

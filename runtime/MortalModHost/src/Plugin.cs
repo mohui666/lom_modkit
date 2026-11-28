@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.6.13";
+        public const string VERSION = "1.6.14";
 
         internal static Plugin Instance { get; private set; }
 

@@ -1,0 +1,102 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using HarmonyLib;
+using Mortal.Combat;
+using UnityEngine.UI;
+
+namespace MortalModHost
+{
+    [HarmonyPatch]
+    internal static class CombatRoundPatch
+    {
+        private static readonly FieldInfo RoundField = AccessTools.Field(typeof(CombatManager), "_round");
+        private static readonly MethodInfo NextRound = AccessTools.Method(typeof(CombatRound), nameof(CombatRound.NextRound));
+        private static readonly MethodInfo StartRound = AccessTools.Method(typeof(CombatManager), "StartRound");
+
+        private static MethodBase TargetMethod()
+        {
+            MethodInfo action = AccessTools.Method(typeof(CombatManager), "StartAction");
+            var iterator = action?.GetCustomAttribute<IteratorStateMachineAttribute>();
+            if (iterator == null)
+                throw new InvalidOperationException("无法定位决斗 StartAction 的协程");
+            return AccessTools.Method(iterator.StateMachineType, nameof(IEnumerator.MoveNext));
+        }
+
+        private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            var code = new List<CodeInstruction>(instructions);
+            int start = code.FindIndex(instruction => instruction.Calls(StartRound));
+            if (start < 5 || !code[start - 3].Calls(NextRound)
+                || !Equals(code[start - 4].operand, RoundField) || code[start - 4].opcode != OpCodes.Ldfld
+                || code[start - 2].opcode != OpCodes.Ldarg_0
+                || code[start - 5].opcode != code[start - 1].opcode
+                || !Equals(code[start - 5].operand, code[start - 1].operand))
+                throw new InvalidOperationException("无法定位决斗的回合结算入口（StartAction → NextRound → StartRound）");
+
+            // Move the increment into the replacement so the dialogue still shows the completed round.
+            for (int i = start - 5; i <= start - 3; i++)
+            {
+                code[i].opcode = OpCodes.Nop;
+                code[i].operand = null;
+            }
+            code[start].opcode = OpCodes.Call;
+            code[start].operand = AccessTools.Method(typeof(CombatRoundPatch), nameof(CompleteRound));
+            return code;
+        }
+
+        private static IEnumerator CompleteRound(CombatManager manager)
+        {
+            CombatRoundScript script = GameplaySession.CombatRounds;
+            if (!GameplaySession.PendingCombat || script == null)
+                return Advance(manager);
+
+            int round = manager.CurrentRounds;
+            var lines = script.DialogueAfter(round);
+            bool ends = script.EndsAfter(round);
+            if (lines.Count == 0 && !ends)
+                return Advance(manager);
+
+            var player = manager.GetActionController(CombatCharacterType.我方);
+            var enemy = manager.GetActionController(CombatCharacterType.敵方);
+            if (player.IsDead || enemy.IsDead)
+                return Advance(manager);
+            return Play(manager, player, enemy, lines, ends);
+        }
+
+        private static IEnumerator Play(CombatManager manager,
+            CombatActionController player, CombatActionController enemy,
+            IReadOnlyList<CombatRoundScript.Line> lines, bool ends)
+        {
+            foreach (CombatRoundScript.Line line in lines)
+                yield return line.Player ? player.Say(line.Text) : SayAsOpponent(enemy, line.Text);
+            yield return ends ? manager.GameOver(true) : Advance(manager);
+        }
+
+        private static IEnumerator SayAsOpponent(CombatActionController enemy, string text)
+        {
+            IEnumerator dialogue = enemy.Say(text);
+            if (!dialogue.MoveNext()) yield break;
+            var panel = Traverse.Create(enemy).Field("_dialog").GetValue<CombatDialogUI>();
+            // The native panel otherwise looks up the cloned template's name and head image.
+            Traverse fields = Traverse.Create(panel);
+            fields.Field("_nameText").GetValue<Text>().text = enemy.CharacterName;
+            if (CombatCharacterPolicy.IsUserCharacter(GameplaySession.ConfigString("character")))
+            {
+                Image icon = fields.Field("_iconImage").GetValue<Image>();
+                icon.sprite = CombatCustomAvatarPatch.LastIdleSprite;
+                icon.preserveAspect = true;
+            }
+            do { yield return dialogue.Current; } while (dialogue.MoveNext());
+        }
+
+        private static IEnumerator Advance(CombatManager manager)
+        {
+            ((CombatRound)RoundField.GetValue(manager)).NextRound();
+            return (IEnumerator)StartRound.Invoke(manager, null);
+        }
+    }
+}

@@ -293,10 +293,11 @@
     },
     "dim": {
       "required": {
-        "character": "str",
         "dimmed": "bool"
       },
       "optional": {
+        "character": "str",
+        "all": "bool",
         "wait_after": "num",
         "wait_for_completion": "bool",
         "mode": "dim_mode"
@@ -432,6 +433,8 @@
       "optional": {
         "background": "str",
         "music": "str",
+        "round_limit": "num",
+        "round_dialogues": "list",
         "display_name": "str",
         "max_health": "num",
         "health": "num",

@@ -182,11 +182,23 @@ pub fn validate_group(node: &Value) -> Result<()> {
             }
         }
     }
+    let all_dimming = actions
+        .iter()
+        .position(|action| action["type"] == "dim" && action["all"] == true);
     for (index, action) in actions.iter().enumerate() {
         let number = index + 1;
         ensure!(action.is_object(), "第 {number} 个同时动作必须是对象");
         let kind = action["type"].as_str().unwrap_or("");
         ensure!(ACTION_TYPES.contains(&kind), "第 {number} 个同时动作不支持类型 {kind:?}；对白、选项、跳转、原生 Lua 和嵌套组请放在组外");
+        if let Some(all_index) = all_dimming.filter(|all_index| *all_index != index) {
+            ensure!(
+                !matches!(kind, "dim" | "show" | "hide")
+                    && !(kind == "portrait" && action["brighten"] == true),
+                "第 {} 个动作控制所有登场人物的明暗，和第 {number} 个动作（{}）冲突。换表情可关闭「变亮」，其余冲突动作请拆成先后步骤",
+                all_index + 1,
+                action_label(kind)
+            );
+        }
         ensure!(
             action.get("id").is_none() && action.get("goto").is_none(),
             "第 {number} 个同时动作不允许 id/goto；整组完成后才统一继续"

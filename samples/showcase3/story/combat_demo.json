@@ -45,6 +45,12 @@
       "character": "user:showcase.lin_deng",
       "background": "combat:back_combat_backmountain_1",
       "music": "user:showcase.lantern_theme",
+      "round_limit": 3,
+      "round_dialogues": [
+        {"round": 1, "speaker": "enemy", "text": "这一招算热身，再试两回合。"},
+        {"round": 1, "speaker": "player", "text": "好，咱们点到为止。"},
+        {"round": 3, "speaker": "enemy", "text": "三回合已到，今天就练到这里。"}
+      ],
       "talents": [
         {
           "key": "0001",

@@ -1968,7 +1968,9 @@ namespace MortalModHost
 
             GameplayCheckpointStore.Initialize(root);
             GameplaySession.Prepare(updatedPackage, "combat", "main", "fight1", "win", "lose");
-            GameplaySession.Configure("combat", "character=brother4;background=night");
+            GameplaySession.Configure("combat", "character=brother4;background=night", roundScript:
+                "{\"limit\":3,\"dialogues\":[{\"round\":2,\"speaker\":\"player\",\"text\":\"山;路=远\"},"
+                + "{\"round\":2,\"speaker\":\"enemy\",\"text\":\"那就到此。\"}]}");
             GameplaySession.BindCombatCharacter("叶云舟", "combat/brother4/normal");
             CustomImageRuntime.ActiveBackgroundReference = "user:state_mod.courtyard";
             const string autoSlot = "mod_campaign_state-campaign_auto_battle";
@@ -1986,7 +1988,14 @@ namespace MortalModHost
                     && GameplaySession.ConfigString("character") == "brother4"
                     && CustomImageRuntime.ActiveBackgroundReference == "user:state_mod.courtyard",
                 "读取 Battle 自动档必须恢复原来的战斗和剧情背景，而不是重新执行错误剧情");
+            CombatRoundScript rounds = GameplaySession.CombatRounds;
+            var lines = rounds.DialogueAfter(2);
+            Assert(lines.Count == 2 && lines[0].Player && lines[0].Text == "山;路=远"
+                    && !lines[1].Player && rounds.DialogueAfter(1).Count == 0
+                    && !rounds.EndsAfter(2) && rounds.EndsAfter(3),
+                "回合对白及结束回合必须按原顺序随决斗存档恢复");
             GameplaySession.Reset();
+            Assert(GameplaySession.CombatRounds == null, "下一场决斗不应沿用回合配置");
             GameplayCheckpointStore.Clear(updatedPackage, autoSlot);
         }
 
