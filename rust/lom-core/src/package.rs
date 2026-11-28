@@ -1613,7 +1613,13 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
             gif_images = true;
         }
     }
-    if gif_images
+    let requires_host_1614 = stories.values().any(|story| {
+        crate::parallel::story_actions(story).any(|(_, node)| {
+            node["type"] == "dim" && node["all"] == true || validate::uses_combat_rounds(node)
+        })
+    });
+    if requires_host_1614
+        || gif_images
         || extended_character_profile
         || story_affinity
         || gameplay_music
@@ -1640,7 +1646,9 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         || positioned_event_picture
         || dialogue_dimming
     {
-        let (minimum, required) = if positioned_event_picture {
+        let (minimum, required) = if requires_host_1614 {
+            ([1, 6, 14], "1.6.14")
+        } else if positioned_event_picture {
             ([1, 6, 12], "1.6.12")
         } else if gif_images {
             ([1, 6, 11], "1.6.11")

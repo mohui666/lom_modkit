@@ -12,6 +12,11 @@ namespace MortalModHost
 
         internal IEnumerable<string> Automatic { get { return _automatic; } }
         internal bool TryGet(string id, out bool dimmed) { return _overrides.TryGetValue(id, out dimmed); }
+        internal bool FollowsSpeaker(string id, bool stageDimming)
+        {
+            return _automatic.Contains(id) || (stageDimming && !_overrides.ContainsKey(id));
+        }
+
         internal void Set(string id, bool dimmed, string mode)
         {
             if (mode != "manual" && mode != "until_dialogue" && mode != "auto")

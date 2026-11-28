@@ -90,14 +90,32 @@ namespace MortalModHost
 
         private static void RefreshAutomatic()
         {
-            var automatic = new HashSet<string>(State.Automatic, StringComparer.Ordinal);
-            foreach (string id in automatic)
-                if (id.StartsWith("user:", StringComparison.Ordinal))
-                    CustomCharacterRuntime.Dim(id, id != _customSpeaker);
+            Stage stage = Stage.GetActiveStage();
+            bool customSpeaking = !string.IsNullOrEmpty(_customSpeaker);
+            bool dimsWithSpeaker = stage != null && stage.DimPortraits
+                && (_speaker != null || customSpeaking);
+            CustomCharacterRuntime.RefreshSpeakerDimming(State, _customSpeaker, dimsWithSpeaker);
+            if (customSpeaking && dimsWithSpeaker)
+            {
+                // Native SetCharacter does not get a Fungus Character for this speaker.
+                foreach (Character character in stage.CharactersOnStage)
+                {
+                    if (!HasVisiblePortrait(character)) continue;
+                    string id;
+                    if (!Characters.TryGetValue(character, out id) || State.FollowsSpeaker(id, true))
+                        Apply(character, true);
+                }
+                return;
+            }
             foreach (var entry in Characters)
-                if (entry.Key != null && automatic.Contains(entry.Value) && entry.Key.State != null
-                    && entry.Key.State.onScreen && entry.Key.State.portraitImage != null)
+                if (HasVisiblePortrait(entry.Key) && State.FollowsSpeaker(entry.Value, false))
                     Apply(entry.Key, entry.Key != _speaker);
+        }
+
+        private static bool HasVisiblePortrait(Character character)
+        {
+            return character != null && character.State != null
+                && character.State.onScreen && character.State.portraitImage != null;
         }
 
         internal static void Set(string id, bool dimmed)
@@ -105,14 +123,11 @@ namespace MortalModHost
 
         internal static void SetMode(string id, bool dimmed, string mode)
         {
-            if (mode != "manual" && mode != "until_dialogue" && mode != "auto")
-                throw new ArgumentException("未知压暗生效方式：" + mode);
+            ValidateMode(mode);
             if (string.IsNullOrEmpty(id)) throw new ArgumentException("压暗人物不能为空");
             if (id.StartsWith("user:", StringComparison.Ordinal))
             {
-                if (!CustomCharacterRuntime.Dim(id, mode == "auto" ? id != _customSpeaker : dimmed))
-                    throw new InvalidOperationException("压暗人物尚未登场：" + id);
-                State.Set(id, dimmed, mode);
+                SetCustom(id, dimmed, mode);
                 return;
             }
             CharacterPlaceholder placeholder = CharacterPlaceholder.Instance;
@@ -121,6 +136,40 @@ namespace MortalModHost
             if (stage == null || character == null || character.State == null || character.State.portraitImage == null)
                 throw new InvalidOperationException("压暗人物尚未登场：" + id);
 
+            SetOfficial(character, id, dimmed, mode);
+        }
+
+        internal static void SetAll(bool dimmed, string mode)
+        {
+            ValidateMode(mode);
+            Stage stage = Stage.GetActiveStage();
+            if (stage == null)
+                throw new InvalidOperationException("全场人物明暗需要已载入的剧情舞台");
+            foreach (Character character in stage.CharactersOnStage)
+            {
+                var controller = character as StoryCharacterController;
+                if (controller != null && controller.Data != null && HasVisiblePortrait(controller))
+                    SetOfficial(controller, controller.Data.Id, dimmed, mode);
+            }
+            foreach (string id in CustomCharacterRuntime.CaptureVisibleDimming().Keys)
+                SetCustom(id, dimmed, mode);
+        }
+
+        private static void ValidateMode(string mode)
+        {
+            if (mode != "manual" && mode != "until_dialogue" && mode != "auto")
+                throw new ArgumentException("未知压暗生效方式：" + mode);
+        }
+
+        private static void SetCustom(string id, bool dimmed, string mode)
+        {
+            if (!CustomCharacterRuntime.Dim(id, mode == "auto" ? id != _customSpeaker : dimmed))
+                throw new InvalidOperationException("压暗人物尚未登场：" + id);
+            State.Set(id, dimmed, mode);
+        }
+
+        private static void SetOfficial(Character character, string id, bool dimmed, string mode)
+        {
             Characters[character] = id;
             State.Set(id, dimmed, mode);
             Apply(character, mode == "auto" ? character != _speaker : dimmed);

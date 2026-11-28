@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.6.12",
+    "min_host_version": "1.6.14",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十三节点实机验收",
@@ -202,7 +202,15 @@
           "character": "user:showcase.lin_deng",
           "portrait": "normal",
           "mode": "character",
-          "voice": "user:showcase.lin_greeting"
+          "voice": "user:showcase.lin_greeting",
+          "mood_icon": "laugh1"
+        },
+        {
+          "id": "say2_reply",
+          "type": "say",
+          "character": "player",
+          "portrait": "normal",
+          "text": "明白了。接下来我们换个站位。"
         },
         {
           "id": "parallel_moves",
@@ -351,13 +359,21 @@
           }
         },
         {
+          "id": "dim_all_dark",
+          "type": "dim",
+          "all": true,
+          "dimmed": true,
+          "mode": "manual",
+          "wait_for_completion": true,
+          "wait_after": 0.4
+        },
+        {
           "id": "portrait_user",
           "type": "parallel",
-          "_editor": {"note": "两人同时换表情并保持明亮；换表情保留原明暗，由两个明暗动作分别控制。"},
+          "_editor": {"note": "两人同时换表情，由「人物全亮」点亮所有已登场人物。"},
           "actions": [
             {"type": "portrait", "character": "player", "portrait": "angry1", "fade_out": 0.5, "fade_in": 1.5, "brighten": false},
-            {"type": "dim", "character": "user:showcase.lin_deng", "dimmed": false, "mode": "until_dialogue"},
-            {"type": "dim", "character": "player", "dimmed": false, "mode": "until_dialogue"},
+            {"type": "dim", "all": true, "dimmed": false, "mode": "until_dialogue"},
             {"type": "portrait", "character": "user:showcase.lin_deng", "portrait": "happy", "fade_out": 0.5, "fade_in": 1.0, "brighten": false}
           ]
         },
@@ -378,7 +394,7 @@
         {
           "id": "dim2",
           "type": "dim",
-          "character": "player",
+          "all": true,
           "dimmed": false,
           "mode": "auto"
         },
@@ -1631,6 +1647,12 @@
           "character": "user:showcase.lin_deng",
           "background": "combat:back_combat_backmountain_1",
           "music": "user:showcase.lantern_theme",
+          "round_limit": 3,
+          "round_dialogues": [
+            {"round": 1, "speaker": "enemy", "text": "这一招算热身，再试两回合。"},
+            {"round": 1, "speaker": "player", "text": "好，咱们点到为止。"},
+            {"round": 3, "speaker": "enemy", "text": "三回合已到，今天就练到这里。"}
+          ],
           "talents": [
             {
               "key": "0001",

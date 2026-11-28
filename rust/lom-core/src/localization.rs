@@ -65,6 +65,11 @@ pub fn iter_localizable_texts(story: &Value) -> BTreeMap<String, String> {
                 add(&mut out, format!("{id}.options.{i}.text"), &option["text"]);
             }
         }
+        if kind == "combat" {
+            for (i, line) in node["round_dialogues"].as_array().into_iter().flatten().enumerate() {
+                add(&mut out, format!("{id}.round_dialogues.{i}.text"), &line["text"]);
+            }
+        }
         if kind == "dice" {
             if let Some(bands) = node["bands"].as_array() {
                 for (i, band) in bands.iter().enumerate() {

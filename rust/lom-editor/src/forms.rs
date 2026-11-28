@@ -83,6 +83,7 @@ fn field_requirement(node: &Value, key: &str, optional: bool) -> Requirement {
         ("render_priority", "character") => Some(node["target"] == "character"),
         ("render_priority", "slot") => Some(node["target"] == "overlay"),
         ("render_priority", "name" | "tag") if node["target"] == "effect" => return OneOf,
+        ("dim", "character") => Some(node["all"] != true),
         ("say", "character") => Some(!matches!(
             node["mode"].as_str(),
             Some("narrative" | "center" | "offscreen")
@@ -967,7 +968,7 @@ impl Catalog {
         if matches!(kind.as_str(), "move" | "offset") {
             ui.small(crate::i18n::key("editor.form.movement_portrait_hint"));
         }
-        if kind == "dim" && node["mode"] != "auto" {
+        if kind == "dim" && node["all"] != true && node["mode"] != "auto" {
             ui.small(crate::i18n::key("editor.form.dimming_hint"));
         }
         if kind == "mood" {
@@ -1447,9 +1448,20 @@ impl Catalog {
             return false;
         }
         if key == "character" && kind == "character" {
+            if node["type"] == "dim" {
+                let changed = dim_target_buttons(ui, node);
+                return if node["all"] == true {
+                    changed
+                } else {
+                    self.character_field(ui, node, label, optional) || changed
+                };
+            }
             return self.character_field(ui, node, label, optional);
         }
-        if node["type"] == "dim" && key == "dimmed" && node["mode"] == "auto" {
+        if node["type"] == "dim"
+            && key == "dimmed"
+            && (node["all"] == true || node["mode"] == "auto")
+        {
             return false;
         }
         if node["type"] == "say" {
@@ -2620,6 +2632,47 @@ pub fn number_duplicate_labels(options: &mut [(String, String)]) {
             *name = label.clone();
         }
     }
+}
+
+fn dim_target_buttons(ui: &mut Ui, node: &mut Value) -> bool {
+    use crate::i18n::key;
+    let all = node["all"] == true;
+    let automatic = node["mode"] == "auto";
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(!all, key("editor.form.dim_single"))
+            .clicked()
+            && all
+        {
+            node.as_object_mut().unwrap().remove("all");
+            changed = true;
+        }
+        for (dimmed, label) in [
+            (false, "editor.form.dim_all_bright"),
+            (true, "editor.form.dim_all_dark"),
+        ] {
+            let selected = all && !automatic && node["dimmed"] == dimmed;
+            if ui
+                .selectable_label(selected, key(label))
+                .on_hover_text(key("editor.form.dim_all_hint"))
+                .clicked()
+                && !selected
+            {
+                node.as_object_mut().unwrap().remove("character");
+                node["all"] = json!(true);
+                node["dimmed"] = json!(dimmed);
+                if automatic {
+                    node["mode"] = json!("until_dialogue");
+                }
+                changed = true;
+            }
+        }
+    });
+    if all && automatic && !changed {
+        ui.small(key("editor.form.dim_all_auto"));
+    }
+    changed
 }
 
 fn field_visible(kind: &str, node: &Value, key: &str) -> bool {

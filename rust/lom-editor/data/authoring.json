@@ -2313,6 +2313,18 @@
           true
         ],
         [
+          "round_limit",
+          "指定回合后结束",
+          "int",
+          true
+        ],
+        [
+          "round_dialogues",
+          "回合对白",
+          "combat_round_dialogues",
+          true
+        ],
+        [
           "max_health",
           "对手最大血量",
           "int",

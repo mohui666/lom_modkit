@@ -651,6 +651,20 @@ mod tests {
             assert_eq!(node["actions"][0]["dimmed"], expected);
             assert_eq!(node["actions"][1], untouched);
         }
+        for (label, expected) in [
+            ("editor.form.dim_all_dark", true),
+            ("editor.form.dim_all_bright", false),
+        ] {
+            let (output, _) = frame(&catalog, &context, &mut node);
+            let events = click(&output, Role::Button, &key(label));
+            let (_, changed) = frame_with_events(&catalog, &context, &mut node, events);
+            assert!(changed);
+            assert_eq!(node["actions"][0]["all"], true);
+            assert_eq!(node["actions"][0]["dimmed"], expected);
+            assert_eq!(node["actions"][0]["mode"], "until_dialogue");
+            assert!(node["actions"][0].get("character").is_none());
+            assert_eq!(node["actions"][1], untouched);
+        }
     }
 
     fn frame(

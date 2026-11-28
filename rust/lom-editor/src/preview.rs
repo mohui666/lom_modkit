@@ -827,19 +827,31 @@ fn apply(s: &mut Value, n: &Value) {
             }
             s["mood_overrides"].as_object_mut().unwrap().remove(cid);
         }
-        "move" | "face" | "rotate" | "dim" | "offset" => {
+        "dim" => {
+            let all = n["all"] == true;
+            let ids: Vec<_> = s["actors"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .filter(|id| all || id.as_str() == cid)
+                .cloned()
+                .collect();
+            let mode = n["mode"].as_str().unwrap_or("manual");
+            for id in ids {
+                s["dimming_modes"][&id] = json!(mode);
+                let dimmed = if mode == "auto" {
+                    s["dimming"].as_object_mut().unwrap().remove(&id);
+                    let speaker = text(s, "speaker");
+                    json!((all || !speaker.is_empty()) && speaker != id)
+                } else {
+                    s["dimming"][&id] = n["dimmed"].clone();
+                    n["dimmed"].clone()
+                };
+                s["actors"][&id]["dimmed"] = dimmed;
+            }
+        }
+        "move" | "face" | "rotate" | "offset" => {
             if s["actors"].get(cid).is_some() {
-                if kind == "dim" {
-                    let mode = n["mode"].as_str().unwrap_or("manual");
-                    s["dimming_modes"][cid] = json!(mode);
-                    if mode == "auto" {
-                        s["dimming"].as_object_mut().unwrap().remove(cid);
-                    } else {
-                        s["dimming"][cid] = n["dimmed"].clone();
-                    }
-                }
-                let automatic_dim =
-                    !s["speaker"].as_str().unwrap_or("").is_empty() && s["speaker"] != cid;
                 let a = &mut s["actors"][cid];
                 match kind {
                     "move" => {
@@ -865,13 +877,6 @@ fn apply(s: &mut Value, n: &Value) {
                         }
                     }
                     "rotate" => a["rotation"] = n["angle"].clone(),
-                    "dim" => {
-                        a["dimmed"] = if n["mode"] == "auto" {
-                            json!(automatic_dim)
-                        } else {
-                            n["dimmed"].clone()
-                        }
-                    }
                     "offset" => {
                         if n.get("absolute").is_some() || n.get("scale").is_some() {
                             a["layout_active"] = true.into();
@@ -934,18 +939,17 @@ fn apply(s: &mut Value, n: &Value) {
                     }
                 }
             }
-            let official: Vec<String> = s["actors"]
+            let onstage_speaker = !cid.is_empty()
+                && matches!(n["mode"].as_str().unwrap_or("character"), "character" | "think");
+            let cast: Vec<String> = s["actors"]
                 .as_object()
                 .unwrap()
                 .keys()
-                .filter(|id| !id.starts_with("user:"))
+                .filter(|id| onstage_speaker || !id.starts_with("user:") && !cid.starts_with("user:"))
                 .cloned()
                 .collect();
-            for id in official {
-                if !cid.starts_with("user:")
-                    && n["inherit_dialog"] != true
-                    && s["dimming"].get(&id).is_none()
-                {
+            for id in cast {
+                if n["inherit_dialog"] != true && s["dimming"].get(&id).is_none() {
                     s["actors"][&id]["dimmed"] = json!(id != cid);
                 }
             }
@@ -1281,7 +1285,10 @@ fn animate_action(
             let alpha = if elapsed < fade_out {
                 let explicit_dimming = lom_core::parallel::actions(node)
                     .iter()
-                    .any(|other| other["type"] == "dim" && text(other, "character") == cid);
+                    .any(|other| {
+                        other["type"] == "dim"
+                            && (other["all"] == true || text(other, "character") == cid)
+                    });
                 let dimmed = state["actors"][cid]["dimmed"].clone();
                 state["actors"][cid] = old.clone();
                 if explicit_dimming {
@@ -5080,14 +5087,6 @@ mod tests {
                 {"id":"bubble","type":"mood","character":actor,"enabled":true,"icon":"nervous1","wait_after":1},
                 {"id":"done","type":"end"}
             ]});
-            // Official automatic speaker dimming only applies to official actors;
-            // custom actors can carry the same explicit dimming from earlier steps.
-            if actor.starts_with("user:") {
-                story["nodes"].as_array_mut().unwrap().insert(
-                    3,
-                    json!({"id":"dark","type":"dim","character":actor,"dimmed":true}),
-                );
-            }
             let bubble = story["nodes"]
                 .as_array()
                 .unwrap()
@@ -5119,6 +5118,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn custom_speakers_dim_and_hide_their_bubble_when_another_actor_replies() {
+        let custom = "user:demo.actor";
+        let story = json!({"id":"main","start":"left","nodes":[
+            {"id":"left","type":"show","character":"player"},
+            {"id":"right","type":"show","character":custom},
+            {"id":"custom","type":"say","character":custom,"text":"轮到我了","mood_icon":"laugh1"},
+            {"id":"reply","type":"say","character":"player","text":"我来接话"},
+            {"id":"custom_again","type":"say","character":custom,"text":"再点亮自定义人物"}
+        ]});
+        let speaking = simulate(&story, "custom");
+        assert_eq!(speaking["actors"]["player"]["dimmed"], true);
+        assert_eq!(speaking["actors"][custom]["dimmed"], false);
+        assert_eq!(visible_mood(&speaking, custom, &speaking["actors"][custom]), Some("laugh1"));
+        let reply = simulate(&story, "reply");
+        assert_eq!(reply["actors"]["player"]["dimmed"], false);
+        assert_eq!(reply["actors"][custom]["dimmed"], true);
+        assert_eq!(visible_mood(&reply, custom, &reply["actors"][custom]), None);
+        assert_eq!(simulate(&story, "custom_again")["actors"][custom]["dimmed"], false);
+    }
+
     #[test]
     fn hide_all_preview_fades_every_actor_before_clearing() {
         let story = json!({"start":"a","nodes":[
@@ -5552,6 +5573,37 @@ end
                 assert_eq!(next["actors"][other]["dimmed"], true);
             }
         }
+    }
+
+    #[test]
+    fn onstage_dimming_respects_arrivals_and_parallel_portrait_fades() {
+        let story = json!({"id":"main","start":"player","nodes":[
+            {"id":"player","type":"show","character":"player","position":"L"},
+            {"id":"guest","type":"show","character":"user:guest","position":"R"},
+            {"id":"dark","type":"dim","all":true,"dimmed":true},
+            {"id":"late","type":"show","character":"artist1","position":"M"},
+            {"id":"bright","type":"parallel","actions":[
+                {"type":"portrait","character":"player","portrait":"angry1","fade_out":0.5},
+                {"type":"dim","all":true,"dimmed":false,"mode":"until_dialogue"}
+            ]},
+            {"id":"speech","type":"say","character":"player","text":"恢复自动明暗"},
+            {"id":"end","type":"end"}
+        ]});
+        let before_bright = simulate(&story, "late");
+        assert_eq!(before_bright["actors"]["player"]["dimmed"], true);
+        assert_eq!(before_bright["actors"]["user:guest"]["dimmed"], true);
+        assert_eq!(before_bright["actors"]["artist1"]["dimmed"], false);
+        let frame = simulate_frame(&story, "bright", 0.25, &json!({}));
+        assert_eq!(frame["actors"]["player"]["dimmed"], false);
+        assert_eq!(frame["actors"]["user:guest"]["dimmed"], false);
+        let prelude = build_playtest_prelude(&story, "speech");
+        assert!(prelude.iter().any(|node| node["type"] == "dim"
+            && node["character"] == "user:guest"
+            && node["mode"] == "until_dialogue"
+            && node["dimmed"] == false));
+        let after = simulate(&story, "speech");
+        assert_eq!(after["actors"]["player"]["dimmed"], false);
+        assert_eq!(after["actors"]["user:guest"]["dimmed"], true);
     }
 
     #[test]

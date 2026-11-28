@@ -72,6 +72,7 @@ namespace MortalModHost
         internal static string LastResult { get { return _lastResult; } }
         internal static string CombatDisplayName { get { return _combatDisplayName; } }
         internal static string CombatIdleAddress { get { return _combatIdleAddress; } }
+        internal static CombatRoundScript CombatRounds { get; private set; }
 
         internal static bool BelongsTo(ModPackage package)
         {
@@ -126,12 +127,18 @@ namespace MortalModHost
             Prepare(package, checkpoint.Kind, checkpoint.Story, checkpoint.Node,
                 checkpoint.WinTarget, checkpoint.LoseTarget);
             var encoded = new StringBuilder();
+            string rounds = null;
             foreach (KeyValuePair<string, string> pair in checkpoint.Config)
             {
+                if (pair.Key == CombatRoundScript.ConfigKey)
+                {
+                    rounds = pair.Value;
+                    continue;
+                }
                 if (encoded.Length > 0) encoded.Append(';');
                 encoded.Append(pair.Key).Append('=').Append(pair.Value ?? "");
             }
-            Configure(checkpoint.Kind, encoded.ToString());
+            Configure(checkpoint.Kind, encoded.ToString(), roundScript: rounds);
             if (string.Equals(checkpoint.Kind, "combat", StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(checkpoint.CombatDisplayName))
                 BindCombatCharacter(checkpoint.CombatDisplayName, checkpoint.CombatIdleAddress);
@@ -169,7 +176,7 @@ namespace MortalModHost
             _lastResult = "";
             _lastOwner = "";
             _lastStory = "";
-            _config.Clear();
+            ClearConfig();
         }
 
         /// <summary>
@@ -186,15 +193,23 @@ namespace MortalModHost
             _combatIdleAddress = idleAddress ?? "";
         }
 
-        internal static void Configure(string kind, string encoded, Func<string, string> resolveMusic = null)
+        internal static void Configure(string kind, string encoded,
+            Func<string, string> resolveMusic = null, string roundScript = null)
         {
             if (!HasPending || !string.Equals(_kind, kind, StringComparison.Ordinal))
                 throw new InvalidOperationException("Gameplay 配置必须紧跟对应的 prepare");
             if (encoded == null || encoded.Length > 8192)
                 throw new ArgumentException("Gameplay 配置超过 8192 字符上限");
-            _config.Clear();
-            if (encoded.Length == 0) return;
-            string[] fields = encoded.Split(';');
+            CombatRoundScript rounds = null;
+            if (!string.IsNullOrEmpty(roundScript))
+            {
+                if (!PendingCombat)
+                    throw new ArgumentException("只有一对一决斗支持回合对白和结束回合");
+                rounds = CombatRoundScript.Parse(roundScript);
+            }
+            ClearConfig();
+            if (encoded.Length == 0 && rounds == null) return;
+            string[] fields = encoded.Length == 0 ? Array.Empty<string>() : encoded.Split(';');
             if (fields.Length > 128)
                 throw new ArgumentException("Gameplay 配置字段过多");
             foreach (string field in fields)
@@ -204,6 +219,8 @@ namespace MortalModHost
                 string key = field.Substring(0, pivot);
                 string value = field.Substring(pivot + 1);
                 RequireSegment("config key", key);
+                if (key == CombatRoundScript.ConfigKey)
+                    throw new ArgumentException("回合配置需要独立参数");
                 if (value.Length > 4096)
                     throw new ArgumentException("Gameplay 配置值过长：" + key);
                 if (_config.ContainsKey(key))
@@ -212,6 +229,11 @@ namespace MortalModHost
                 if (key == "music" && value.Length > 0 && resolveMusic != null)
                     value = resolveMusic(value);
                 _config.Add(key, value);
+            }
+            if (rounds != null)
+            {
+                _config.Add(CombatRoundScript.ConfigKey, roundScript);
+                CombatRounds = rounds;
             }
             if (string.Equals(kind, "combat", StringComparison.Ordinal))
                 CombatStatusLog.DumpConfig("configure");
@@ -316,7 +338,13 @@ namespace MortalModHost
             _combatDisplayName = "";
             _combatIdleAddress = "";
             MusicOverrideApplied = false;
+            ClearConfig();
+        }
+
+        private static void ClearConfig()
+        {
             _config.Clear();
+            CombatRounds = null;
         }
 
         private static string Owner(ModPackage package)

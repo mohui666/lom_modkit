@@ -1,7 +1,8 @@
 //! Keep common duel settings visible and disclose the remaining parameters by task.
 use super::*;
 
-const GROUPS: [(&str, &[&str]); 5] = [
+const GROUPS: [(&str, &[&str]); 6] = [
+    ("editor.combat.round_settings", &["round_limit", "round_dialogues"]),
     (
         "usability.combat.opponent",
         &[
@@ -98,6 +99,11 @@ pub(super) fn show(
 ) -> bool {
     let mut changed = false;
     let draw = |ui: &mut Ui, node: &mut Value, field: &Value| {
+        match field[0].as_str() {
+            Some("round_limit") => return round_limit(ui, node),
+            Some("round_dialogues") => return round_dialogues(ui, node),
+            _ => {}
+        }
         catalog.field(
             ui,
             node,
@@ -150,6 +156,103 @@ pub(super) fn show(
                     changed |= draw(ui, node, field);
                 }
             });
+    }
+    changed
+}
+
+fn round_limit(ui: &mut Ui, node: &mut Value) -> bool {
+    use crate::i18n::key;
+    let mut enabled = node.get("round_limit").is_some();
+    let mut limit = node["round_limit"].as_i64().unwrap_or_else(|| {
+        node["round_dialogues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|line| line["round"].as_i64())
+            .max()
+            .unwrap_or(1)
+    });
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        changed |= ui.checkbox(&mut enabled, key("editor.combat.round_limit")).changed();
+        if enabled {
+            changed |= ui
+                .add(egui::DragValue::new(&mut limit).range(1..=i64::from(i32::MAX)))
+                .changed();
+        }
+    });
+    if changed {
+        if enabled {
+            node["round_limit"] = json!(limit);
+        } else {
+            node.as_object_mut().unwrap().remove("round_limit");
+        }
+    }
+    changed
+}
+
+fn round_dialogues(ui: &mut Ui, node: &mut Value) -> bool {
+    use crate::i18n::key;
+    ui.small(key("editor.combat.round_dialogue_hint"));
+    let mut lines = node["round_dialogues"].as_array().cloned().unwrap_or_default();
+    let mut removed = None;
+    let mut changed = false;
+    for (index, line) in lines.iter_mut().enumerate() {
+        ui.push_id(("combat-round-dialogue", index), |ui| {
+            let mut round = line["round"].as_i64().unwrap_or(1);
+            let mut speaker = line["speaker"].as_str().unwrap_or("player");
+            ui.horizontal_wrapped(|ui| {
+                ui.label(key("editor.combat.dialogue_round"));
+                if ui.add(egui::DragValue::new(&mut round).range(1..=i64::from(i32::MAX))).changed() {
+                    changed = true;
+                }
+                egui::ComboBox::from_id_salt("speaker")
+                    .selected_text(key(match speaker {
+                        "enemy" => "editor.combat.dialogue_enemy",
+                        _ => "editor.combat.dialogue_player",
+                    }))
+                    .show_ui(ui, |ui| {
+                        for (value, label) in [
+                            ("player", "editor.combat.dialogue_player"),
+                            ("enemy", "editor.combat.dialogue_enemy"),
+                        ] {
+                            if ui.selectable_value(&mut speaker, value, key(label)).changed() {
+                                changed = true;
+                                ui.close();
+                            }
+                        }
+                    });
+                if ui.small_button(tr("删除")).clicked() {
+                    removed = Some(index);
+                }
+            });
+            let mut text = line["text"].as_str().unwrap_or_default().to_owned();
+            changed |= ui
+                .add(
+                    egui::TextEdit::multiline(&mut text)
+                        .hint_text(key("editor.combat.dialogue_text"))
+                        .desired_rows(2)
+                        .desired_width(f32::INFINITY),
+                )
+                .changed();
+            *line = json!({"round":round,"speaker":speaker,"text":text});
+        });
+    }
+    if let Some(index) = removed {
+        lines.remove(index);
+        changed = true;
+    }
+    if ui.button(key("editor.combat.add_round_dialogue")).clicked() {
+        let round = lines.last().and_then(|line| line["round"].as_i64()).unwrap_or(1);
+        lines.push(json!({"round":round,"speaker":"player","text":""}));
+        changed = true;
+    }
+    if changed {
+        if lines.is_empty() {
+            node.as_object_mut().unwrap().remove("round_dialogues");
+        } else {
+            node["round_dialogues"] = json!(lines);
+        }
     }
     changed
 }

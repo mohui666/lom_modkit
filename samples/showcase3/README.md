@@ -40,7 +40,7 @@ cargo run --locked -p lomc -- inspect out/showcase3-check/showcase3.lommod --jso
 
 主路径包括演出、Gameplay、可跳过的 Combat／Battle，以及死亡测试或安全返回。事件演出、原版剧情补丁和人物补绘等章节可单独选择查看。
 
-第三章 `combat_demo` 的决斗使用原版后山专用背景 `combat:back_combat_backmountain_1`，因此本样例导出包要求 Host 1.6.2。已有素材库可补充提取背景缩略图；游戏中只使用对应背景，不继承原版后山关卡的事件或对手数值。
+第三章 `combat_demo` 的决斗使用原版后山专用背景 `combat:back_combat_backmountain_1`。第一回合后林灯与赵活依次说话，双方存活至第三回合时，最后一句播完后进入胜利分支。本样例导出包需要 Host 1.6.14。
 
 ## 游戏手动检查
 
@@ -53,5 +53,9 @@ cargo run --locked -p lomc -- inspect out/showcase3-check/showcase3.lommod --jso
 生成和离线检查通过不代表全部游戏路径已经实测。完整验证入口见 [测试矩阵](../../docs/chs/test_matrix.md)，功能边界见 [当前能力](../../docs/chs/current_capabilities.md)。
 
 第一章还展示了无立绘画外音（默认“？？？”与自定义姓名），以及临时高亮和恢复对白自动压暗；这些新选项需要 Host 1.5.1。
+
+第一章的「人物全暗」会同时压暗赵活与自定义人物，随后两人换表情时用「人物全亮」一起点亮。全场明暗需要 Host 1.6.14。
+
+第一章也演示林灯发言并显示气泡，随后赵活接话时林灯压暗，气泡隐藏。
 
 第一章的人物旋转演示 0° → +355° → +360°，保留大圈和剩余 5°；需要 Host 1.5.2。

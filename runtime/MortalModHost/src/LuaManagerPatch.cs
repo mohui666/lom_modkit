@@ -973,7 +973,7 @@ namespace MortalModHost
                 script.Globals["mod_gameplay_configure"] = new CallbackFunction((ctx, args) =>
                 {
                     GameplaySession.Configure(ArgString(args, 0), ArgString(args, 1, ""),
-                        name => GameplayMusic.Resolve(manager, name));
+                        name => GameplayMusic.Resolve(manager, name), ArgString(args, 2, ""));
                     return DynValue.Nil;
                 }, "mod_gameplay_configure");
                 script.Globals["mod_gameplay_start_scene"] = new CallbackFunction((ctx, args) =>
@@ -1171,6 +1171,11 @@ namespace MortalModHost
                 CharacterDimming.SetMode(ArgString(args, 0), ArgBool(args, 1, true), ArgString(args, 2, "manual"));
                 return DynValue.Nil;
             }, "mod_char_dim_mode");
+            script.Globals["mod_char_dim_all"] = new CallbackFunction((ctx, args) =>
+            {
+                CharacterDimming.SetAll(ArgBool(args, 0, true), ArgString(args, 1, "manual"));
+                return DynValue.Nil;
+            }, "mod_char_dim_all");
             script.Globals["mod_begin_say_highlights"] = new CallbackFunction((ctx, args) =>
             {
                 if (args.Count == 0 || args[0].Type != DataType.Table)

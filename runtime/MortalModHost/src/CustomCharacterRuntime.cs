@@ -401,6 +401,17 @@ namespace MortalModHost
             return snapshot;
         }
 
+        internal static void RefreshSpeakerDimming(CharacterDimmingState state, string speaker, bool stageDimming)
+        {
+            foreach (var entry in Actors)
+            {
+                bool dimmed = entry.Key != speaker;
+                if (entry.Value.Dimmed != dimmed && state.FollowsSpeaker(entry.Key, stageDimming && entry.Value.Visible))
+                    Dim(entry.Key, dimmed);
+            }
+            UpdateMoods();
+        }
+
         public static bool Dim(string raw, bool dimmed)
         {
             Actor actor;
@@ -409,13 +420,12 @@ namespace MortalModHost
             actor.Dimmed = dimmed;
             Stage stage = Stage.GetActiveStage();
             Color target = dimmed && stage != null ? stage.DimColor : Color.white;
-            target.a = actor.Image.color.a;
             float duration = stage != null ? stage.FadeDuration : 0f;
             StopRoutine(ref actor.DimRoutine);
             if (_host != null && duration > 0f)
                 actor.DimRoutine = _host.StartCoroutine(FadeColor(actor, target, duration));
             else
-                actor.Image.color = target;
+                SetTint(actor.Image, target);
             return true;
         }
 
@@ -885,12 +895,18 @@ namespace MortalModHost
             while (elapsed < seconds && actor.Image != null)
             {
                 elapsed += Time.unscaledDeltaTime;
-                actor.Image.color = Color.Lerp(start, target, Mathf.Clamp01(elapsed / seconds));
+                SetTint(actor.Image, Color.Lerp(start, target, Mathf.Clamp01(elapsed / seconds)));
                 yield return null;
             }
             if (actor.Image != null)
-                actor.Image.color = target;
+                SetTint(actor.Image, target);
             actor.DimRoutine = null;
+        }
+
+        private static void SetTint(Image image, Color tint)
+        {
+            tint.a = image.color.a;
+            image.color = tint;
         }
 
         private static void StopRoutine(ref Coroutine routine)

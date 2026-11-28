@@ -89,6 +89,8 @@ class Node:
             if not _valid(tags[key], value):
                 allowed = _SCHEMA["enums"].get(tags[key], tags[key])
                 raise TypeError(f"{type(self).__name__}.{key}: expected {allowed}, got {value!r}")
+        if self.kind == "dim" and (fields.get("all") is True) == ("character" in fields):
+            raise TypeError("Dim: specify a character or set all=True")
         if id is not None:
             _identifier(id, f"{type(self).__name__}.id")
         json.dumps(fields, ensure_ascii=False, allow_nan=False)
