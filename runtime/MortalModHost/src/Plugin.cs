@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.6.14";
+        public const string VERSION = "1.6.15";
 
         internal static Plugin Instance { get; private set; }
 
@@ -1448,7 +1448,7 @@ namespace MortalModHost
                     GUI.skin = ModMenuTheme.Skin;
                     float scale = ModMenuTheme.Scale;
                     GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
-                    ModMenuTheme.Fill(new Rect(0, 0, Screen.width / scale, Screen.height / scale), new Color(0.06f, 0.08f, 0.06f, .42f));
+                    ModMenuTheme.Fill(new Rect(0, 0, Screen.width / scale, Screen.height / scale), ModMenuTheme.Backdrop);
                     ModMenuTheme.Shadow(_windowRect);
                     _windowRect = GUI.Window(WindowId, _windowRect, DrawWindow, "", GUI.skin.window);
                 }
@@ -1588,7 +1588,7 @@ namespace MortalModHost
                 GUI.skin = ModMenuTheme.Skin;
                 float scale = ModMenuTheme.Scale;
                 GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), Vector2.zero);
-                if (GUI.Button(new Rect(18, Screen.height / scale - 58, 146, 40), I18n.MenuT("menu.title")))
+                if (GUI.Button(new Rect(18, Screen.height / scale - 56, 124, 36), I18n.MenuT("menu.title"), ModMenuTheme.Entry))
                 {
                     _showMenu = true;
                     ClampWindowToScreen();
@@ -1601,37 +1601,42 @@ namespace MortalModHost
         private void DrawWindow(int id)
         {
             float width = _windowRect.width, height = _windowRect.height;
-            GUI.Label(new Rect(26, 16, width - 110, 34), I18n.MenuT("menu.title"), ModMenuTheme.HeaderTitle);
-            GUI.Label(new Rect(27, 51, width - 110, 24), I18n.MenuT("menu.subtitle"), ModMenuTheme.HeaderCaption);
-            if (GUI.Button(new Rect(width - 62, 23, 34, 34), "×", ModMenuTheme.Close)) CloseModMenu();
+            const float inset = 26;
+            float right = width - inset;
+            float languageWidth = Mathf.Clamp(width * .20f, 122, 176);
+            Rect close = new Rect(right - 34, 21, 34, 34);
+            Rect language = new Rect(close.x - languageWidth - 12, 23, languageWidth, 30);
+
+            ModMenuTheme.Fill(new Rect(inset, 24, 3, 28), ModMenuTheme.Accent);
+            GUI.Label(new Rect(inset + 14, 14, language.x - inset - 25, 47), I18n.MenuT("menu.title"), ModMenuTheme.HeaderTitle);
+            if (GUI.Button(close, new GUIContent("×", I18n.MenuT("close")), ModMenuTheme.Close))
+                CloseModMenu();
             string languageName = I18n.MenuLanguage.Length == 0 ? I18n.MenuT("menu.language_auto") : MenuLanguageNames[Array.IndexOf(MenuLanguageCodes, I18n.MenuLanguage)];
-            if (GUI.Button(new Rect(width - 274, 24, 194, 32), new GUIContent(languageName + "  ▾", I18n.MenuT("menu.language_hint"))))
+            if (GUI.Button(language, new GUIContent(languageName + "  ▾", I18n.MenuT("menu.language_hint")), ModMenuTheme.Link))
                 _showMenuLanguagePicker = !_showMenuLanguagePicker;
+
             bool windowEnabled = GUI.enabled;
             GUI.enabled = windowEnabled && !_showMenuLanguagePicker;
-            ModMenuTheme.RuleAt(24, 88, width - 48);
-            Rect sidebar = new Rect(18, 103, 146, height - 183);
-            GUI.Box(sidebar, GUIContent.none, ModMenuTheme.Sidebar);
-            GUI.Label(new Rect(sidebar.x + 14, sidebar.y + 15, sidebar.width - 28, 22), I18n.MenuT("menu.mode_caption"), ModMenuTheme.Caption);
-            GUI.Label(new Rect(sidebar.x + 14, sidebar.y + 43, sidebar.width - 28, 30),
-                I18n.MenuT(ModPlayModeSession.Selected == ModPlayModeKind.Addon ? "menu.context_addon" : "menu.context_campaign"), ModMenuTheme.Body);
-            if (GUI.Button(new Rect(sidebar.x + 8, sidebar.y + 92, sidebar.width - 16, 44), I18n.MenuT("menu.works"), _menuTab == 0 ? ModMenuTheme.SelectedTab : ModMenuTheme.Tab)) _menuTab = 0;
+            ModMenuTheme.RuleAt(inset, 68, right - inset);
+            float tabWidth = Mathf.Clamp(width * .24f, 100, 148);
+            const float tabY = 80;
+            if (GUI.Button(new Rect(inset, tabY, tabWidth, 38), I18n.MenuT("menu.works"),
+                _menuTab == 0 ? ModMenuTheme.SelectedTab : ModMenuTheme.Tab))
+                _menuTab = 0;
             bool previous = GUI.enabled;
             GUI.enabled = previous && DevelopmentNavigationRuntime.HasContext && !_inTitleScene;
-            bool developerAvailable = GUI.enabled;
-            if (GUI.Button(new Rect(sidebar.x + 8, sidebar.y + 144, sidebar.width - 16, 44),
-                new GUIContent(I18n.MenuT("menu.developer"), developerAvailable ? "" : I18n.MenuT("menu.developer_unavailable")),
-                _menuTab == 1 ? ModMenuTheme.SelectedTab : ModMenuTheme.Tab)) _menuTab = 1;
+            if (GUI.Button(new Rect(inset + tabWidth + 8, tabY, tabWidth, 38),
+                new GUIContent(I18n.MenuT("menu.developer"), GUI.enabled ? "" : I18n.MenuT("menu.developer_unavailable")),
+                _menuTab == 1 ? ModMenuTheme.SelectedTab : ModMenuTheme.Tab))
+                _menuTab = 1;
             GUI.enabled = previous;
-            if (_menuTab == 0 || _menuTab == 1)
-                ModMenuTheme.Fill(new Rect(sidebar.x + 8, sidebar.y + (_menuTab == 0 ? 101 : 153), 3, 26), ModMenuTheme.Accent);
-            ModMenuTheme.RuleAt(sidebar.x + 14, sidebar.y + 208, sidebar.width - 28);
-            string shortcut = I18n.MenuT("menu.shortcut", _menuHotkey.Value), sidebarHint = I18n.MenuT("menu.sidebar_hint");
-            float shortcutHeight = ModMenuTheme.LabelHeight(shortcut, ModMenuTheme.Caption, sidebar.width - 28);
-            float hintHeight = ModMenuTheme.LabelHeight(sidebarHint, ModMenuTheme.Caption, sidebar.width - 28);
-            GUI.Label(new Rect(sidebar.x + 14, sidebar.yMax - shortcutHeight - 16, sidebar.width - 28, shortcutHeight), shortcut, ModMenuTheme.Caption);
-            GUI.Label(new Rect(sidebar.x + 14, sidebar.yMax - shortcutHeight - hintHeight - 30, sidebar.width - 28, hintHeight), sidebarHint, ModMenuTheme.Caption);
-            Rect content = new Rect(184, 105, width - 208, height - 189);
+
+            string mode = I18n.MenuT(ModPlayModeSession.Selected == ModPlayModeKind.Addon ? "menu.context_addon" : "menu.context_campaign");
+            float modeWidth = Mathf.Max(96, ModMenuTheme.QuietChip.CalcSize(new GUIContent(mode)).x + 10);
+            if (right - modeWidth > inset + (tabWidth + 8) * 2)
+                GUI.Label(new Rect(right - modeWidth, tabY + 5, modeWidth, 28), mode, ModMenuTheme.QuietChip);
+
+            Rect content = new Rect(inset, 135, right - inset, height - 215);
             if (_menuTab == 1 && DevelopmentNavigationRuntime.HasContext && !_inTitleScene)
             {
                 if (DevelopmentNavigationRuntime.Draw(content)) _showMenu = false;
@@ -1639,35 +1644,64 @@ namespace MortalModHost
             else
             {
                 _menuTab = 0;
-                GUI.Label(new Rect(content.x, content.y, content.width, 34), I18n.MenuT("menu.works"), ModMenuTheme.Heading);
-                GUILayout.BeginArea(new Rect(content.x, content.y + 52, content.width, content.height - 52));
-                _scroll = GUILayout.BeginScrollView(_scroll);
-                if (_titleFallbackMenu)
-                {
-                    bool hasAddons = LoadedMods.Exists(m => m.PlayMode == "addon");
-                    GUILayout.Label(I18n.MenuT(hasAddons ? "campaign.addon_only" : "campaign.none"), ModMenuTheme.Heading);
-                    GUILayout.Space(12);
-                    GUILayout.Label(I18n.MenuT(hasAddons ? "campaign.addon_hint" : "campaign.none_hint"), ModMenuTheme.Muted);
-                }
-                else if (LoadedMods.Count == 0) GUILayout.Label(I18n.MenuT("empty"), ModMenuTheme.Muted);
-                else if (_inTitleScene) GUILayout.Label(I18n.MenuT("title.hint"), ModMenuTheme.Muted);
-                else foreach (var mod in LoadedMods) if (ModPlayModeSession.Allows(mod)) DrawModEntry(mod, content.width - 60);
-                GUILayout.EndScrollView();
-                GUILayout.EndArea();
+                DrawWorkshopWorks(content);
             }
-            ModMenuTheme.RuleAt(24, height - 66, width - 48);
-            GUI.Label(new Rect(30, height - 49, 144, 30), I18n.MenuT("auto.speed"), ModMenuTheme.Single);
-            int speedIndex = 0;
+
+            DrawWorkshopFooter(new Rect(inset, height - 64, right - inset, 64));
+            GUI.enabled = windowEnabled;
+            if (_showMenuLanguagePicker)
+                DrawMenuLanguagePicker(new Rect(language.x, language.yMax + 7, language.width, MenuLanguageCodes.Length * 38 + 14));
+        }
+
+        private void DrawWorkshopWorks(Rect area)
+        {
+            GUILayout.BeginArea(area);
+            _scroll = GUILayout.BeginScrollView(_scroll);
+            if (_titleFallbackMenu)
+            {
+                bool hasAddons = LoadedMods.Exists(m => m.PlayMode == "addon");
+                GUILayout.BeginVertical(ModMenuTheme.Card);
+                GUILayout.Label(I18n.MenuT(hasAddons ? "campaign.addon_only" : "campaign.none"), ModMenuTheme.Heading);
+                GUILayout.Space(8);
+                GUILayout.Label(I18n.MenuT(hasAddons ? "campaign.addon_hint" : "campaign.none_hint"), ModMenuTheme.Muted);
+                GUILayout.EndVertical();
+            }
+            else if (_inTitleScene || !LoadedMods.Exists(ModPlayModeSession.Allows))
+            {
+                GUILayout.BeginVertical(ModMenuTheme.Card);
+                GUILayout.Label(I18n.MenuT(_inTitleScene && LoadedMods.Count != 0 ? "title.hint" : "empty"), ModMenuTheme.Body);
+                GUILayout.EndVertical();
+            }
+            else
+            {
+                foreach (var mod in LoadedMods)
+                    if (ModPlayModeSession.Allows(mod)) DrawModEntry(mod, area.width - 52);
+            }
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        private void DrawWorkshopFooter(Rect area)
+        {
+            ModMenuTheme.RuleAt(area.x, area.y, area.width);
+            string speedLabel = I18n.MenuT("auto.speed");
+            float labelWidth = Mathf.Clamp(ModMenuTheme.Single.CalcSize(new GUIContent(speedLabel)).x + 16, 100, area.width * .39f);
+            GUI.Label(new Rect(area.x, area.y + 15, labelWidth, 32), speedLabel, ModMenuTheme.Single);
+            float buttonWidth = Mathf.Clamp((area.width - labelWidth - 70) / 3, 42, 66);
+            float x = area.x + labelWidth;
             foreach (AutoDialogueSpeed speed in Enum.GetValues(typeof(AutoDialogueSpeed)))
             {
-                if (GUI.Toggle(new Rect(184 + speedIndex++ * 87, height - 52, 80, 36), AutoDialogueRuntime.Speed.Value == speed,
-                    I18n.MenuT("auto." + speed.ToString().ToLowerInvariant()), GUI.skin.button)) AutoDialogueRuntime.Speed.Value = speed;
+                if (GUI.Button(new Rect(x, area.y + 15, buttonWidth, 32), I18n.MenuT("auto." + speed.ToString().ToLowerInvariant()),
+                    AutoDialogueRuntime.Speed.Value == speed ? ModMenuTheme.SelectedTab : ModMenuTheme.Link))
+                    AutoDialogueRuntime.Speed.Value = speed;
+                x += buttonWidth + 4;
             }
-            if (!string.IsNullOrEmpty(GUI.tooltip))
-                GUI.Label(new Rect(480, height - 53, width - 656, 44), GUI.tooltip, ModMenuTheme.Caption);
-            if (GUI.Button(new Rect(width - 152, height - 52, 128, 36), I18n.MenuT("close"))) CloseModMenu();
-            GUI.enabled = windowEnabled;
-            if (_showMenuLanguagePicker) DrawMenuLanguagePicker(new Rect(width - 274, 63, 194, MenuLanguageCodes.Length * 38 + 14));
+            float hintWidth = area.xMax - x - 12;
+            if (hintWidth > 0)
+            {
+                string hint = string.IsNullOrEmpty(GUI.tooltip) ? I18n.MenuT("menu.shortcut", _menuHotkey.Value) : GUI.tooltip;
+                GUI.Label(new Rect(x + 12, area.y + 8, hintWidth, 46), hint, ModMenuTheme.Shortcut);
+            }
         }
 
         private void DrawMenuLanguagePicker(Rect area)
@@ -2139,23 +2173,43 @@ namespace MortalModHost
         private void DrawModEntry(ModPackage mod, float textWidth)
         {
             GUILayout.BeginVertical(ModMenuTheme.Card);
-            string heading = FormatModHeading(mod);
-            GUILayout.Label(heading, ModMenuTheme.Heading, GUILayout.Height(ModMenuTheme.LabelHeight(heading, ModMenuTheme.Heading, textWidth)));
-            GUILayout.Space(8);
+            bool canPlay = mod.Scenario == null;
+            const float playWidth = 104;
+            float headerWidth = canPlay ? textWidth - playWidth - 24 : textWidth;
+            GUILayout.BeginHorizontal();
+            GUILayout.BeginVertical(GUILayout.Width(headerWidth));
+            string name = ModDisclosurePolicy.SafePackageName(mod);
+            GUILayout.Label(name, ModMenuTheme.Heading, GUILayout.Height(ModMenuTheme.LabelHeight(name, ModMenuTheme.Heading, headerWidth)));
+            string author = ModDisclosurePolicy.SafePackageAuthor(mod);
+            string version = ModDisclosurePolicy.SafePackageVersion(mod);
+            string metadata = string.IsNullOrEmpty(version) ? author
+                : string.IsNullOrEmpty(author) ? "v" + version : author + "  ·  v" + version;
+            if (!string.IsNullOrEmpty(metadata))
+                GUILayout.Label(metadata, ModMenuTheme.Caption, GUILayout.Height(ModMenuTheme.LabelHeight(metadata, ModMenuTheme.Caption, headerWidth)));
+            GUILayout.EndVertical();
+            if (canPlay)
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button(I18n.MenuT("play"), ModMenuTheme.Primary, GUILayout.Width(playWidth), GUILayout.Height(38)))
+                    PlayMod(mod);
+            }
+            GUILayout.EndHorizontal();
+
             string description = ModDisclosurePolicy.SafePackageDescription(mod);
             if (!string.IsNullOrEmpty(description))
-                GUILayout.Label(description, ModMenuTheme.Muted, GUILayout.Height(ModMenuTheme.LabelHeight(description, ModMenuTheme.Muted, textWidth)));
-            GUILayout.Space(8);
+            {
+                GUILayout.Space(10);
+                GUILayout.Label(description, ModMenuTheme.Body, GUILayout.Height(ModMenuTheme.LabelHeight(description, ModMenuTheme.Body, textWidth)));
+            }
+            GUILayout.Space(6);
             string scripts = I18n.MenuT("entry.scripts", mod.Entry, mod.LuaScripts.Count);
             GUILayout.Label(scripts, ModMenuTheme.Caption, GUILayout.Height(ModMenuTheme.LabelHeight(scripts, ModMenuTheme.Caption, textWidth)));
-            if (mod.Scenario!=null)
+            if (!canPlay)
             {
-                GUILayout.Space(8);
-                string kind = I18n.MenuT(mod.PlayMode=="addon" ? "menu.scenario_addon" : "menu.scenario_campaign");
+                GUILayout.Space(6);
+                string kind = I18n.MenuT(mod.PlayMode == "addon" ? "menu.scenario_addon" : "menu.scenario_campaign");
                 GUILayout.Label(kind, ModMenuTheme.Muted, GUILayout.Height(ModMenuTheme.LabelHeight(kind, ModMenuTheme.Muted, textWidth)));
             }
-            else if (GUILayout.Button(I18n.MenuT("play")))
-                PlayMod(mod);
             GUILayout.EndVertical();
         }
 
@@ -2187,13 +2241,23 @@ namespace MortalModHost
         {
             float scale = ModMenuTheme.Scale;
             float width = Screen.width / scale, height = Screen.height / scale;
-            _windowRect.width = Mathf.Min(1120, width - 80);
-            _windowRect.height = Mathf.Min(720, height - 80);
             if (_menuScreenWidth != Screen.width || _menuScreenHeight != Screen.height)
             {
                 _menuScreenWidth = Screen.width; _menuScreenHeight = Screen.height;
                 _menuTab = DevelopmentNavigationRuntime.HasContext ? 1 : 0;
             }
+            bool developer = _menuTab == 1 && DevelopmentNavigationRuntime.HasContext && !_inTitleScene;
+            int works = 0;
+            if (!developer && !_inTitleScene)
+            {
+                foreach (var mod in LoadedMods)
+                {
+                    if (ModPlayModeSession.Allows(mod) && ++works == 3) break;
+                }
+            }
+            float desiredHeight = developer ? 748 : works <= 1 ? 420 : works == 2 ? 554 : 666;
+            _windowRect.width = Mathf.Min(developer ? 1140 : 920, width - 48);
+            _windowRect.height = Mathf.Min(desiredHeight, height - 48);
             _windowRect.position = new Vector2((width - _windowRect.width) / 2, (height - _windowRect.height) / 2);
         }
 
@@ -2221,14 +2285,5 @@ namespace MortalModHost
             return sb.ToString();
         }
 
-        private static string FormatModHeading(ModPackage mod)
-        {
-            string heading = ModDisclosurePolicy.SafePackageName(mod);
-            string version = ModDisclosurePolicy.SafePackageVersion(mod);
-            string author = ModDisclosurePolicy.SafePackageAuthor(mod);
-            if (!string.IsNullOrEmpty(version)) heading += "  v" + version;
-            if (!string.IsNullOrEmpty(author)) heading += "  by " + author;
-            return heading;
-        }
     }
 }

@@ -1,3 +1,4 @@
+mod activity_menu_ui;
 mod asset_extraction;
 mod asset_query;
 mod authoring;

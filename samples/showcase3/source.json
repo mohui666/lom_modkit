@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.6.14",
+    "min_host_version": "1.6.15",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十三节点实机验收",
@@ -887,7 +887,7 @@
         {
           "id": "say5",
           "type": "say",
-          "text": "下面弹出 choice。两个选项都会汇合。",
+          "text": "下面打开休憩议题面板。选切磋会消耗一点行动，免费选项也可继续。",
           "portrait": "normal",
           "mode": "narrative"
         },
@@ -896,20 +896,29 @@
           "type": "choice",
           "options": [
             {
-              "text": "选项 A：继续",
-              "goto": "say6"
+              "text": "去院里切磋",
+              "goto": "say6",
+              "kind": "event",
+              "action": 1
             },
             {
-              "text": "选项 B：也继续",
-              "goto": "say6"
+              "text": "告辞",
+              "goto": "say6",
+              "kind": "exit"
             }
           ],
-          "dialog": "Options"
+          "dialog": "Talk",
+          "menu_title": "院中休憩",
+          "menu_appearance": {
+            "background": "room",
+            "character": "sister1",
+            "portrait": "normal"
+          }
         },
         {
           "id": "say6",
           "type": "say",
-          "text": "choice 已返回。",
+          "text": "议题面板已关闭，继续演出。",
           "portrait": "normal",
           "mode": "narrative"
         },

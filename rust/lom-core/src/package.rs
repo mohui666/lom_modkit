@@ -407,6 +407,14 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         }
     }
     ensure!(!stories.is_empty(), "包内没有 story/*.json");
+    if stories.values().any(crate::activity_menu::uses_feature) {
+        ensure!(
+            !validate::host_below(manifest, "min_host_version", crate::activity_menu::MIN_HOST)?,
+            "议题面板要求最低 Host 版本 {}",
+            crate::activity_menu::MIN_HOST
+        );
+        crate::activity_menu::validate_chapters(&stories)?;
+    }
     let overrides = crate::vanilla_patch::targets(&stories)?;
     let declared: BTreeMap<String, String> = manifest
         .get("vanilla_overrides")
@@ -712,6 +720,11 @@ fn add_user_content(
             scenario_nodes.push(json!({"type":"affinity","character":character,"delta":0}));
         }
     }
+    let mut menu_nodes = Vec::new();
+    for (id, story) in stories {
+        menu_nodes.extend(crate::activity_menu::content_nodes(story)?
+            .into_iter().map(|node| (id.as_str(), node)));
+    }
     for (story_id, parent, node) in stories
         .iter()
         .flat_map(|(id, story)| {
@@ -723,6 +736,7 @@ fn add_user_content(
                 .iter()
                 .map(|node| ("scenario.json", node, node)),
         )
+        .chain(menu_nodes.iter().map(|(id, node)| (*id, node, node)))
     {
         let kind = node["type"].as_str().unwrap_or("");
         let mut refs = Vec::new();
@@ -1233,6 +1247,18 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
     {
         ensure!(exists(&trigger["script"]), "自由模式触发指向不存在的章节");
     }
+    if stories.values().any(crate::activity_menu::uses_feature) {
+        let required = crate::activity_menu::MIN_HOST;
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            // An older test result cannot describe a package that requires this Host.
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        crate::activity_menu::validate_chapters(&stories)?;
+        validate::validate_manifest(&manifest)?;
+    }
     let mut entries = Entries::new();
     if let Some(config) = &scenario {
         entries.insert("scenario.json".into(), stable_json(&config)?);
@@ -1259,7 +1285,11 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
             format!("lua/{id}.lua"),
             compile_story(story, Some(&manifest), Some(&source), Some(&root))?.into_bytes(),
         );
-        for (key, text) in crate::vanilla_patch::texts(story, manifest["id"].as_str().unwrap())? {
+        let mod_id = manifest["id"].as_str().unwrap();
+        for (key, text) in crate::vanilla_patch::texts(story, mod_id)?
+            .into_iter()
+            .chain(crate::activity_menu::custom_texts(story, mod_id))
+        {
             texts[key] = json!(text);
         }
         for node in story["nodes"].as_array().unwrap() {
@@ -1317,8 +1347,10 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
                     )?
                     .into_bytes(),
                 );
-                for (key, text) in
-                    crate::vanilla_patch::texts(&localized, manifest["id"].as_str().unwrap())?
+                let mod_id = manifest["id"].as_str().unwrap();
+                for (key, text) in crate::vanilla_patch::texts(&localized, mod_id)?
+                    .into_iter()
+                    .chain(crate::activity_menu::custom_texts(&localized, mod_id))
                 {
                     texts[key] = json!(text);
                 }

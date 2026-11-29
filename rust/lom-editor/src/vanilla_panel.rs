@@ -17,6 +17,7 @@ mod flag_context;
 struct Source {
     text: String,
     sites: Vec<TextSite>,
+    menus: std::cell::OnceCell<Vec<lom_core::activity_menu::MenuSite>>,
     translations: BTreeMap<String, String>,
 }
 
@@ -26,6 +27,7 @@ enum ContentPosition {
     #[default]
     Sentence,
     FullChapter,
+    ActivityMenus,
 }
 
 fn segment_picker(ui: &mut egui::Ui, chapters: &[(String, String)], selected: &mut String) -> bool {
@@ -461,6 +463,7 @@ impl Panel {
             Source {
                 text: source.into(),
                 sites: vanilla_patch::text_sites(source),
+                menus: Default::default(),
                 translations: BTreeMap::new(),
             },
         );
@@ -637,6 +640,7 @@ impl Panel {
                         Source {
                             text: source.into(),
                             sites: vanilla_patch::text_sites(source),
+                            menus: Default::default(),
                             translations,
                         },
                     );
@@ -710,7 +714,7 @@ impl Panel {
         ui.separator();
         ui.strong(key("vanilla.chapter"));
         let display = patch.target.clone();
-        ui.add_enabled_ui(patch.edits.is_empty() && self.job.is_none(), |ui| {
+        ui.add_enabled_ui(patch.edits.is_empty() && patch.menus.is_empty() && self.job.is_none(), |ui| {
             forms::resource_combo(ui, "vanilla-chapters", &display, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.chapter_filter)
@@ -747,7 +751,7 @@ impl Panel {
         if patch.target != display && story["title"] == format!("原版章节 · {display}") {
             story["title"] = json!(format!("原版章节 · {}", patch.target));
         }
-        if !patch.edits.is_empty() {
+        if !patch.edits.is_empty() || !patch.menus.is_empty() {
             ui.small(key("vanilla.chapter_has_edits"));
         }
         ui.strong(key("vanilla.content_position"));
@@ -756,6 +760,7 @@ impl Panel {
                 (ContentPosition::BeforeChapter, "vanilla.content_before"),
                 (ContentPosition::Sentence, "vanilla.content_sentence"),
                 (ContentPosition::FullChapter, "vanilla.content_edit"),
+                (ContentPosition::ActivityMenus, "activity.tab"),
             ] {
                 ui.selectable_value(&mut self.content_position, position, key(label));
             }
@@ -818,7 +823,23 @@ impl Panel {
             }
             return;
         };
-        if ui.button(key("vanilla.import_chapter")).clicked() {
+        if self.content_position == ContentPosition::ActivityMenus {
+            let menus = source.menus.get_or_init(|| lom_core::activity_menu::menu_sites(&source.text));
+            if crate::activity_menu_ui::original_menus(
+                ui, catalog, &mut patch.menus, menus, &source.translations, &self.segment_chapters,
+            ) {
+                story["vanilla_patch"] = json!(patch);
+            }
+            if !menus.is_empty() {
+                self.new_segment |= ui.small_button(key("vanilla.segment_new")).clicked();
+            }
+            return;
+        }
+        if ui
+            .add_enabled(patch.menus.is_empty(), egui::Button::new(key("vanilla.import_chapter")))
+            .on_disabled_hover_text(key("activity.keep_patch"))
+            .clicked()
+        {
             match lom_core::vanilla_import::import_patch(story, &source.text, &source.translations)
             {
                 Ok(imported) => {
@@ -1260,6 +1281,7 @@ mod tests {
         let source = Source {
             text: text.into(),
             sites: vanilla_patch::text_sites(text),
+            menus: Default::default(),
             translations: BTreeMap::new(),
         };
         let mut patch = vanilla_patch::new_story("main", "DEMO").unwrap();
@@ -1472,6 +1494,7 @@ mod tests {
             Source {
                 text: "say(\"新章\")".into(),
                 sites: vanilla_patch::text_sites("say(\"新章\")"),
+                menus: Default::default(),
                 translations: BTreeMap::new(),
             },
         );

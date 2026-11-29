@@ -1561,16 +1561,22 @@
       "label": "选项菜单",
       "fields": [
         [
-          "options",
-          "选项(2~4个)",
-          "options",
-          false
-        ],
-        [
           "dialog",
           "菜单皮肤",
           "menu_dialog",
           true
+        ],
+        [
+          "menu_title",
+          "面板标题",
+          "string",
+          true
+        ],
+        [
+          "options",
+          "选项(2~4个)",
+          "options",
+          false
         ]
       ]
     },

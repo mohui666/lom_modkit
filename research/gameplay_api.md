@@ -560,3 +560,10 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 ## 2026-11-28 决斗回合对白与结算
 
 本机 `Mortal.Combat.CombatManager.StartAction` 完成动作、死亡判定和双方回合结束效果后，依次调用 `CombatRound.NextRound()`、`StartRound()`。Host 在这两调用前读取 `CurrentRounds`，使用 `CombatActionController.Say(string)` 播放该回合的对白。它用原版 `CombatDialogUI.Say`、`WaitNextInput()` 和 `Hide()`。双方存活且到达结束回合时走 `GameOver(true)`。初始化回合、普通胜负和未配置回合对白的决斗沿用原版入口。
+## 议题面板
+
+安装游戏的 `Fungus.MenuDialog.AddOption` 与 `Mortal.Core.CustomMenuDialog.AddOption/UpdateOptions` 管理选项和回调。`BreakOptionButton.UpdateContent` 读取四段议题值，并按行动次数、个人贡献度决定能否选择。Host 通过原版 `choose` 等待选择，保留原版分支编号。自定义议题选中后使用 `PlayerStatManagerData.Stats.Add` 扣点。
+
+原版章节中的顺序沿用 `LuaManager.SetNextScript/Init`。议题面板标题沿用场景组件的 `LeanLocalizedBehaviour.TranslationName`，面板关闭后恢复原来的键。
+
+面板背景沿用 `StoryViewImage.LoadAsset` 使用的官方 View 地址，人物从 `StoryCharacterConfig.Get` 与 `StoryCharacterData.PortraitResourceList` 取得表情资源。临时图层挂在 `Fungus.Stage.PortraitCanvas`，替换人物时暂时隐藏已登场立绘，`CustomMenuDialog.OnDisable` 时归还显示状态和资源。

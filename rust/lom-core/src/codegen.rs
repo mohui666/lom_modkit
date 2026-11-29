@@ -874,17 +874,33 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
         }
         "choice" => {
             let dialog = sd(node, "dialog", "Options");
-            out.extend([
-                format!("\tsetmenudialog(menudialogs.{dialog})"),
-                "\tlocal option1 = {}".into(),
-            ]);
-            for (i, opt) in arr(node, "options").iter().enumerate() {
-                out.push(format!("\toption1[{}] = {}", i + 1, q(opt, "text")));
+            out.push(format!("\tsetmenudialog(menudialogs.{dialog})"));
+            if crate::activity_menu::is_activity(node) {
+                use crate::activity_menu::{cost, kind, text_prefix, title_key, wire_row, Appearance};
+                let prefix = text_prefix(ctx.mod_id, ctx.script_id, &format!("node_{}", s(node, "id")));
+                let rows = arr(node, "options").iter().enumerate().map(|(index, row)| {
+                    wire_row(&format!("{prefix}_row_{}", index + 1), kind(row), cost(row, "action"), cost(row, "contribution"), "")
+                }).collect::<Vec<_>>().join(",");
+                out.push(format!("\tlocal panel = mod_activity_menu(menudialogs.Talk, \"Talk\", nil, {}, {{}}, {{{rows}}})", lua_str(&title_key(&prefix, s(node, "menu_title")))));
+                let appearance = Appearance::from_choice(node)?.show_lua("menudialogs.Talk", "");
+                if !appearance.is_empty() {
+                    out.push(format!("\t{appearance}"));
+                }
+                out.extend([
+                    "\tlocal choice1 = choose(panel.options)".into(),
+                    "\tmenudialogs.Talk.SetActive(false)".into(),
+                    "\tmod_activity_select(panel.rows[choice1])".into(),
+                ]);
+            } else {
+                out.push("\tlocal option1 = {}".into());
+                for (i, opt) in arr(node, "options").iter().enumerate() {
+                    out.push(format!("\toption1[{}] = {}", i + 1, q(opt, "text")));
+                }
+                out.extend([
+                    "\tlocal choice1 = choose(option1)".into(),
+                    format!("\tmenudialogs.{dialog}.SetActive(false)"),
+                ]);
             }
-            out.extend([
-                "\tlocal choice1 = choose(option1)".into(),
-                format!("\tmenudialogs.{dialog}.SetActive(false)"),
-            ]);
             for (i, opt) in arr(node, "options").iter().enumerate() {
                 out.push(format!(
                     "\t{} choice1 == {} then",
@@ -2285,7 +2301,7 @@ fn story_to_lua_impl(
         );
     }
     if let Some(patch) = crate::vanilla_patch::parse(story)? {
-        let edits: Vec<_> = patch
+        let mut edits: Vec<_> = patch
             .edits
             .iter()
             .enumerate()
@@ -2296,6 +2312,12 @@ fn story_to_lua_impl(
                 })
             })
             .collect();
+        for (index, menu) in patch.menus.iter().enumerate() {
+            let prefix = crate::activity_menu::text_prefix(s(info, "id"), id, &format!("original_{index}"));
+            edits.push(json!({
+                "find":menu.find, "occurrence":menu.occurrence, "replace":menu.replacement(&prefix)?
+            }));
+        }
         return Ok(format!("{GENERATED_MARK}\n-- Source: {src}\nmodflags = modflags or {{}}\nlocal original = mod_load_vanilla_story({}, {})\nreturn original()\n",
             lua_str(&patch.target), lua_str(&serde_json::to_string(&edits)?)));
     }

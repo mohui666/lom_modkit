@@ -1,4 +1,5 @@
 //! Native Rust authoring core for the existing Legend of Mortal package contract.
+pub mod activity_menu;
 pub mod analysis;
 pub mod character_profile;
 pub mod codegen;

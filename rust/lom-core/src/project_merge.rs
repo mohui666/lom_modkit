@@ -84,6 +84,7 @@ fn rewrite(
                     } else if matches!(
                         key.as_str(),
                         "image"
+                            | "background"
                             | "voice"
                             | "character"
                             | "mood_character"

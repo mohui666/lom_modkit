@@ -47,6 +47,13 @@ namespace MortalModHost
             _host = host;
         }
 
+        internal static void PlaceAboveBackground(Transform layer)
+        {
+            int index = _root != null && _root.transform.parent == layer.parent
+                ? _root.transform.GetSiblingIndex() + 1 : 0;
+            layer.SetSiblingIndex(index);
+        }
+
         public static bool ShowBackground(string raw, float seconds)
         {
             ContentRef parsed;

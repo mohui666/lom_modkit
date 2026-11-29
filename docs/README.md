@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前版本为 **1.6.14**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.14/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.14)
+当前版本为 **1.6.15**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.15/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.15)
 
-本版支持 GIF 动图、指定片段录制、人物传记和人际页缩略图。升级后请同步游戏 Host。
+本版可新建和修改议题面板，并更换背景与人物。升级后请同步游戏 Host。
 
 ## 开始使用
 
@@ -11,6 +11,7 @@
 | [Windows 快速开始](chs/windows_quick_start.md) | 安装、升级、配置游戏和提取素材 |
 | [软件使用](chs/software_usage.md) | 章节编辑、F5 试玩、预览和导出 |
 | [原版剧情编辑与路线图](chs/software_usage.md#原版剧情编辑与路线图) | 整章导入、条件插入、游戏标记与定位 |
+| [议题面板](chs/software_usage.md#议题面板) | 自定义议题、修改原版议题、替换背景和立绘 |
 | [游戏内 F8 工坊](chs/software_usage.md#游戏内-mod-工坊与开发工具) | 独立工具语言、原版事件目录、开发跳转与操作记录 |
 | [决斗背景](chs/software_usage.md#查找官方背景) | 后山等专用背景、缩略图与 Host 版本要求 |
 | [Mac 编辑器](chs/macos.md) | 源码构建、启动与素材设置 |

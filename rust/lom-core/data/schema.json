@@ -184,7 +184,9 @@
         "options": "list"
       },
       "optional": {
-        "dialog": "idstr"
+        "dialog": "idstr",
+        "menu_title": "str",
+        "menu_appearance": "object"
       }
     },
     "shock": {
