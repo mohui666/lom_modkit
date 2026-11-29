@@ -13,6 +13,7 @@ namespace MortalModHost
     {
         private static ModPackage _package;
         private static PreviewRequest _request;
+        private static bool _waitingForReturn;
 
         internal static void Arm(ModPackage package, PreviewRequest request)
         {
@@ -22,16 +23,74 @@ namespace MortalModHost
             DevelopmentNavigationPolicy.ValidatePreview(package, request);
             request.ValidateEvent(package.Scenario,
                 script => Resources.Load<TextAsset>("Story/ChineseTraditional/" + script) != null);
+            Clear();
             _package = package;
             _request = request;
         }
 
-        internal static void Clear() { _package = null; _request = null; }
+        internal static void Clear()
+        {
+            _package = null;
+            _request = null;
+            _waitingForReturn = false;
+        }
+
+        internal static bool DeferSetupReturn(LuaManager manager, string key, string nextScene)
+        {
+            if (!IsSetup(manager) || StoryReady()) return false;
+            if (!_waitingForReturn)
+            {
+                _waitingForReturn = true;
+                ScenarioRuntime.Log?.LogInfo("事件测试等待 Story 读取遮罩撤下，再继续转场。");
+                manager.StartCoroutine(ReturnWhenReady(manager, key, nextScene, _request));
+            }
+            return true;
+        }
+
+        private static bool IsSetup(LuaManager manager)
+        {
+            return _package != null && _request != null && manager != null
+                && manager.ScriptName == _package.GetRegisteredScriptName(_package.Entry);
+        }
+
+        private static bool StoryReady()
+        {
+            var scenes = SceneController.Instance;
+            return scenes != null && scenes.CurrentScene == "Story" && Plugin.IsSceneReadyForModNavigation(scenes);
+        }
+
+        private static IEnumerator ReturnWhenReady(LuaManager manager, string key, string nextScene, PreviewRequest request)
+        {
+            // Init runs the script while UnloadLoading is still active. Starting a second
+            // scene load now can overwrite the Loading1 name before the first unload clears it.
+            float deadline = Time.realtimeSinceStartup + 30f;
+            while (ReferenceEquals(_request, request) && IsSetup(manager))
+            {
+                if (StoryReady())
+                {
+                    _waitingForReturn = false;
+                    try { manager.ChangeScene("Free", key, nextScene); }
+                    catch (Exception error)
+                    {
+                        Clear();
+                        LuaManagerPatch.AbortActivePlayback("事件测试转场失败", manager, error, "event_test");
+                    }
+                    yield break;
+                }
+                if (Time.realtimeSinceStartup >= deadline)
+                {
+                    Clear();
+                    LuaManagerPatch.AbortActivePlayback("事件测试等待 Story 读取遮罩撤下超时", manager, null, "event_test");
+                    yield break;
+                }
+                yield return null;
+            }
+            if (ReferenceEquals(_request, request)) Clear();
+        }
 
         internal static bool TryContinue(LuaManager manager)
         {
-            if (_package == null || _request == null || manager == null
-                || manager.ScriptName != _package.GetRegisteredScriptName(_package.Entry)) return false;
+            if (!IsSetup(manager)) return false;
             var package = _package;
             var request = _request;
             Clear();

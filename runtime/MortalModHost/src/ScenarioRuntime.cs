@@ -220,9 +220,10 @@ namespace MortalModHost
     internal static class ScenarioReturnPatch
     {
         [ThreadStatic] internal static bool ReturningToFree;
-        private static bool Prefix(LuaManager __instance,string name)
+        private static bool Prefix(LuaManager __instance,string name,string key,string nextScene)
         {
             ReturningToFree=name=="Free";
+            if (ReturningToFree && EventTestRuntime.DeferSetupReturn(__instance,key,nextScene)) { ReturningToFree=false; return false; }
             if (ReturningToFree && StoryEntryRuntime.TryResume(__instance)) {ReturningToFree=false;return false;}
             if (!ReturningToFree && name!="Title" && name!="End" && name!="GameOver") return true;
             var scenes=SceneController.Instance;
