@@ -127,6 +127,8 @@ impl Edit {
 pub struct Patch {
     pub target: String,
     pub edits: Vec<Edit>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menus: Vec<crate::activity_menu::MenuEdit>,
 }
 
 pub fn valid_target(target: &str) -> bool {
@@ -200,6 +202,14 @@ pub fn parse(story: &Value) -> Result<Option<Patch>> {
             "同一处原文不能重复修改"
         );
     }
+    ensure!(patch.edits.len() + patch.menus.len() <= 4096, "单章补丁最多包含 4096 处修改");
+    for menu in &patch.menus {
+        menu.validate()?;
+        ensure!(
+            used.insert((&menu.find, menu.occurrence)),
+            "同一处原文不能重复修改"
+        );
+    }
     Ok(Some(patch))
 }
 
@@ -217,6 +227,20 @@ pub fn texts(story: &Value, mod_id: &str) -> Result<BTreeMap<String, String>> {
                 if let Some(value) = value.filter(|value| !value.is_empty()) {
                     texts.insert(format!("{prefix}_{field}"), value.to_owned());
                 }
+            }
+        }
+        for (index, menu) in patch.menus.iter().enumerate() {
+            let prefix = crate::activity_menu::text_prefix(mod_id, id, &format!("original_{index}"));
+            if !menu.title.trim().is_empty() {
+                texts.insert(crate::activity_menu::title_key(&prefix, &menu.title), menu.title.clone());
+            }
+            for (row_index, row) in &menu.rows {
+                if !row.text.is_empty() {
+                    texts.insert(format!("{prefix}_original_{row_index}"), row.text.clone());
+                }
+            }
+            for (row_index, row) in menu.additions.iter().enumerate() {
+                texts.insert(format!("{prefix}_row_{}", row_index + 1), row.text.clone());
             }
         }
     }

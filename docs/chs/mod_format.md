@@ -291,7 +291,13 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 ### 3.3 选项菜单皮肤（choice.dialog）
 
-**仅 `Options` 可用**（默认，纯文本选项；Dice 为骰子节点内部专用）。其余皮肤（Talk/Meet/Door/Section_* 等）是自由场景的 break 格式菜单（选项文本为 `类型+key+行动点+贡献` 四段 `+` 分隔），纯文本选项会触发 `BreakOptionButton.UpdateContent` 的 IndexOutOfRange 崩溃（菜单冻结）——编译器直接报错拒绝。发射：`setmenudialog(menudialogs.Options)` → `choose()` → `menudialogs.Options.SetActive(false)`。
+`Options` 是默认的普通菜单，包含 2–4 项，每项填写 `text` 和 `goto`。`Talk` 使用原版「休憩」议题面板，包含 1–31 项，可填写 `menu_title`。每项另可填写 `kind`（默认 `event`）、`action` 和 `contribution`（默认 0）。议题中至少有一项零消耗。Host 通过 `BreakOptionButton` 显示原版四列，选中自定义议题后按配置扣点，再进入对应分支。面板标题和议题名称通过 `texts.json` 注册。
+
+原版章节补丁可在 `vanilla_patch.menus` 保存议题编辑。每个位置使用 `find`、`occurrence` 和 `skin`，可填写 `title`、`rows` 和 `additions`。`rows` 按原版序号保存待匹配的 `original`、可选新标题 `text` 和隐藏标记 `hidden`。`additions` 中每项填写 `text`、`kind`、`action`、`contribution` 和同包目标章节 `script`。支持安装游戏内识别到的 `Talk`、`Meet`、`Door`、`SectionFree01` 和 `SectionFree02` 议题列表。原版条件、选中后的分支和扣点继续由对应的原版脚本处理。
+
+自定义议题面板的 `menu_appearance` 与原版补丁中每个面板的 `appearance` 可分别设置 `background`、`character` 和 `portrait`。背景接受原版 View ID 或作品图片引用，人物接受原版 ID 或作品人物引用，表情留空使用默认值。配置只在面板打开期间生效，关闭即清理。
+
+议题面板要求 Host 1.6.15，导出时自动声明最低版本。原版面板沿用自身的按钮容量。当前显示内容装不下或修改后没有可选项时，Host 会记录原因并显示原版列表。
 
 ### 3.4 同时执行组（parallel）
 

@@ -1,21 +1,24 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace MortalModHost
 {
     // Own only our skin/font/textures. Never change a game skin or font asset.
     internal static class ModMenuTheme
     {
-        internal static readonly Color Ink = new Color32(232, 237, 244, 255);
-        internal static readonly Color MutedInk = new Color32(163, 176, 193, 255);
-        internal static readonly Color Rule = new Color32(60, 69, 82, 255);
-        internal static readonly Color Accent = new Color32(144, 195, 229, 255);
+        internal static readonly Color Ink = new Color32(241, 229, 210, 255);
+        internal static readonly Color MutedInk = new Color32(201, 185, 160, 255);
+        internal static readonly Color Rule = new Color32(102, 80, 54, 255);
+        internal static readonly Color Accent = new Color32(231, 185, 113, 255);
+        internal static readonly Color Backdrop = new Color(.085f, .061f, .038f, .40f);
         private static readonly List<Texture2D> Textures = new List<Texture2D>();
         private static GUISkin _skin;
         private static Font _font;
         private static string _locale;
         internal static GUIStyle Title, Heading, Body, Muted, Caption, Card, Primary, Tab, SelectedTab, Row, SelectedRow, Badge, Notice, Close;
-        internal static GUIStyle Header, HeaderTitle, HeaderCaption, Sidebar, RowTitle, Single, Chip, QuietChip, ErrorChip, Link;
+        internal static GUIStyle HeaderTitle, RowTitle, Single, Chip, QuietChip, ErrorChip, Link, Entry, Shortcut;
         internal static float Scale { get { return Mathf.Clamp(Mathf.Min(Screen.width / 1440f, Screen.height / 900f), .5f, 2f); } }
 
         internal static GUISkin Skin
@@ -30,14 +33,23 @@ namespace MortalModHost
         private static Texture2D Surface(Color32 fill, Color32 edge)
         {
             const int size = 64;
+            const int radius = 6;
             var pixels = new Color32[size * size];
-            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+            var light = new Color32((byte)(fill.r + 7), (byte)(fill.g + 5), (byte)(fill.b + 3), fill.a);
+            for (int y = 0; y < size; y++)
             {
-                bool outside = (x == 0 || x == size - 1) && (y < 2 || y >= size - 2)
-                    || (y == 0 || y == size - 1) && (x < 2 || x >= size - 2);
-                pixels[y * size + x] = outside ? new Color32(0, 0, 0, 0)
-                    : x == 0 || y == 0 || x == size - 1 || y == size - 1 ? edge
-                    : fill;
+                var color = Color32.Lerp(fill, light, y / (float)(size - 1));
+                for (int x = 0; x < size; x++)
+                {
+                    int horizontal = Math.Min(x, size - 1 - x);
+                    int vertical = Math.Min(y, size - 1 - y);
+                    int dx = Math.Max(0, radius - horizontal - 1);
+                    int dy = Math.Max(0, radius - vertical - 1);
+                    int distance = dx * dx + dy * dy;
+                    pixels[y * size + x] = distance >= radius * radius ? default(Color32)
+                        : horizontal == 0 || vertical == 0 || distance >= (radius - 1) * (radius - 1) ? edge
+                        : color;
+                }
             }
             var texture = new Texture2D(size, size, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Bilinear };
             texture.SetPixels32(pixels);
@@ -59,6 +71,20 @@ namespace MortalModHost
         private static void State(GUIStyleState state, Texture2D texture, Color text)
         { state.background = texture; state.textColor = text; }
 
+        private static Font TitleFont()
+        {
+            if (_locale != I18n.Chs && _locale != I18n.Cht) return _font;
+            string title = I18n.MenuT("menu.title");
+            Font[] loaded = Resources.FindObjectsOfTypeAll<Font>();
+            foreach (string name in new[] { "SourceHanSerif-Bold", "SourceHanSerifTC-Bold", "SourceHanSerifSC-Bold" })
+            {
+                var font = Array.Find(loaded, face => face != null && face.name == name);
+                if (font != null && Array.TrueForAll(title.ToCharArray(), c => char.IsWhiteSpace(c) || font.HasCharacter(c)))
+                    return font;
+            }
+            return _font;
+        }
+
         private static void Build()
         {
             _skin = Object.Instantiate(GUI.skin);
@@ -73,22 +99,22 @@ namespace MortalModHost
             foreach (int size in new[] { 13, 14, 16 }) _font.RequestCharactersInTexture(characters, size, FontStyle.Normal);
             foreach (int size in new[] { 16, 19, 23 }) _font.RequestCharactersInTexture(characters, size, FontStyle.Bold);
             _skin.font = _font;
-            var frame = Surface(new Color32(28, 32, 39, 255), new Color32(66, 75, 89, 255));
-            var card = Surface(new Color32(37, 43, 52, 255), new Color32(54, 63, 76, 255));
-            var sidebar = Surface(new Color32(31, 36, 44, 255), new Color32(31, 36, 44, 255));
-            var control = Surface(new Color32(48, 56, 68, 255), new Color32(63, 74, 89, 255));
-            var hover = Surface(new Color32(59, 71, 87, 255), new Color32(78, 94, 114, 255));
-            var pressed = Surface(new Color32(43, 51, 63, 255), new Color32(78, 101, 124, 255));
-            var selected = Surface(new Color32(44, 65, 85, 255), new Color32(62, 91, 119, 255));
-            var primary = Surface(new Color32(51, 103, 141, 255), new Color32(73, 131, 172, 255));
-            var primaryHover = Surface(new Color32(63, 122, 162, 255), new Color32(92, 152, 193, 255));
-            _skin.window = new GUIStyle(_skin.window) { border = new RectOffset(4, 4, 4, 4), padding = new RectOffset(), margin = new RectOffset(), fixedWidth = 0, fixedHeight = 0 };
+            var frame = Surface(new Color32(34, 29, 23, 250), new Color32(132, 106, 71, 255));
+            var card = Surface(new Color32(48, 41, 32, 255), new Color32(88, 71, 52, 255));
+            var quiet = Surface(new Color32(51, 42, 32, 255), new Color32(81, 66, 48, 255));
+            var control = Surface(new Color32(58, 49, 37, 255), new Color32(104, 85, 61, 255));
+            var hover = Surface(new Color32(79, 65, 46, 255), new Color32(151, 119, 75, 255));
+            var pressed = Surface(new Color32(47, 39, 28, 255), new Color32(152, 115, 69, 255));
+            var selected = Surface(new Color32(81, 62, 41, 255), new Color32(142, 111, 69, 255));
+            var primary = Surface(new Color32(130, 82, 42, 255), new Color32(198, 151, 88, 255));
+            var primaryHover = Surface(new Color32(154, 101, 50, 255), new Color32(223, 173, 101, 255));
+            _skin.window = new GUIStyle(_skin.window) { border = new RectOffset(7, 7, 7, 7), padding = new RectOffset(), margin = new RectOffset(), fixedWidth = 0, fixedHeight = 0 };
             State(_skin.window.normal, frame, Ink); State(_skin.window.onNormal, frame, Ink);
             _skin.label = Text(16, Ink);
             _skin.button = Text(16, Ink);
             _skin.button.wordWrap = true;
             _skin.button.alignment = TextAnchor.MiddleCenter;
-            _skin.button.border = new RectOffset(4, 4, 4, 4);
+            _skin.button.border = new RectOffset(7, 7, 7, 7);
             _skin.button.padding = new RectOffset(10, 10, 1, 1);
             _skin.button.margin = new RectOffset(0, 6, 3, 3);
             State(_skin.button.normal, control, Ink); State(_skin.button.hover, hover, Ink);
@@ -97,13 +123,13 @@ namespace MortalModHost
             _skin.textField = new GUIStyle(_skin.button) { alignment = TextAnchor.MiddleLeft, fontSize = 16, wordWrap = false, padding = new RectOffset(10, 10, 2, 2) };
             State(_skin.textField.normal, card, Ink); State(_skin.textField.focused, selected, Ink);
             _skin.settings.cursorColor = Accent;
-            _skin.settings.selectionColor = new Color(.35f, .6f, .85f, .4f);
+            _skin.settings.selectionColor = new Color(.80f, .55f, .27f, .4f);
             _skin.verticalScrollbar.fixedWidth = 9;
             _skin.verticalScrollbar.normal.background = null;
             _skin.verticalScrollbarThumb = new GUIStyle(_skin.button) { fixedWidth = 9, fixedHeight = 0, border = new RectOffset(3, 3, 3, 3), padding = new RectOffset(), margin = new RectOffset() };
             State(_skin.verticalScrollbarThumb.normal, pressed, Ink);
             _skin.verticalScrollbarUpButton.fixedHeight = _skin.verticalScrollbarDownButton.fixedHeight = 0;
-            _skin.box = new GUIStyle(_skin.window) { padding = new RectOffset(18, 18, 18, 18), margin = new RectOffset(0, 0, 0, 12) };
+            _skin.box = new GUIStyle(_skin.window) { padding = new RectOffset(18, 18, 15, 15), margin = new RectOffset(0, 0, 0, 12) };
             State(_skin.box.normal, card, Ink);
             Title = Text(24, Ink, FontStyle.Bold);
             Heading = Text(19, Ink, FontStyle.Bold);
@@ -118,7 +144,7 @@ namespace MortalModHost
             Tab = new GUIStyle(_skin.button) { alignment = TextAnchor.MiddleCenter, padding = new RectOffset(10, 10, 1, 1), fontSize = 16 };
             State(Tab.normal, null, MutedInk);
             SelectedTab = new GUIStyle(Tab) { fontStyle = FontStyle.Bold };
-            State(SelectedTab.normal, selected, Ink); State(SelectedTab.hover, selected, Ink);
+            State(SelectedTab.normal, selected, Accent); State(SelectedTab.hover, hover, Accent);
             Row = new GUIStyle(_skin.button) { margin = new RectOffset() };
             State(Row.normal, null, Ink);
             SelectedRow = new GUIStyle(Row);
@@ -127,19 +153,22 @@ namespace MortalModHost
             Badge.alignment = TextAnchor.MiddleCenter;
             Notice = Text(14, new Color32(232, 189, 132, 255));
             Close = new GUIStyle(_skin.button) { padding = new RectOffset(), margin = new RectOffset(), fontSize = 23 };
-            Header = new GUIStyle(Card);
-            State(Header.normal, null, Ink);
-            HeaderTitle = Text(23, Ink, FontStyle.Bold); HeaderTitle.alignment = TextAnchor.MiddleLeft;
-            HeaderCaption = Text(13, MutedInk); HeaderCaption.alignment = TextAnchor.MiddleLeft;
-            Sidebar = new GUIStyle(Card); State(Sidebar.normal, sidebar, Ink);
+            State(Close.normal, null, MutedInk);
+            HeaderTitle = Text(29, Ink, FontStyle.Bold); HeaderTitle.alignment = TextAnchor.MiddleLeft;
+            Font title = TitleFont();
+            HeaderTitle.font = title;
+            if (title != _font) HeaderTitle.fontStyle = FontStyle.Normal;
             RowTitle = Text(16, Ink, FontStyle.Bold);
             Single = Text(14, MutedInk); Single.wordWrap = false; Single.alignment = TextAnchor.MiddleLeft;
             Chip = Text(13, Accent, FontStyle.Bold); Chip.alignment = TextAnchor.MiddleCenter;
-            Chip.normal.background = selected; Chip.border = new RectOffset(4, 4, 4, 4); Chip.padding = new RectOffset(8, 8, 1, 1);
-            QuietChip = new GUIStyle(Chip); QuietChip.normal.textColor = MutedInk; QuietChip.normal.background = sidebar;
+            Chip.normal.background = selected; Chip.border = new RectOffset(7, 7, 7, 7); Chip.padding = new RectOffset(8, 8, 1, 1);
+            QuietChip = new GUIStyle(Chip); QuietChip.normal.textColor = MutedInk; QuietChip.normal.background = quiet;
             ErrorChip = new GUIStyle(Chip); ErrorChip.normal.textColor = new Color32(232, 189, 132, 255);
             ErrorChip.normal.background = Surface(new Color32(69, 52, 42, 255), new Color32(91, 69, 53, 255));
             Link = new GUIStyle(_skin.button) { fontSize = 14, padding = new RectOffset(8, 8, 1, 1) };
+            Entry = new GUIStyle(_skin.button) { fontStyle = FontStyle.Bold };
+            State(Entry.normal, frame, Accent);
+            Shortcut = new GUIStyle(Caption) { alignment = TextAnchor.MiddleRight };
         }
 
         internal static void Fill(Rect rect, Color color)

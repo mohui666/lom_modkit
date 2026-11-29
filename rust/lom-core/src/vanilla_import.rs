@@ -221,6 +221,10 @@ pub fn import_patch(
     translations: &BTreeMap<String, String>,
 ) -> Result<Value> {
     let patch = crate::vanilla_patch::parse(story)?.context("当前章节不是原版补丁")?;
+    ensure!(
+        patch.menus.is_empty(),
+        "当前章节含议题面板修改，请在原版章节补丁中继续编辑"
+    );
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     crate::vanilla_patch::apply(source, &patch.edits)?;
     let mut imported = import(

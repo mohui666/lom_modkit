@@ -63,6 +63,10 @@ pub fn validate_story_with_content_root(
 }
 static SCRIPT_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_\-]{1,64}$").expect("script ID pattern"));
+
+pub(crate) fn valid_script_id(id: &str) -> bool {
+    SCRIPT_ID.is_match(id)
+}
 static MOD_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9_\-]{1,64}$").expect("MOD ID pattern"));
 static NODE_ID: LazyLock<Regex> =
@@ -143,7 +147,7 @@ fn require(v: &Value, keys: &[&str], label: &str) -> Result<()> {
 fn user(v: &Value) -> bool {
     v.as_str().is_some_and(|x| x.starts_with("user:"))
 }
-fn user_ref(v: &Value, label: &str) -> Result<()> {
+pub(crate) fn user_ref(v: &Value, label: &str) -> Result<()> {
     ensure!(user(v), "{label}: 必须是 user: 用户内容引用");
     ensure!(
         USER_ID.is_match(&string(v)[5..]),
@@ -161,7 +165,7 @@ fn type_valid(tag: &str, v: &Value) -> bool {
         }
         "bool" => v.is_boolean(),
         "list" => v.is_array(),
-        "expr" => v.is_object(),
+        "expr" | "object" => v.is_object(),
         "talent_level" => v.as_f64().is_some_and(|n| n == 1.0 || n == -1.0),
         "save_button" => v.as_f64().is_some_and(|n| n == 0.0 || n == 1.0),
         "script_id" => v.as_str().is_some_and(|x| SCRIPT_ID.is_match(x)),
@@ -263,6 +267,11 @@ fn version_greater(
             l.len() > r.len()
         }
     }
+}
+
+pub(crate) fn host_below(manifest: &Value, field: &str, required: &str) -> Result<bool> {
+    let Some(value) = manifest.get(field) else { return Ok(true) };
+    Ok(version_greater(&version(&json!(required), field)?, &version(value, field)?))
 }
 pub fn validate_manifest(manifest: &Value) -> Result<()> {
     manifest_inner(manifest).map_err(|error| anyhow::anyhow!("manifest.json: {error:#}"))
@@ -1375,8 +1384,18 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             );
         }
         "choice" => {
-            options(n, 2, 4, &["text", "goto"], &[])?;
-            ensure!(text(n,"dialog","Options")=="Options","dialog 只支持 \"Options\"；自由场景 break 格式菜单会触发 BreakOptionButton 解析崩溃（IndexOutOfRange，菜单冻结无法点击）");
+            let dialog = text(n, "dialog", "Options");
+            ensure!(
+                matches!(dialog, "Options" | "Talk"),
+                "菜单样式只支持普通选项（Options）或休憩议题面板（Talk）"
+            );
+            let (min, max) = if dialog == "Talk" {
+                (1, crate::activity_menu::MAX_ROWS)
+            } else {
+                (2, 4)
+            };
+            options(n, min, max, &["text", "goto"], &["kind", "action", "contribution"])?;
+            crate::activity_menu::validate_choice(n, catalog)?;
         }
         "dice" => dice(n, catalog)?,
         "music" | "sound" => {
@@ -1822,7 +1841,12 @@ pub(crate) fn validate_story_before_1_4_17(
 }
 fn story_inner(story: &Value, catalog: &Value, check_effect_names: bool) -> Result<()> {
     object(story, "顶层必须是 JSON 对象")?;
-    crate::vanilla_patch::parse(story)?;
+    if let Some(patch) = crate::vanilla_patch::parse(story)? {
+        for (index, menu) in patch.menus.iter().enumerate() {
+            menu.appearance.validate(catalog)
+                .with_context(|| format!("原版章节 {} 的第 {} 处议题面板", patch.target, index + 1))?;
+        }
+    }
     let imported = crate::vanilla_import::parse(story)?;
     ensure!(
         !has(story, "battle_presets"),

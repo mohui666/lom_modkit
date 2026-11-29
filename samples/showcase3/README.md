@@ -40,7 +40,9 @@ cargo run --locked -p lomc -- inspect out/showcase3-check/showcase3.lommod --jso
 
 主路径包括演出、Gameplay、可跳过的 Combat／Battle，以及死亡测试或安全返回。事件演出、原版剧情补丁和人物补绘等章节可单独选择查看。
 
-第三章 `combat_demo` 的决斗使用原版后山专用背景 `combat:back_combat_backmountain_1`。第一回合后林灯与赵活依次说话，双方存活至第三回合时，最后一句播完后进入胜利分支。本样例导出包需要 Host 1.6.14。
+第一章的「院中休憩」用 `choice1` 展示自定义议题面板。面板打开时使用寝室背景和小师妹立绘。「去院里切磋」消耗一点行动，「告辞」免费，两项都会回到后续剧情。
+
+第三章 `combat_demo` 的决斗使用原版后山专用背景 `combat:back_combat_backmountain_1`。第一回合后林灯与赵活依次说话，双方存活至第三回合时，最后一句播完后进入胜利分支。本样例导出包需要 Host 1.6.15。
 
 ## 游戏手动检查
 

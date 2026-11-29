@@ -206,9 +206,8 @@ namespace MortalModHost
                     LuaManagerPatch.Log?.LogInfo("Combat 专用背景已选择：" + _combatSpriteName);
                     return;
                 }
-                EnsureAddressMap();
-                if (!_addresses.TryGetValue(background, out _address)
-                    || string.IsNullOrEmpty(_address))
+                _address = OfficialViewAddress(background);
+                if (string.IsNullOrEmpty(_address))
                     throw new InvalidOperationException("找不到官方背景：" + background);
                 LuaManagerPatch.Log?.LogInfo(
                     "Combat 独立背景已绑定：" + background + " / " + _address);
@@ -221,6 +220,12 @@ namespace MortalModHost
                 LuaManagerPatch.Log?.LogError(
                     "Combat 独立背景解析失败；保留可用背景继续决斗：" + ex);
             }
+        }
+
+        internal static string OfficialViewAddress(string view)
+        {
+            EnsureAddressMap();
+            return _addresses.TryGetValue(view, out string address) ? address : null;
         }
 
         private static void EnsureAddressMap()

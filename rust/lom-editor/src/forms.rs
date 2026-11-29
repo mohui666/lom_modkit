@@ -472,6 +472,12 @@ impl Catalog {
         nodes: &[String],
         stories: &[String],
     ) -> Vec<(String, String)> {
+        if kind == "menu_dialog" && node["type"] == "choice" {
+            return [("Options", "activity.skin.Options"), ("Talk", "activity.custom_skin")]
+                .into_iter()
+                .map(|(id, label)| (id.into(), crate::i18n::key(label)))
+                .collect();
+        }
         if kind == "mood_character" {
             return localized_rows(&self.data["characters"], "characters");
         }
@@ -916,6 +922,17 @@ impl Catalog {
                 if !field_visible(&kind, node, key) {
                     continue;
                 }
+                if key == "options" && lom_core::activity_menu::is_activity(node) {
+                    let mut settings = lom_core::activity_menu::Appearance::from_choice(node).unwrap_or_default();
+                    if crate::activity_menu_ui::appearance(ui, self, &mut settings) {
+                        if settings.is_empty() {
+                            node.as_object_mut().unwrap().remove("menu_appearance");
+                        } else {
+                            node["menu_appearance"] = json!(settings);
+                        }
+                        changed = true;
+                    }
+                }
                 changed |= self.field(
                     ui,
                     node,
@@ -1268,6 +1285,8 @@ impl Catalog {
         node_ids: &[String],
         story_ids: &[String],
     ) -> bool {
+        let activity = lom_core::activity_menu::is_activity(node);
+        let kind = if activity && kind == "options" { "activity_options" } else { kind };
         if kind == "game_flag" || key == "flag" && node["source"] == "flag_value" {
             return crate::game_flags::field(ui, &self.data, node, key, label, optional);
         }
@@ -1555,7 +1574,11 @@ impl Catalog {
         let specific = format!("field.{}.{}", node["type"].as_str().unwrap_or(""), key);
         let generic = format!("field.{key}");
         let localized = crate::i18n::key(&specific);
-        let label = if crate::i18n::locale() == "chs" {
+        let label = if key == "menu_title" {
+            crate::i18n::key("activity.title")
+        } else if activity && key == "options" {
+            crate::i18n::key("activity.rows")
+        } else if crate::i18n::locale() == "chs" {
             label.to_owned()
         } else if (node["type"] == "effect" && matches!(key, "play" | "x" | "y" | "a" | "b" | "c"))
             || (node["type"] == "character_title"
@@ -1836,6 +1859,7 @@ impl Catalog {
                             c
                         }
                         "options"
+                        | "activity_options"
                         | "cases"
                         | "dice_bands"
                         | "vars"
@@ -2676,6 +2700,9 @@ fn dim_target_buttons(ui: &mut Ui, node: &mut Value) -> bool {
 }
 
 fn field_visible(kind: &str, node: &Value, key: &str) -> bool {
+    if kind == "choice" && key == "menu_title" {
+        return lom_core::activity_menu::is_activity(node);
+    }
     if kind == "say" && key == "highlight_characters" {
         return node["mode"] == "narrative" && node["inherit_dialog"] != true;
     }
@@ -2842,6 +2869,7 @@ fn default_for(kind: &str) -> Value {
         "percent_scale" | "percent_cg_scale" | "percent_opacity" => json!(100),
         "percent_position" | "percent_offset" => json!(0),
         "options"
+        | "activity_options"
         | "cases"
         | "dice_bands"
         | "vars"
@@ -2858,7 +2886,7 @@ fn default_for(kind: &str) -> Value {
 }
 fn row_template(kind: &str) -> Value {
     match kind {
-        "options" => json!({"text":"新选项","goto":""}),
+        "options" | "activity_options" => json!({"text":"新选项","goto":""}),
         "cases" => json!({"value":1,"goto":""}),
         "dice_bands" => json!({"text":"结果","goto":""}),
         "vars" => json!({"name":"","value":""}),
@@ -2910,14 +2938,40 @@ fn array_editor(
                 {
                     return;
                 }
+                if kind == "activity_options" && array[i].is_object() {
+                    use lom_core::activity_menu::{cost, kind as row_kind};
+                    let row = &mut array[i];
+                    let mut text = row["text"].as_str().unwrap_or("").to_owned();
+                    let mut category = row_kind(row).to_owned();
+                    let mut action = cost(row, "action");
+                    let mut contribution = cost(row, "contribution");
+                    if crate::activity_menu_ui::row_fields(
+                        ui, &mut text, &mut category, &mut action, &mut contribution,
+                    ) {
+                        row["text"] = json!(text);
+                        row["kind"] = json!(category);
+                        row["action"] = json!(action);
+                        row["contribution"] = json!(contribution);
+                        changed = true;
+                    }
+                }
                 if let Some(obj) = array[i].as_object_mut() {
                     for (key, val) in obj.iter_mut() {
+                        if kind == "activity_options" && key != "goto"
+                            || kind == "options" && matches!(key.as_str(), "kind" | "action" | "contribution")
+                        {
+                            continue;
+                        }
                         ui.push_id(key, |ui| {
                             if matches!(
                                 key.as_str(),
                                 "goto" | "win" | "lose" | "success" | "failure"
                             ) {
-                                ui.label(format!("{key} *"));
+                                if kind == "activity_options" {
+                                    ui.label(crate::i18n::key("activity.target_step"));
+                                } else {
+                                    ui.label(format!("{key} *"));
+                                }
                                 let mut s = val.as_str().unwrap_or("").to_owned();
                                 let mut edited = false;
                                 SearchCombo::from_id_salt("target")
@@ -2967,6 +3021,9 @@ fn array_editor(
                             }
                         });
                     }
+                    if kind == "activity_options" {
+                        return;
+                    }
                     let key_id = ui.id().with("new-key");
                     let mut key = ui.data_mut(|d| d.get_temp::<String>(key_id).unwrap_or_default());
                     ui.horizontal(|ui| {
@@ -3013,12 +3070,15 @@ fn array_editor(
         "support"
     };
     let reference_list = matches!(kind, "support_list" | "skill_list");
-    let can_add = !reference_list
+    let can_add = if kind == "activity_options" {
+        ui.small(crate::i18n::key("activity.free_row_help"));
+        array.len() < lom_core::activity_menu::MAX_ROWS
+    } else { !reference_list
         || array.len() < (if kind == "skill_list" { 8 } else { 16 })
             && catalog
                 .options(reference_kind, &Value::Null, &[], &[])
                 .iter()
-                .any(|(id, _)| !array.iter().any(|value| value == id));
+                .any(|(id, _)| !array.iter().any(|value| value == id)) };
     if reference_list && !can_add {
         ui.weak(tr(
             "请先导入可用招式或援助；每种内容只能选择一次，并受数量上限限制。",

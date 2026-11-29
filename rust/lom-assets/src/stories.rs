@@ -90,6 +90,11 @@ pub fn translations(game: &Path, source: &str) -> Result<BTreeMap<String, String
         keys.insert(reference.split('|').next().unwrap().into());
         options.insert(reference);
     }
+    for capture in Regex::new(r#"["'][a-z]+\+((?:O_|T_)[A-Za-z0-9_-]+)\+\d+\+\d+["']"#)?
+        .captures_iter(source)
+    {
+        keys.insert(capture[1].to_owned());
+    }
     if keys.is_empty() {
         return Ok(BTreeMap::new());
     }

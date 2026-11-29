@@ -426,6 +426,7 @@ namespace MortalModHost
         private static void ResetLuaEnvironment(LuaEnvironment env, bool stopCoroutines)
         {
             if (env == null) return;
+            ActivityMenuAppearance.ClearAll();
             if (stopCoroutines)
                 env.StopAllCoroutines();
             Traverse fields = Traverse.Create(env);
@@ -536,6 +537,7 @@ namespace MortalModHost
                 Script script = env.Interpreter;
                 if (script == null)
                     throw new InvalidOperationException("LuaEnvironment.Interpreter 为 null");
+                ActivityMenuRuntime.Bind(script);
                 VanillaImportSource importedSource = null;
                 script.Globals["mod_begin_vanilla_import"] = (Action<string>)(storyId =>
                 {

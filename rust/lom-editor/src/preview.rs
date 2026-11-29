@@ -564,6 +564,7 @@ fn begin_step(state: &mut Value) {
     restore_narration_highlight(state);
     state["dialog"] = Value::Null;
     state["choice"] = Value::Null;
+    state["activity_title"] = Value::Null;
     state["dialogue_mood"] = Value::Null;
 }
 
@@ -966,7 +967,12 @@ fn apply(s: &mut Value, n: &Value) {
             }
             s["dialog"] = n.clone();
         }
-        "choice" => s["choice"] = n["options"].clone(),
+        "choice" => {
+            s["choice"] = n["options"].clone();
+            if lom_core::activity_menu::is_activity(n) {
+                s["activity_title"] = json!(text(n, "menu_title"));
+            }
+        }
         _ => {}
     }
 }
@@ -2437,6 +2443,22 @@ impl Preview {
             self.layout_context = context;
         }
         let mut state = self.state_with_revision(story, target, revision).clone();
+        if state["activity_title"].is_string() && lom_core::activity_menu::is_activity(node) {
+            if let Ok(appearance) = lom_core::activity_menu::Appearance::from_choice(node) {
+                if appearance.background.starts_with("user:") {
+                    apply(&mut state, &json!({"type":"background","action":"show","image":appearance.background}));
+                } else if !appearance.background.is_empty() {
+                    apply(&mut state, &json!({"type":"scene","view":appearance.background}));
+                }
+                if !appearance.character.is_empty() {
+                    state["actors"] = json!({});
+                    state["dimming"] = json!({});
+                    let portrait = if appearance.portrait.is_empty() { "normal" } else { &appearance.portrait };
+                    apply(&mut state, &json!({"type":"show","character":appearance.character,
+                        "position":"Talk","portrait":portrait,"facing":"right"}));
+                }
+            }
+        }
         if !self.stage_only
             && state["camera_filters"]
                 .as_object()
@@ -3638,19 +3660,23 @@ impl Preview {
             .as_array()
             .filter(|_| covered == 0.0 && !self.layout_mode)
         {
-            for (i, item) in options.iter().enumerate() {
-                let button = Rect::from_min_size(
-                    Pos2::new(
-                        rect.left() + rect.width() * 0.25,
-                        rect.top() + rect.height() * 0.30 + i as f32 * 35.0,
-                    ),
-                    Vec2::new(rect.width() * 0.5, 30.0),
-                );
-                if ui
-                    .put(button, egui::Button::new(text(item, "text")))
-                    .clicked()
-                {
-                    choice = Some(text(item, "goto").to_owned());
+            if let Some(title) = state["activity_title"].as_str() {
+                choice = crate::activity_menu_ui::preview(ui, &painter, rect, title, options);
+            } else {
+                for (i, item) in options.iter().enumerate() {
+                    let button = Rect::from_min_size(
+                        Pos2::new(
+                            rect.left() + rect.width() * 0.25,
+                            rect.top() + rect.height() * 0.30 + i as f32 * 35.0,
+                        ),
+                        Vec2::new(rect.width() * 0.5, 30.0),
+                    );
+                    if ui
+                        .put(button, egui::Button::new(text(item, "text")))
+                        .clicked()
+                    {
+                        choice = Some(text(item, "goto").to_owned());
+                    }
                 }
             }
         }
