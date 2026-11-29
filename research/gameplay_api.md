@@ -26,6 +26,8 @@
 
 养成 F8 开发操作先显式绑定当前玩法与存档槽，仅原版＋MOD或允许原版事件的固定编辑器临时战役可用。改日期复用 setter、重置行动与新旬标志，再按原 `ChangeScene("Free")` 顺序只运行一次任务检查和触发判定，沿既有自动事件优先级载入 Story/Free，不强制指定事件。跳章节验证当前原版资源后使用 `SetStoryScript/SetStartScript/LoadStory` 从正文开头载入，不伪造来源、不补齐任务历史。未主动保存；原自动保存和槽归属规则照常。开发请求使用 format 3、developer_mode=true，并保留隔离事件测试的完整目标与跟踪字段；旧 format 1/2 不获得该权限。
 
+事件测试准备章可能在 `LuaManager.Init()` 启动的 `SceneController.UnloadLoading()` 完成前请求 `ChangeScene("Free")`。下一次 `LoadLoadingScene()` 写入同一个 `Loading1` 名称，前次卸载结束又清空 `_currentLoadingScene`，使新场景上方残留读取遮罩。Host 只延后当前隔离事件测试准备章的结束请求，等待 Story 和 `_currentLoadingScene` 就绪后调用原 `ChangeScene` 完成事件结算和调度。实机用同一隔离测试进入四月上旬养成，随后跳到四月中旬，原版剧情 `S8400_01` 正常显示。
+
 ## 2026-11-16 严格固定字号
 
 本次实时定向读取 `Fungus.SayDialog.DoSay/StoryTextObject/Clear/OnDestroy`、`Fungus.Writer.UpdateOpenMarkup/ConcatenateString`、`TextTagParser.Tokenize`、`Mortal.Core.CharacterSayDialog.DoSay`、`CustomSayDialog.DoSay` 与当前 `UnityEngine.UI.Text.GetGenerationSettings`。Writer 对已显示字符添加 `<size>`，尚未显示的部分使用隐藏颜色；正文逐字增长时，开启的 best-fit 会重复改变整体比例。直接关闭 best-fit 则让旧版长句原有的最终适配消失，表现为原有 40 号长文变大。
