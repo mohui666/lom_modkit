@@ -1512,6 +1512,13 @@
     "ja": "同じプロパティへの操作が重複しています。下の詳細に従って分けてください。同じ人物の移動・回転・向き・吹き出しは同時に実行できます。",
     "ko": "동작들이 같은 속성을 중복 제어합니다. 아래 설명에 따라 분리하세요. 한 인물의 이동, 회전, 방향, 말풍선은 동시에 실행할 수 있습니다."
   },
+  "editor.error.dim_target": {
+    "chs": "请在明暗设置里选择单个人物，或对所有已登场人物应用明暗。",
+    "cht": "請在明暗設定裡選擇單個人物，或對所有已登場人物套用明暗。",
+    "en": "Choose one character or apply the dimming setting to all onstage characters.",
+    "ja": "明暗設定で人物を一人選ぶか、登場中の全員に適用してください。",
+    "ko": "밝기 설정에서 한 인물을 선택하거나 등장 중인 모든 인물에게 적용하세요."
+  },
   "editor.error.step_id": {
     "chs": "请修改此步骤的编号，只使用英文字母、数字和下划线。",
     "cht": "請修改此步驟的編號，只使用英文字母、數字和底線。",
@@ -1934,6 +1941,56 @@
   },
   "editor.combat.dialogue_enemy": {
     "chs": "对手", "cht": "對手", "en": "Opponent", "ja": "対戦相手", "ko": "상대"
+  },
+  "editor.combat.dialogue_player_guest": {
+    "chs": "我方第三人", "cht": "我方第三人", "en": "Ally speaker", "ja": "味方の第三者", "ko": "아군 제3자"
+  },
+  "editor.combat.dialogue_enemy_guest": {
+    "chs": "敌方第三人", "cht": "敵方第三人", "en": "Enemy speaker", "ja": "敵方の第三者", "ko": "적군 제3자"
+  },
+  "editor.combat.official_support": {
+    "chs": "{name}（原版 {id}）", "cht": "{name}（原版 {id}）", "en": "{name} (Base game {id})", "ja": "{name}（原作 {id}）", "ko": "{name} (본편 {id})"
+  },
+  "editor.combat.custom_support": {
+    "chs": "{name}（自定义）", "cht": "{name}（自訂）", "en": "{name} (Custom)", "ja": "{name}（カスタム）", "ko": "{name} (사용자 지정)"
+  },
+  "editor.branch.multiple": {
+    "chs": "多条件判定", "cht": "多條件判定", "en": "Multiple conditions", "ja": "複数条件", "ko": "다중 조건"
+  },
+  "editor.branch.add": {
+    "chs": "添加条件", "cht": "新增條件", "en": "Add condition", "ja": "条件を追加", "ko": "조건 추가"
+  },
+  "editor.branch.all": {
+    "chs": "全部满足", "cht": "全部符合", "en": "All conditions", "ja": "すべて満たす", "ko": "모두 충족"
+  },
+  "editor.branch.any": {
+    "chs": "任一满足", "cht": "任一符合", "en": "Any condition", "ja": "いずれかを満たす", "ko": "하나라도 충족"
+  },
+  "editor.branch.row": {
+    "chs": "条件 {index}", "cht": "條件 {index}", "en": "Condition {index}", "ja": "条件 {index}", "ko": "조건 {index}"
+  },
+  "editor.branch.invert": {
+    "chs": "不成立时满足", "cht": "不成立時符合", "en": "Require false", "ja": "偽なら成立", "ko": "거짓일 때 충족"
+  },
+  "field.say.text_speed": {
+    "chs": "文字显示速度（字/秒）", "cht": "文字顯示速度（字/秒）", "en": "Text reveal speed (characters/s)", "ja": "文字表示速度（文字/秒）", "ko": "텍스트 표시 속도(글자/초)"
+  },
+  "editor.say.text_speed_hint": {
+    "chs": "0 使用游戏速度。1～200 设置本句逐字显示的速度。",
+    "cht": "0 使用遊戲速度。1～200 設定本句逐字顯示的速度。",
+    "en": "0 uses the game speed. Set 1–200 to adjust the rate for this line.",
+    "ja": "0 はゲームの速度を使います。1〜200 でこの台詞の文字表示速度を調整します。",
+    "ko": "0은 게임 속도를 사용합니다. 1~200으로 이 대사의 글자 표시 속도를 조정합니다."
+  },
+  "field.say.auto_continue": {
+    "chs": "显示完自动接续", "cht": "顯示完自動接續", "en": "Continue when text finishes", "ja": "文字表示後に自動で進む", "ko": "텍스트 표시 후 자동 진행"
+  },
+  "editor.say.auto_continue_hint": {
+    "chs": "文字显示完就执行下一步。若配音还在播放，会在这句结束时停止。",
+    "cht": "文字顯示完就執行下一步。若配音還在播放，會在這句結束時停止。",
+    "en": "Run the next step as soon as the text finishes. Any remaining voice audio stops with the line.",
+    "ja": "文字が表示されたら次のステップに進みます。再生中の音声はこの台詞の終了時に止まります。",
+    "ko": "글자가 모두 표시되면 다음 단계로 진행합니다. 남은 음성은 이 대사가 끝날 때 멈춥니다."
   },
   "editor.combat.dialogue_text": {
     "chs": "输入台词", "cht": "輸入台詞", "en": "Dialogue text", "ja": "台詞を入力", "ko": "대사 입력"

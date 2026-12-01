@@ -12,13 +12,15 @@ namespace MortalModHost
 
         internal sealed class Line
         {
-            internal readonly bool Player;
+            internal readonly string Speaker;
             internal readonly string Text;
+            internal readonly string Character;
 
-            internal Line(bool player, string text)
+            internal Line(string speaker, string text, string character)
             {
-                Player = player;
+                Speaker = speaker;
                 Text = text;
+                Character = character;
             }
         }
 
@@ -48,17 +50,21 @@ namespace MortalModHost
                 int number = ReadRound(row, "round", 1);
                 if (result._limit > 0 && number > result._limit)
                     throw new FormatException("回合对白晚于决斗结束回合");
-                if (!row.TryGetValue("speaker", out object speaker)
-                    || !("player".Equals(speaker) || "enemy".Equals(speaker))
+                if (!row.TryGetValue("speaker", out object rawSpeaker) || !(rawSpeaker is string speaker)
                     || !row.TryGetValue("text", out object body) || !(body is string text)
                     || string.IsNullOrWhiteSpace(text))
                     throw new FormatException("回合对白需要发言方和台词");
+                bool guest = speaker == "player_guest" || speaker == "enemy_guest";
+                row.TryGetValue("character", out object character);
+                if (guest ? string.IsNullOrWhiteSpace(character as string)
+                          : (speaker != "player" && speaker != "enemy") || row.ContainsKey("character"))
+                    throw new FormatException("回合对白发言方无效，第三人需要指定人物");
                 if (!result._dialogues.TryGetValue(number, out List<Line> lines))
                 {
                     lines = new List<Line>();
                     result._dialogues.Add(number, lines);
                 }
-                lines.Add(new Line("player".Equals(speaker), text));
+                lines.Add(new Line(speaker, text, character as string));
             }
             return result;
         }

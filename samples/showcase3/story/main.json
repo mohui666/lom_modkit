@@ -118,6 +118,8 @@
       "id": "say1",
       "type": "say",
       "text": "这是照镜子后的自恋赵活，使用游戏自己的立绘。下一步恢复原版赵活。",
+      "text_speed": 16,
+      "auto_continue": true,
       "character": "player",
       "portrait": "normal",
       "mode": "character"
@@ -126,6 +128,8 @@
       "id": "offscreen_help",
       "type": "say",
       "mode": "offscreen",
+      "text_speed": 80,
+      "auto_continue": true,
       "text": "救命——有人听得见吗？"
     },
     {
@@ -908,30 +912,33 @@
     {
       "id": "say7",
       "type": "say",
-      "text": "下面执行 mod flag 分支。",
+      "text": "下面判定 MOD 旗标已设置，且备用旗标未设置。",
       "portrait": "normal",
       "mode": "narrative"
     },
     {
       "id": "branch1",
       "type": "branch",
-      "flag": "SHOWCASE3_BRANCH",
-      "source": "mod",
-      "cases": [
+      "source": "multiple",
+      "match": "all",
+      "conditions": [
         {
-          "value": 1,
-          "goto": "say8"
+          "source": "mod",
+          "flag": "SHOWCASE3_BRANCH"
         },
         {
-          "value": 2,
-          "goto": "say9"
+          "source": "mod",
+          "flag": "SHOWCASE3_BRANCH_BLOCKED",
+          "invert": true
         }
-      ]
+      ],
+      "success": "say8",
+      "failure": "say9"
     },
     {
       "id": "say8",
       "type": "say",
-      "text": "branch：flag 已设置。",
+      "text": "全部条件满足。",
       "portrait": "normal",
       "mode": "narrative",
       "goto": "message2"
@@ -939,7 +946,7 @@
     {
       "id": "say9",
       "type": "say",
-      "text": "branch：flag 未设置。",
+      "text": "至少有一个条件未满足。",
       "portrait": "normal",
       "mode": "narrative",
       "goto": "message2"

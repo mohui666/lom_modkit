@@ -1645,12 +1645,27 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
             gif_images = true;
         }
     }
+    let dialogue_auto_continue = stories.values().any(|story| {
+        crate::parallel::story_actions(story)
+            .any(|(_, node)| node["type"] == "say" && node["auto_continue"] == true)
+    });
+    let dialogue_speed = stories.values().any(|story| {
+        crate::parallel::story_actions(story).any(|(_, node)| {
+            node["type"] == "say" && node["text_speed"].as_i64().is_some_and(|speed| speed > 0)
+        })
+    });
+    let requires_host_1616 = stories.values().any(|story| {
+        crate::parallel::story_actions(story).any(|(_, node)| validate::uses_extended_combat(node))
+    });
     let requires_host_1614 = stories.values().any(|story| {
         crate::parallel::story_actions(story).any(|(_, node)| {
             node["type"] == "dim" && node["all"] == true || validate::uses_combat_rounds(node)
         })
     });
-    if requires_host_1614
+    if dialogue_auto_continue
+        || dialogue_speed
+        || requires_host_1616
+        || requires_host_1614
         || gif_images
         || extended_character_profile
         || story_affinity
@@ -1678,7 +1693,13 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         || positioned_event_picture
         || dialogue_dimming
     {
-        let (minimum, required) = if requires_host_1614 {
+        let (minimum, required) = if dialogue_auto_continue {
+            ([1, 6, 18], "1.6.18")
+        } else if dialogue_speed {
+            ([1, 6, 17], "1.6.17")
+        } else if requires_host_1616 {
+            ([1, 6, 16], "1.6.16")
+        } else if requires_host_1614 {
             ([1, 6, 14], "1.6.14")
         } else if positioned_event_picture {
             ([1, 6, 12], "1.6.12")

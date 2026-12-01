@@ -68,6 +68,9 @@ pub fn edges(story: &Value) -> Vec<(String, String, String)> {
                 }
             }
             for key in ["options", "cases", "bands"] {
+                if key == "cases" && node["source"] == "multiple" {
+                    continue;
+                }
                 for (i, row) in node[key].as_array().into_iter().flatten().enumerate() {
                     for jump in ["goto", "goto_大成功", "goto_成功", "goto_失败"] {
                         if row[jump].as_str() == Some(&target) {
@@ -1045,6 +1048,17 @@ pub(crate) fn parallel_action_duration(action: &Value) -> f64 {
     lom_core::parallel::start_delay(action) + action_duration(action)
 }
 
+fn dialogue_preview_speed(node: &Value) -> Option<f64> {
+    if node["type"] != "say" {
+        return None;
+    }
+    node["text_speed"]
+        .as_i64()
+        .filter(|&speed| (1..=200).contains(&speed))
+        .map(|speed| speed as f64)
+        .or_else(|| (node["auto_continue"] == true).then_some(60.0))
+}
+
 pub fn playback_duration(node: &Value) -> f64 {
     if node["type"] == "parallel" {
         lom_core::parallel::actions(node)
@@ -1054,6 +1068,15 @@ pub fn playback_duration(node: &Value) -> f64 {
             .max(0.1)
     } else {
         match text(node, "type") {
+            "say" => {
+                let reveal = dialogue_preview_speed(node)
+                    .map_or(0.0, |speed| text(node, "text").chars().count() as f64 / speed);
+                if node["auto_continue"] == true {
+                    reveal.max(1.0 / 30.0)
+                } else {
+                    1.8 + reveal
+                }
+            }
             "music" | "sound" if node["op"] == "fadeout" => action_duration(node).max(0.1),
             "cg" if node["kind"] == "big" => action_duration(node).max(0.1),
             "cg" if node["kind"] == "event" && node["action"] == "show" => {
@@ -3499,6 +3522,18 @@ impl Preview {
                 Color32::from_rgb(246, 241, 221),
                 dr.width() - left_margin * 2.0,
             );
+            if let (Some(elapsed), Some(speed)) = (elapsed, dialogue_preview_speed(node)) {
+                let revealed =
+                    ((elapsed * speed) as usize).saturating_add(usize::from(node["auto_continue"] == true));
+                if let Some((byte, _)) = txt.char_indices().nth(revealed) {
+                    // Reserve the full line's width so a word doesn't shift as it appears.
+                    let mut hidden = job.sections[0].clone();
+                    hidden.byte_range.start = byte;
+                    hidden.format.color = Color32::TRANSPARENT;
+                    job.sections[0].byte_range.end = byte;
+                    job.sections.push(hidden);
+                }
+            }
             job.halign = if centered {
                 egui::Align::Center
             } else {

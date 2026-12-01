@@ -172,6 +172,8 @@
         "voice": "str",
         "highlight_characters": "list",
         "font_size": "say_font_size",
+        "text_speed": "say_text_speed",
+        "auto_continue": "bool",
         "mood_icon": "dialogue_mood_icon",
         "mood_character": "str",
         "text_align": "narrative_align",
@@ -696,13 +698,16 @@
       }
     },
     "branch": {
-      "required": {
-        "cases": "list"
-      },
+      "required": {},
       "optional": {
+        "cases": "list",
         "source": "branch_source",
         "flag": "str",
-        "stat": "str"
+        "stat": "str",
+        "match": "str",
+        "conditions": "list",
+        "success": "str",
+        "failure": "str"
       }
     },
     "dice": {
@@ -1015,7 +1020,8 @@
       "game",
       "stat",
       "flag_value",
-      "condition"
+      "condition",
+      "multiple"
     ],
     "mode": [
       "character",
@@ -1145,6 +1151,7 @@
     "shop_item_kind": "\"book\"/\"misc\"/\"special\"",
     "shop_condition_source": "\"mod\"/\"condition\"",
     "check_op": "\">=\"/\">\"/\"<=\"/\"<\"/\"==\"",
+    "say_text_speed": "0～200 的整数（0 使用游戏速度）",
     "flag_check_source": "\"mod\"/\"condition\"/\"flag_value\"",
     "activity_kind": "\"training\"/\"study\"/\"forge\"/\"alchemy\"/\"custom\"",
     "activity_time": "\"none\"/\"round\"/\"month\"",
@@ -1155,7 +1162,7 @@
     "autosave_kind": "\"story\"/\"free\"/\"prologue\"",
     "goto_scene": "\"Free\"/\"Title\"/\"GameOver\"/\"End\"/\"Story\"/\"DemoEnd\"",
     "panel_kind": "\"martial\"/\"weapon\"/\"poison\"/\"cg\"/\"cgvideo\"/\"shop\"/\"newshop\"/\"credit\"/\"endgame\"",
-    "branch_source": "\"mod\"/\"game\"/\"stat\"/\"flag_value\"/\"condition\"",
+    "branch_source": "\"mod\"/\"game\"/\"stat\"/\"flag_value\"/\"condition\"/\"multiple\"",
     "mode": "\"character\"/\"think\"/\"narrative\"/\"center\"",
     "facing": "\"left\"/\"right\"",
     "death_next": "\"Free\"/\"Title\"",

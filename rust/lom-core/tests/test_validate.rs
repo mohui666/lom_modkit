@@ -59,6 +59,12 @@ fn legacy_validation_acceptance_and_warning_parity() {
                 );
                 true // v1.5.10 adds independently saved custom-character affinity.
             }
+            362 => {
+                assert!(!legacy_expected);
+                assert_eq!(input["nodes"][0]["type"], "choice");
+                assert_eq!(input["nodes"][0]["dialog"], "Talk");
+                true // v1.6.15 adds the native rest activity menu.
+            }
             _ => legacy_expected,
         };
         let result = if case["kind"] == "manifest" {

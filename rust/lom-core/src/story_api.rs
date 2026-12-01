@@ -105,6 +105,9 @@ fn checked_fields(kind: &str, fields: &Value) -> Result<Value> {
             "custom_shop_items",
             "parallel_actions",
             "filter_characters",
+            "branch_conditions",
+            "round_dialogues",
+            "support_list",
         ]
         .contains(&f)
         {
@@ -126,7 +129,7 @@ fn normalize(node: &mut Value, changed: &Value) -> Result<()> {
         }
         crate::character_profile::validate_node(node)?;
     }
-    if node["type"] == "branch" {
+    if node["type"] == "branch" && node["source"] != "multiple" {
         let field = if node["source"] == "stat" {
             "flag"
         } else {

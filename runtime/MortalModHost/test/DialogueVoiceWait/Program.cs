@@ -62,16 +62,26 @@ namespace MortalModHost
             Completion("explicit voice token not duplicated", new[] { TokenType.Words, TokenType.WaitForVoiceOver, TokenType.Exit },
                 TokenType.Words, TokenType.WaitForVoiceOver, TokenType.Exit);
 
-            var patch = typeof(DialogueVoiceCompletionPatch).GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic);
+            var patch = typeof(DialogueWritingPatch).GetMethod("Prefix", BindingFlags.Static | BindingFlags.NonPublic);
+            var writer = new Writer();
             var unvoiced = new List<TextTagToken> { Token(TokenType.Words), Token(TokenType.Exit) };
             CustomAudioPlayer.CurrentVoice = "";
-            patch.Invoke(null, new object[] { unvoiced });
+            patch.Invoke(null, new object[] { writer, unvoiced });
             Require(unvoiced.Count == 2, "no custom voice leaves native tokens untouched");
             CustomAudioPlayer.CurrentVoice = "user:line";
-            patch.Invoke(null, new object[] { unvoiced });
+            patch.Invoke(null, new object[] { writer, unvoiced });
             Require(unvoiced.Count == 3 && unvoiced[1].type == TokenType.WaitForVoiceOver, "active custom voice guards exit");
 
-            var writer = new Writer();
+            SayDialog.Active = new SayDialog { gameObject = writer.gameObject };
+            DialogueWritingPatch.Queue(30, continueAfterText: true);
+            var continued = new List<TextTagToken> { Token(TokenType.Words) };
+            patch.Invoke(null, new object[] { writer, continued });
+            Require(continued.Select(token => token.type).SequenceEqual(new[] { TokenType.SpeedStart, TokenType.Words }),
+                "explicit continuation keeps speed and skips automatic voice wait");
+            var next = new List<TextTagToken> { Token(TokenType.Words) };
+            patch.Invoke(null, new object[] { writer, next });
+            Require(next.Count == 2 && next[1].type == TokenType.WaitForVoiceOver, "next line keeps ordinary voice protection");
+
             var natural = StartWait(writer);
             Require(natural.MoveNext(), "natural completion waits for actual playback");
             Require(natural.MoveNext(), "voice wait is not a fixed frame count");
@@ -108,7 +118,13 @@ namespace MortalModHost
 
 namespace Fungus
 {
-    public enum TokenType { Words, Exit, WaitForInputNoClear, WaitForInputAndClear, WaitForVoiceOver, SizeEnd }
+    public enum TokenType { Words, Exit, WaitForInputNoClear, WaitForInputAndClear, WaitForVoiceOver, SizeEnd, SpeedStart }
+    public class SayDialog
+    {
+        public static SayDialog Active;
+        public object gameObject;
+        public static SayDialog GetSayDialog() { return Active; }
+    }
     public class TextTagToken
     {
         public TokenType type;
@@ -116,6 +132,7 @@ namespace Fungus
     }
     public class Writer
     {
+        public readonly object gameObject = new object();
         protected bool inputFlag;
         protected bool exitFlag;
         protected bool instantComplete = true;

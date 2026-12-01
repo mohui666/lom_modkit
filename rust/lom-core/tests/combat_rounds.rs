@@ -35,3 +35,39 @@ fn duel_round_dialogue_exports_with_localization_and_reopens() {
     let error = validate::validate_story(&story).unwrap_err();
     assert!(format!("{error:#}").contains("第 2 条回合对白晚于结束回合 2"));
 }
+
+#[test]
+fn original_support_and_guest_dialogue_require_the_new_host_and_keep_original_ids() {
+    let story = json!({"story_schema":2,"id":"main","start":"duel","nodes":[
+        {"id":"duel","type":"combat","character":"artist1","win":"won","lose":"won",
+         "player_supports":["C011_1"],"enemy_supports":["C509"],
+         "round_dialogues":[
+            {"round":1,"speaker":"player_guest","character":"brother1","text":"接着来。"},
+            {"round":1,"speaker":"enemy_guest","character":"brother4","text":"好。"}
+         ]},
+        {"id":"won","type":"end"}]
+    });
+    let lua = codegen::compile_story(&story, None, None, None).unwrap();
+    assert!(lua.contains("player_supports=C011_1;enemy_supports=C509"));
+    assert!(lua.contains("player_guest") && lua.contains("enemy_guest"));
+    let mut project = Project::new();
+    project.stories.insert("main".into(), story.clone());
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("guest.lommod");
+    project.export(&path).unwrap();
+    let reopened = Project::open(&path).unwrap();
+    assert_eq!(reopened.manifest["min_host_version"], "1.6.16");
+    assert_eq!(reopened.stories["main"], story);
+
+    let mut invalid = story;
+    invalid["nodes"][0]["player_supports"][0] = json!("T001");
+    assert!(validate::validate_story(&invalid).is_err());
+    invalid["nodes"][0]["player_supports"][0] = json!("C011_1");
+    invalid["nodes"][0]["round_dialogues"][1]["character"] = json!("user:unknown.guest");
+    project.stories.insert("main".into(), invalid);
+    assert!(
+        project
+            .export(&folder.path().join("missing-guest.lommod"))
+            .is_err()
+    );
+}

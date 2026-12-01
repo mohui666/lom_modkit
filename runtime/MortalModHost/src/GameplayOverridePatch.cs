@@ -1350,6 +1350,7 @@ namespace MortalModHost
         private static void Postfix(CombatManager __instance)
         {
             CombatBackgroundOverridePatch.Clear(__instance);
+            CombatGuestDialogue.Clear();
             CombatRuntimeLevelPatch.Clear();
             CombatCustomAvatarPatch.Clear();
             CombatStatOverridePatch.Clear();

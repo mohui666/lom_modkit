@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/DialogueVoiceWaitRuntime.cs" />
+    <Compile Include="../../src/DialogueWritingPatch.cs" />
   </ItemGroup>
 </Project>

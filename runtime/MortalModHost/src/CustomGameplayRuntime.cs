@@ -173,13 +173,22 @@ namespace MortalModHost
             string field = actor == player ? "player_supports" : "enemy_supports";
             string encoded = GameplaySession.ConfigString(field);
             if (string.IsNullOrEmpty(encoded)) yield break;
-            ModPackage package = CurrentPackage();
-            if (package == null) throw new InvalidOperationException("决斗援助缺少所属 MOD");
-            EnsurePackage(package);
+            ModPackage package = null;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (string raw in encoded.Split(','))
             {
                 if (!seen.Add(raw)) throw new InvalidOperationException("决斗援助重复：" + raw);
+                if (!ContentRef.IsUserRef(raw))
+                {
+                    yield return actor.AddStateEffect(raw, 0);
+                    continue;
+                }
+                if (package == null)
+                {
+                    package = CurrentPackage();
+                    if (package == null) throw new InvalidOperationException("决斗援助缺少所属 MOD");
+                    EnsurePackage(package);
+                }
                 UserContent content = ResolveContent(package, raw);
                 if (content.Type != "support" || content.Gameplay == null)
                     throw new InvalidOperationException("不是自定义援助：" + raw);
@@ -217,10 +226,29 @@ namespace MortalModHost
                 var seen = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string raw in value.Split(','))
                 {
+                    if (!seen.Add(raw))
+                        throw new InvalidOperationException("决斗援助重复：" + raw);
+                    if (!ContentRef.IsUserRef(raw)) continue;
                     UserContent content = ResolveContent(package, raw);
-                    if (content.Type != "support" || content.Gameplay == null || !seen.Add(raw))
-                        throw new InvalidOperationException("决斗援助未定义、类型错误或重复：" + raw);
+                    if (content.Type != "support" || content.Gameplay == null)
+                        throw new InvalidOperationException("自定义决斗援助类型错误：" + raw);
                     Icon(content);
+                }
+            }
+        }
+
+        internal static void ValidateOfficialSupports(CombatStateEffectDatabase database)
+        {
+            foreach (string field in new[] { "player_supports", "enemy_supports" })
+            {
+                string value = GameplaySession.ConfigString(field);
+                if (value.Length == 0) continue;
+                foreach (string raw in value.Split(','))
+                {
+                    if (ContentRef.IsUserRef(raw)) continue;
+                    var support = database != null ? database.GetByKey(raw) : null;
+                    if (support == null || support.StateType != CombatStateType.Support)
+                        throw new InvalidOperationException("当前游戏版本没有该原版支援：" + raw);
                 }
             }
         }

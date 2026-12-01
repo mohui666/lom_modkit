@@ -52,24 +52,12 @@ pub fn implicit_original_ending(story: &Value, index: usize) -> bool {
                     .contains(&node["type"])
         })
 }
-fn branch_fully_covered(node: &Value) -> bool {
-    let source = node["source"].as_str().unwrap_or("mod");
-    ["mod", "condition"].contains(&source)
-        && node["cases"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|case| case["value"].as_i64())
-            .collect::<BTreeSet<_>>()
-            == BTreeSet::from([1, 2])
-}
-
 /// True when this step can continue at the next physical step in the story.
 pub fn follows_next(node: &Value) -> bool {
     let kind = text(node, "type");
     !terminal(kind)
         && !["choice", "dice"].contains(&kind)
-        && !(kind == "branch" && branch_fully_covered(node))
+        && !(kind == "branch" && crate::validate::branch_covered(node))
         && (kind == "branch" || text(node, "goto").is_empty())
 }
 
@@ -96,6 +84,10 @@ pub fn successors(story: &Value, index: usize) -> Vec<String> {
             for opt in node["options"].as_array().into_iter().flatten() {
                 add(&opt["goto"]);
             }
+        }
+        "branch" if node["source"] == "multiple" => {
+            add(&node["success"]);
+            add(&node["failure"]);
         }
         "branch" => {
             for case in node["cases"].as_array().into_iter().flatten() {
@@ -315,6 +307,20 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
             let symbol = match kind {
                 "flag" => Some(("mod_flag", "write", text(n, "flag"))),
                 "game_flag" => Some(("game_flag", "write", text(n, "flag"))),
+                "branch" if n["source"] == "multiple" => {
+                    conditions.push(json!({
+                        "story":sid,"node":nid,"source":"multiple","match":n["match"].as_str().unwrap_or("all"),
+                        "conditions":n["conditions"],"proof":"unknown","reason":"依赖各条件的运行时状态"
+                    }));
+                    for condition in n["conditions"].as_array().into_iter().flatten() {
+                        let (family, subject) = branch_subject(condition);
+                        if !subject.is_empty() {
+                            uses.entry((family.into(), subject.into())).or_default()
+                                .push(json!({"story":sid,"node":nid,"access":"read"}));
+                        }
+                    }
+                    None
+                }
                 "branch" => {
                     let source = n["source"].as_str().unwrap_or("mod");
                     let flag = text(n, "flag");
@@ -330,22 +336,8 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
                             issues.push(json!({"severity":"warning","code":"dead_branch","story":sid,"node":nid,"detail":format!("Flag 已设置，此 false 分支不可达: {}",text(case,"goto"))}));
                         }
                     }
-                    let family = match source {
-                        "mod" => "mod_flag",
-                        "flag_value" => "game_flag",
-                        "game" => "checkpoint",
-                        "condition" => "condition",
-                        _ => "stat",
-                    };
-                    Some((
-                        family,
-                        "read",
-                        if source == "stat" {
-                            text(n, "stat")
-                        } else {
-                            flag
-                        },
-                    ))
+                    let (family, subject) = branch_subject(n);
+                    Some((family, "read", subject))
                 }
                 _ => None,
             };
@@ -458,6 +450,29 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
     }
     json!({"issues":issues,"conditions":conditions,"symbols":symbols,"stats":project_statistics(stories)})
 }
+fn branch_subject(node: &Value) -> (&'static str, &str) {
+    let family = match node["source"].as_str().unwrap_or("mod") {
+        "mod" => "mod_flag",
+        "flag_value" => "game_flag",
+        "game" => "checkpoint",
+        "condition" => "condition",
+        _ => return ("stat", text(node, "stat")),
+    };
+    (family, text(node, "flag"))
+}
+
+fn compare(value: f64, op: &str, expected: f64) -> bool {
+    match op {
+        ">=" => value >= expected,
+        ">" => value > expected,
+        "<=" => value <= expected,
+        "<" => value < expected,
+        "==" | "=" => value == expected,
+        "!=" => value != expected,
+        _ => false,
+    }
+}
+
 fn truth(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -644,6 +659,35 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             variables[key] = val.clone();
                         }
                     }
+                    "branch" if n["source"] == "multiple" => {
+                        let any = n["match"] == "any";
+                        let mut matched = !any;
+                        for row in n["conditions"].as_array().into_iter().flatten() {
+                            let source = text(row, "source");
+                            let (_, key) = branch_subject(row);
+                            let holds = if source == "mod" {
+                                truth(&flags[key]) ^ (row["invert"] == true)
+                            } else {
+                                let value = variables.get(key).with_context(|| {
+                                    format!("UNSUPPORTED: {source} {key} 没有初值")
+                                })?;
+                                if source == "condition" {
+                                    truth(value) ^ (row["invert"] == true)
+                                } else {
+                                    compare(
+                                        value.as_f64().context("分支变量不是数值")?,
+                                        row["op"].as_str().unwrap_or(if source == "game" { "==" } else { ">=" }),
+                                        row["value"].as_f64().context("条件 value 不是数值")?,
+                                    )
+                                }
+                            };
+                            if holds == any {
+                                matched = any;
+                                break;
+                            }
+                        }
+                        next = text(n, if matched { "success" } else { "failure" }).into();
+                    }
                     "branch" => {
                         let source = n["source"].as_str().unwrap_or("mod");
                         let key = if source == "stat" {
@@ -678,16 +722,7 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             } else {
                                 "=="
                             };
-                            let matched = match op {
-                                ">=" => val >= expect,
-                                ">" => val > expect,
-                                "<=" => val <= expect,
-                                "<" => val < expect,
-                                "==" | "=" => val == expect,
-                                "!=" => val != expect,
-                                _ => false,
-                            };
-                            if matched {
+                            if compare(val, op, expect) {
                                 next = text(case, "goto").into();
                                 break;
                             }

@@ -48,6 +48,7 @@
       "round_limit": 3,
       "round_dialogues": [
         {"round": 1, "speaker": "enemy", "text": "这一招算热身，再试两回合。"},
+        {"round": 1, "speaker": "player_guest", "character": "brother1", "text": "我在旁边看着，你们只管出招。"},
         {"round": 1, "speaker": "player", "text": "好，咱们点到为止。"},
         {"round": 3, "speaker": "enemy", "text": "三回合已到，今天就练到这里。"}
       ],
@@ -106,9 +107,11 @@
       "ultimate_rate": 0.05,
       "block_rate": 0.25,
       "player_supports": [
+        "C011_1",
         "user:showcase.lin_aid"
       ],
       "enemy_supports": [
+        "C509",
         "user:showcase.lin_aid"
       ],
       "player_skills": [

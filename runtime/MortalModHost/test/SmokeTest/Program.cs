@@ -1990,8 +1990,8 @@ namespace MortalModHost
                 "读取 Battle 自动档必须恢复原来的战斗和剧情背景，而不是重新执行错误剧情");
             CombatRoundScript rounds = GameplaySession.CombatRounds;
             var lines = rounds.DialogueAfter(2);
-            Assert(lines.Count == 2 && lines[0].Player && lines[0].Text == "山;路=远"
-                    && !lines[1].Player && rounds.DialogueAfter(1).Count == 0
+            Assert(lines.Count == 2 && lines[0].Speaker == "player" && lines[0].Text == "山;路=远"
+                    && lines[1].Speaker == "enemy" && rounds.DialogueAfter(1).Count == 0
                     && !rounds.EndsAfter(2) && rounds.EndsAfter(3),
                 "回合对白及结束回合必须按原顺序随决斗存档恢复");
             GameplaySession.Reset();

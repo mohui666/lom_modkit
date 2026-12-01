@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.6.15",
+    "min_host_version": "1.6.18",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十三节点实机验收",
@@ -140,6 +140,8 @@
           "id": "say1",
           "type": "say",
           "text": "这是照镜子后的自恋赵活，使用游戏自己的立绘。下一步恢复原版赵活。",
+          "text_speed": 16,
+          "auto_continue": true,
           "character": "player",
           "portrait": "normal",
           "mode": "character"
@@ -148,6 +150,8 @@
           "id": "offscreen_help",
           "type": "say",
           "mode": "offscreen",
+          "text_speed": 80,
+          "auto_continue": true,
           "text": "救命——有人听得见吗？"
         },
         {
@@ -930,30 +934,26 @@
         {
           "id": "say7",
           "type": "say",
-          "text": "下面执行 mod flag 分支。",
+          "text": "下面判定 MOD 旗标已设置，且备用旗标未设置。",
           "portrait": "normal",
           "mode": "narrative"
         },
         {
           "id": "branch1",
           "type": "branch",
-          "flag": "SHOWCASE3_BRANCH",
-          "source": "mod",
-          "cases": [
-            {
-              "value": 1,
-              "goto": "say8"
-            },
-            {
-              "value": 2,
-              "goto": "say9"
-            }
-          ]
+          "source": "multiple",
+          "match": "all",
+          "conditions": [
+            {"source": "mod", "flag": "SHOWCASE3_BRANCH"},
+            {"source": "mod", "flag": "SHOWCASE3_BRANCH_BLOCKED", "invert": true}
+          ],
+          "success": "say8",
+          "failure": "say9"
         },
         {
           "id": "say8",
           "type": "say",
-          "text": "branch：flag 已设置。",
+          "text": "全部条件满足。",
           "portrait": "normal",
           "mode": "narrative",
           "goto": "message2"
@@ -961,7 +961,7 @@
         {
           "id": "say9",
           "type": "say",
-          "text": "branch：flag 未设置。",
+          "text": "至少有一个条件未满足。",
           "portrait": "normal",
           "mode": "narrative",
           "goto": "message2"
@@ -1659,6 +1659,7 @@
           "round_limit": 3,
           "round_dialogues": [
             {"round": 1, "speaker": "enemy", "text": "这一招算热身，再试两回合。"},
+            {"round": 1, "speaker": "player_guest", "character": "brother1", "text": "我在旁边看着，你们只管出招。"},
             {"round": 1, "speaker": "player", "text": "好，咱们点到为止。"},
             {"round": 3, "speaker": "enemy", "text": "三回合已到，今天就练到这里。"}
           ],
@@ -1717,9 +1718,11 @@
           "ultimate_rate": 0.05,
           "block_rate": 0.25,
           "player_supports": [
+            "C011_1",
             "user:showcase.lin_aid"
           ],
           "enemy_supports": [
+            "C509",
             "user:showcase.lin_aid"
           ],
           "player_skills": [

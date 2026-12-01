@@ -72,7 +72,20 @@ namespace MortalModHost
             IReadOnlyList<CombatRoundScript.Line> lines, bool ends)
         {
             foreach (CombatRoundScript.Line line in lines)
-                yield return line.Player ? player.Say(line.Text) : SayAsOpponent(enemy, line.Text);
+            {
+                switch (line.Speaker)
+                {
+                    case "player":
+                        yield return player.Say(line.Text);
+                        break;
+                    case "enemy":
+                        yield return SayAsOpponent(enemy, line.Text);
+                        break;
+                    default:
+                        yield return CombatGuestDialogue.Say(manager, line);
+                        break;
+                }
+            }
             yield return ends ? manager.GameOver(true) : Advance(manager);
         }
 

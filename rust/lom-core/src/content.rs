@@ -773,6 +773,11 @@ pub fn gameplay_references(node: &Value) -> Vec<(&str, &'static str, &str)> {
             }
         }
         "combat" => {
+            for row in node["round_dialogues"].as_array().into_iter().flatten() {
+                if let Some(character) = row["character"].as_str() {
+                    refs.push((character, "character", ""));
+                }
+            }
             for field in [
                 "player_supports",
                 "enemy_supports",

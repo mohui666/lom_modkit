@@ -1664,7 +1664,29 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
             let source = sd(node, "source", "mod");
             let cases = arr(node, "cases");
             let flag = q(node, "flag");
-            if ["mod", "condition"].contains(&source) {
+            if source == "multiple" {
+                let expression = arr(node, "conditions")
+                    .iter()
+                    .map(|row| {
+                        let source = s(row, "source");
+                        let value = match source {
+                            "stat" => format!("luamanager.GetStatData({}, 1)", q(row, "stat")),
+                            "game" => format!("checkpointmanager.Switch({})", q(row, "flag")),
+                            "flag_value" => format!("tonumber(luamanager.GetFlagData({}))", q(row, "flag")),
+                            _ => return format!("({})", flag_check_expression(row)),
+                        };
+                        format!("({value} {} {})", sd(row, "op", if source == "game" { "==" } else { ">=" }), n(row, "value", json!(0)))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(if node["match"] == "any" { " or " } else { " and " });
+                out.extend([
+                    format!("\tif {expression} then"),
+                    ret(s(node, "success")),
+                    "\telse".into(),
+                    ret(s(node, "failure")),
+                    "\tend".into(),
+                ]);
+            } else if ["mod", "condition"].contains(&source) {
                 let target = |num| {
                     cases
                         .iter()
@@ -2805,7 +2827,25 @@ fn scoped_dialogue_line(node: &Value, ctx: &Context<'_>) -> Vec<String> {
             q(node, "mood_icon")
         ));
     }
+    let speed = node["text_speed"].as_i64().unwrap_or(0);
+    let auto_continue = b(node, "auto_continue", false);
+    if auto_continue {
+        out.extend([
+            "\tlocal __lom_wait_input, __lom_fade_dialog = sayoptions.waitforinput, sayoptions.fadewhendone".into(),
+            "\tsayoptions.waitforinput = false".into(),
+            "\tsayoptions.fadewhendone = false".into(),
+            call("mod_dialogue_continue", &[speed.to_string()]),
+        ]);
+    } else if speed > 0 {
+        out.push(call("mod_dialogue_speed", &[speed.to_string()]));
+    }
     out.push(dialogue_line(node, ctx));
+    if auto_continue {
+        out.push(
+            "\tsayoptions.waitforinput, sayoptions.fadewhendone = __lom_wait_input, __lom_fade_dialog"
+                .into(),
+        );
+    }
     if truth(node, "mood_icon") {
         out.push("\t__lom_restore_mood()".into());
     }

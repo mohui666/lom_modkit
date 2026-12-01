@@ -26,8 +26,11 @@ pub fn node_schema() -> &'static Value {
 pub fn editor_data() -> &'static Value {
     static DATA: OnceLock<Value> = OnceLock::new();
     DATA.get_or_init(|| {
-        serde_json::from_str(include_str!("../../../data/editor_data.json"))
-            .expect("embedded official catalog")
+        let mut data: Value = serde_json::from_str(include_str!("../../../data/editor_data.json"))
+            .expect("embedded official catalog");
+        data["combat_supports"] = serde_json::from_str(include_str!("../../../data/ref/combat_supports.json"))
+            .expect("embedded official support catalog");
+        data
     })
 }
 fn extend_portrait_catalog(extensions: &BTreeMap<String, (String, Value)>) -> Value {
@@ -163,6 +166,7 @@ fn type_valid(tag: &str, v: &Value) -> bool {
         "say_font_size" => {
             int_range(v, 0, 200) || matches!(v.as_str(), Some("normal" | "small" | "large"))
         }
+        "say_text_speed" => int_range(v, 0, 200),
         "bool" => v.is_boolean(),
         "list" => v.is_array(),
         "expr" | "object" => v.is_object(),
@@ -619,12 +623,22 @@ pub(crate) fn combat_round_script(node: &Value) -> Result<Option<String>> {
     Ok(Some(payload))
 }
 
+pub(crate) fn uses_extended_combat(node: &Value) -> bool {
+    node["type"] == "combat"
+        && (array(&node["round_dialogues"])
+            .iter()
+            .any(|row| matches!(s(row, "speaker"), "player_guest" | "enemy_guest"))
+            || ["player_supports", "enemy_supports"].iter().any(|field| {
+                array(&node[*field]).iter().any(|entry| !user(entry))
+            }))
+}
+
 fn combat(n: &Value, catalog: &Value) -> Result<()> {
     int_field(n, "round_limit", 1, i32::MAX as i64)?;
     let limit = n["round_limit"].as_i64().unwrap_or(i32::MAX as i64);
     for (index, row) in array(&n["round_dialogues"]).iter().enumerate() {
         let label = format!("第 {} 条回合对白", index + 1);
-        allowed(row, &["round", "speaker", "text"], &label)?;
+        allowed(row, &["round", "speaker", "text", "character"], &label)?;
         ensure!(
             int_range(&row["round"], 1, i32::MAX as i64),
             "{label}的 round 必须是正整数"
@@ -633,10 +647,22 @@ fn combat(n: &Value, catalog: &Value) -> Result<()> {
             row["round"].as_i64().unwrap() <= limit,
             "{label}晚于结束回合 {limit}"
         );
-        ensure!(
-            matches!(row["speaker"].as_str(), Some("player" | "enemy")),
-            "{label}的 speaker 必须是 player 或 enemy"
-        );
+        match s(row, "speaker") {
+            "player" | "enemy" => ensure!(!has(row, "character"), "{label}的交战方不需要指定人物"),
+            "player_guest" | "enemy_guest" => {
+                let character = &row["character"];
+                if user(character) {
+                    user_ref(character, &label)?;
+                } else {
+                    ensure!(
+                        nonblank(character)
+                            && array(&catalog["characters"]).iter().any(|entry| entry["id"] == *character),
+                        "{label}需要选择已知人物（character）"
+                    );
+                }
+            }
+            _ => anyhow::bail!("{label}的发言方无效"),
+        }
         ensure!(nonblank(&row["text"]), "{label}的台词不能为空");
     }
     combat_round_script(n)?;
@@ -654,7 +680,15 @@ fn combat(n: &Value, catalog: &Value) -> Result<()> {
             ensure!(rows.len() <= maximum, "{field} 最多 {maximum} 项");
             let mut seen = BTreeSet::new();
             for raw in rows {
-                user_ref(raw, field)?;
+                if field.ends_with("skills") || user(raw) {
+                    user_ref(raw, field)?;
+                } else {
+                    ensure!(
+                        raw.is_string()
+                            && array(&editor_data()["combat_supports"]).iter().any(|entry| entry["id"] == *raw),
+                        "{field} 找不到原版支援 {raw}"
+                    );
+                }
                 ensure!(seen.insert(string(raw)), "{field} 中同一内容不能重复");
             }
         }
@@ -1007,6 +1041,9 @@ fn dice(n: &Value, catalog: &Value) -> Result<()> {
 }
 fn branch(n: &Value) -> Result<()> {
     let source = text(n, "source", "mod");
+    if source == "multiple" {
+        return multiple_branch(n);
+    }
     let cases = array(&n["cases"]);
     ensure!(!cases.is_empty(), "cases 至少需要 1 个分支");
     let (required, forbidden) = if source == "stat" {
@@ -1058,6 +1095,42 @@ fn branch(n: &Value) -> Result<()> {
             case["goto"].is_string(),
             "{label}: 缺少必填字段 \"goto\"（节点 id 字符串）"
         );
+    }
+    Ok(())
+}
+
+fn multiple_branch(node: &Value) -> Result<()> {
+    require(node, &["success", "failure"], "多条件判定")?;
+    ensure!(
+        matches!(text(node, "match", "all"), "all" | "any"),
+        "多条件判定的 match 必须是 all 或 any"
+    );
+    let conditions = array(&node["conditions"]);
+    ensure!(!conditions.is_empty(), "多条件判定至少需要一条条件");
+    for (index, condition) in conditions.iter().enumerate() {
+        let label = format!("第 {} 条条件", index + 1);
+        let source = s(condition, "source");
+        match source {
+            "mod" | "condition" => {
+                allowed(condition, &["source", "flag", "invert"], &label)?;
+                ensure!(nonblank(&condition["flag"]), "{label}需要填写旗标或条件名");
+                ensure!(
+                    !has(condition, "invert") || condition["invert"].is_boolean(),
+                    "{label}的 invert 必须是布尔值"
+                );
+            }
+            "stat" | "flag_value" | "game" => {
+                let subject = if source == "stat" { "stat" } else { "flag" };
+                allowed(condition, &["source", subject, "op", "value"], &label)?;
+                ensure!(nonblank(&condition[subject]), "{label}缺少 {subject}");
+                ensure!(integer(&condition["value"]), "{label}的 value 必须是整数");
+                ensure!(
+                    !has(condition, "op") || enumeration("check_op", &condition["op"]),
+                    "{label}的比较方式无效"
+                );
+            }
+            _ => anyhow::bail!("{label}的来源无效"),
+        }
     }
     Ok(())
 }
@@ -1640,12 +1713,15 @@ fn targets(node: &Value) -> Vec<&str> {
             }
         }
     }
-    for case in array(&node["cases"]) {
-        if let Some(v) = case.get("goto").and_then(Value::as_str) {
-            result.push(v);
+    let kind = s(node, "type");
+    let multiple = kind == "branch" && node["source"] == "multiple";
+    if !multiple {
+        for case in array(&node["cases"]) {
+            if let Some(v) = case.get("goto").and_then(Value::as_str) {
+                result.push(v);
+            }
         }
     }
-    let kind = s(node, "type");
     if kind == "dice" {
         for band in array(&node["bands"]) {
             result.push(s(band, "goto"));
@@ -1654,13 +1730,14 @@ fn targets(node: &Value) -> Vec<&str> {
     if ["combat", "battle", "battle_result"].contains(&kind) {
         result.extend([s(node, "win"), s(node, "lose")]);
     }
-    if member("check_types", kind) {
+    if member("check_types", kind) || multiple {
         result.extend([s(node, "success"), s(node, "failure")]);
     }
     result
 }
-fn branch_covered(node: &Value) -> bool {
-    ["mod", "condition"].contains(&text(node, "source", "mod"))
+pub(crate) fn branch_covered(node: &Value) -> bool {
+    node["source"] == "multiple"
+        || ["mod", "condition"].contains(&text(node, "source", "mod"))
         && array(&node["cases"])
             .iter()
             .filter_map(|v| v["value"].as_i64())

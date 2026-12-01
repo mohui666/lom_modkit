@@ -57,6 +57,8 @@ def _valid(tag, value):
         return type(value) in (int, float) and value in (0, 1)
     if tag == "say_font_size":
         return (type(value) is int and 0 <= value <= 200) or value in ("normal", "small", "large")
+    if tag == "say_text_speed":
+        return type(value) is int and 0 <= value <= 200
     if tag not in _SCHEMA["enums"]:
         raise RuntimeError(f"Unsupported compiler field type: {tag}; export a matching SDK")
     return value in _SCHEMA["enums"][tag]
@@ -91,6 +93,11 @@ class Node:
                 raise TypeError(f"{type(self).__name__}.{key}: expected {allowed}, got {value!r}")
         if self.kind == "dim" and (fields.get("all") is True) == ("character" in fields):
             raise TypeError("Dim: specify a character or set all=True")
+        if self.kind == "branch":
+            required = ("conditions", "success", "failure") if fields.get("source") == "multiple" else ("cases",)
+            for key in required:
+                if key not in fields:
+                    raise TypeError(f"Branch: missing required field {key!r}")
         if id is not None:
             _identifier(id, f"{type(self).__name__}.id")
         json.dumps(fields, ensure_ascii=False, allow_nan=False)

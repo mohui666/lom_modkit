@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 #[cfg(test)]
 mod camera_characters_tests;
+mod branch_conditions;
 mod combat_sections;
 mod parameter_defaults;
 
@@ -220,8 +221,7 @@ impl Catalog {
         Self {
             schema: serde_json::from_str(include_str!("../data/authoring.json"))
                 .expect("embedded authoring schema"),
-            data: serde_json::from_str(include_str!("../../../data/editor_data.json"))
-                .expect("embedded editor data"),
+            data: lom_core::validate::editor_data().clone(),
             story_titles: Default::default(),
             character_options: Default::default(),
             stage_characters: None,
@@ -535,13 +535,17 @@ impl Catalog {
             ];
         }
         if kind == "branch_source" {
-            return vec![
+            let mut sources = vec![
                 ("mod".into(), "MOD 旗标".into()),
                 ("condition".into(), "官方条件".into()),
                 ("stat".into(), "属性".into()),
                 ("game".into(), "官方检查点".into()),
                 ("flag_value".into(), "游戏数值旗标".into()),
             ];
+            if node["type"] == "branch" {
+                sources.push(("multiple".into(), crate::i18n::key("editor.branch.multiple")));
+            }
+            return sources;
         }
         if kind == "portrait" {
             let id = node["character"].as_str().unwrap_or("");
@@ -695,6 +699,22 @@ impl Catalog {
                 })
                 .unwrap_or_default();
         }
+        if kind == "support" {
+            let mut options = rows(&self.data["combat_supports"])
+                .into_iter()
+                .map(|(id, name)| {
+                    let name = crate::i18n::message(
+                        "editor.combat.official_support",
+                        &[("name", crate::i18n::term("combat_supports", &id, &name)), ("id", id.clone())],
+                    );
+                    (id, name)
+                })
+                .collect::<Vec<_>>();
+            options.extend(rows(&self.data["user_supports"]).into_iter().map(|(id, name)| {
+                (id, crate::i18n::message("editor.combat.custom_support", &[("name", name)]))
+            }));
+            return options;
+        }
         if kind == "combat_background" {
             let mut options = localized_rows(&self.data["views"], "views");
             options.extend(localized_rows(
@@ -716,7 +736,6 @@ impl Catalog {
                     "sounds"
                 }
             }
-            "support" => "user_supports",
             "skill" => "user_skills",
             "stat" => "stats",
             "talent" => "talents",
@@ -912,11 +931,20 @@ impl Catalog {
         if kind == "combat" {
             changed |= combat_sections::show(self, ui, node, &fields, node_ids, story_ids);
         }
+        if kind == "branch" {
+            changed |= branch_conditions::show(self, ui, node, node_ids, story_ids);
+        }
         for field in &fields {
             if let (Some(key), Some(label), Some(field_kind)) =
                 (field[0].as_str(), field[1].as_str(), field[2].as_str())
             {
                 if kind == "combat" || kind == "say" && key == "mode" {
+                    continue;
+                }
+                if kind == "branch"
+                    && (node["source"] == "multiple"
+                        || ["source", "conditions", "match", "success", "failure"].contains(&key))
+                {
                     continue;
                 }
                 if !field_visible(&kind, node, key) {
@@ -964,7 +992,7 @@ impl Catalog {
                     } else {
                         field_kind
                     },
-                    field[3].as_bool().unwrap_or(false),
+                    !(kind == "branch" && key == "cases") && field[3].as_bool().unwrap_or(false),
                     node_ids,
                     story_ids,
                 );
@@ -1058,7 +1086,7 @@ impl Catalog {
                 story_ids,
             );
         }
-        if kind == "branch" && changed {
+        if kind == "branch" && node["source"] != "multiple" && changed {
             if node["source"] == "stat" {
                 if let Some(map) = node.as_object_mut() {
                     map.remove("flag");
@@ -1649,7 +1677,9 @@ impl Catalog {
                                 ("effect", "tag") => Some("停止时按标记匹配本 MOD 的实例；标记留空时按特效名停止。"),
                                 _ => None,
                             };
-                            if let Some(hint) = hint {
+                            if node["type"] == "say" && key == "auto_continue" {
+                                response.on_hover_text(crate::i18n::key("editor.say.auto_continue_hint"));
+                            } else if let Some(hint) = hint {
                                 response.on_hover_text(tr(hint));
                             }
                             if optional && !selector && kind != "bool" {
@@ -1784,6 +1814,9 @@ impl Catalog {
                             } else if key == "font_size" {
                                 ui.add(egui::DragValue::new(&mut n).speed(1).range(0..=200))
                                     .on_hover_text(tr("0 使用游戏默认字号，1～200 调节本句字号。"))
+                            } else if key == "text_speed" && node["type"] == "say" {
+                                ui.add(egui::DragValue::new(&mut n).speed(1).range(0..=200))
+                                    .on_hover_text(crate::i18n::key("editor.say.text_speed_hint"))
                             } else {
                                 ui.add(egui::DragValue::new(&mut n).speed(1))
                             };

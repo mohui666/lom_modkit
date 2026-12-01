@@ -217,7 +217,7 @@ impl<'a> Reader<'a> {
                     .enumerate()
                     .any(|(i, k)| edges & (1 << i) != 0 && ascii(key, k))
                 || say
-                    && ["text", "font_size", "voice", "mood_icon", "mood_character"]
+                    && ["text", "font_size", "text_speed", "auto_continue", "voice", "mood_icon", "mood_character"]
                         .iter()
                         .any(|k| ascii(key, k)))
         };
