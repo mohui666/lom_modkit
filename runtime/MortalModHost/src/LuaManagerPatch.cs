@@ -207,6 +207,7 @@ namespace MortalModHost
         internal static void StopActiveDevelopmentPlayback(bool preserveSceneCoroutines = false)
         {
             if (!RuntimeTrace.Active) return;
+            DialogueWritingPatch.Clear();
             GameplaySceneTransition.Reset();
             BattleNamedCharacterPatch.ClearNamedTemplates();
             GameplaySession.Reset();
@@ -275,6 +276,7 @@ namespace MortalModHost
             string registeredName = null)
         {
             bool firstAttempt = string.IsNullOrEmpty(_pendingAbortReason);
+            DialogueWritingPatch.Clear();
             VideoRenderRuntime.Fail(reason);
             PlaytestStatusRuntime.RuntimeFailed(reason, RuntimeTrace.CurrentStory, RuntimeTrace.CurrentNode);
             if (firstAttempt)
@@ -612,6 +614,7 @@ namespace MortalModHost
                 },"mod_character_profile");
                 script.Globals["mod_trace_node"] = new CallbackFunction((ctx, args) =>
                 {
+                    DialogueWritingPatch.Clear();
                     CaptureTraceState(script);
                     RuntimeTrace.NodeEnter(ArgString(args, 0), ArgString(args, 1));
                     if (PlaytestStatusRuntime.Tracked && RuntimeTrace.Active)
@@ -667,6 +670,16 @@ namespace MortalModHost
                         return DynValue.Nil;
                     }, "restore_dialogue_name");
                 }, "mod_dialogue_name");
+                script.Globals["mod_dialogue_speed"] = new CallbackFunction((ctx, args) =>
+                {
+                    DialogueWritingPatch.Queue(RequireArgInt(args, 0));
+                    return DynValue.Nil;
+                }, "mod_dialogue_speed");
+                script.Globals["mod_dialogue_continue"] = new CallbackFunction((ctx, args) =>
+                {
+                    DialogueWritingPatch.Queue(RequireArgInt(args, 0), continueAfterText: true);
+                    return DynValue.Nil;
+                }, "mod_dialogue_continue");
                 script.Globals["mod_character_title"] = new CallbackFunction((ctx, args) =>
                 {
                     CharacterTitleRuntime.Set(ArgString(args, 0), ArgString(args, 1), ArgString(args, 2, ""));

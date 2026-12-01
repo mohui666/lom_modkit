@@ -756,6 +756,13 @@ fn summary(project: &Project, node: &Value) -> String {
             .unwrap_or(id);
         return crate::i18n::term(category, id, name);
     }
+    if node["type"] == "branch" && node["source"] == "multiple" {
+        return key(if node["match"] == "any" {
+            "editor.branch.any"
+        } else {
+            "editor.branch.all"
+        });
+    }
     for key in ["image", "view", "name", "flag", "key", "scene"] {
         if !text(node, key).is_empty() {
             return text(node, key).into();

@@ -101,7 +101,7 @@ pub(super) fn show(
     let draw = |ui: &mut Ui, node: &mut Value, field: &Value| {
         match field[0].as_str() {
             Some("round_limit") => return round_limit(ui, node),
-            Some("round_dialogues") => return round_dialogues(ui, node),
+            Some("round_dialogues") => return round_dialogues(catalog, ui, node),
             _ => {}
         }
         catalog.field(
@@ -191,8 +191,14 @@ fn round_limit(ui: &mut Ui, node: &mut Value) -> bool {
     changed
 }
 
-fn round_dialogues(ui: &mut Ui, node: &mut Value) -> bool {
+fn round_dialogues(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
     use crate::i18n::key;
+    const SPEAKERS: [(&str, &str); 4] = [
+        ("player", "editor.combat.dialogue_player"),
+        ("enemy", "editor.combat.dialogue_enemy"),
+        ("player_guest", "editor.combat.dialogue_player_guest"),
+        ("enemy_guest", "editor.combat.dialogue_enemy_guest"),
+    ];
     ui.small(key("editor.combat.round_dialogue_hint"));
     let mut lines = node["round_dialogues"].as_array().cloned().unwrap_or_default();
     let mut removed = None;
@@ -207,15 +213,10 @@ fn round_dialogues(ui: &mut Ui, node: &mut Value) -> bool {
                     changed = true;
                 }
                 egui::ComboBox::from_id_salt("speaker")
-                    .selected_text(key(match speaker {
-                        "enemy" => "editor.combat.dialogue_enemy",
-                        _ => "editor.combat.dialogue_player",
-                    }))
+                    .selected_text(key(SPEAKERS.iter().find(|(value, _)| *value == speaker)
+                        .unwrap_or(&SPEAKERS[0]).1))
                     .show_ui(ui, |ui| {
-                        for (value, label) in [
-                            ("player", "editor.combat.dialogue_player"),
-                            ("enemy", "editor.combat.dialogue_enemy"),
-                        ] {
+                        for (value, label) in SPEAKERS {
                             if ui.selectable_value(&mut speaker, value, key(label)).changed() {
                                 changed = true;
                                 ui.close();
@@ -227,6 +228,14 @@ fn round_dialogues(ui: &mut Ui, node: &mut Value) -> bool {
                 }
             });
             let mut text = line["text"].as_str().unwrap_or_default().to_owned();
+            let mut updated = json!({"round":round,"speaker":speaker});
+            if matches!(speaker, "player_guest" | "enemy_guest") {
+                if let Some(character) = line.get("character") {
+                    updated["character"] = character.clone();
+                }
+                changed |= catalog.field(ui, &mut updated, "character",
+                    "人物", "character", false, &[], &[]);
+            }
             changed |= ui
                 .add(
                     egui::TextEdit::multiline(&mut text)
@@ -235,7 +244,8 @@ fn round_dialogues(ui: &mut Ui, node: &mut Value) -> bool {
                         .desired_width(f32::INFINITY),
                 )
                 .changed();
-            *line = json!({"round":round,"speaker":speaker,"text":text});
+            updated["text"] = json!(text);
+            *line = updated;
         });
     }
     if let Some(index) = removed {

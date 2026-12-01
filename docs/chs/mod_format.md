@@ -236,7 +236,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 决斗和战役节点的可选 `music` 使用原版曲目 ID（例如 `危險_002`），或本包中类型为音乐的 `user:` 音频。留空使用关卡音乐。选择曲目后由 Host 在进场时播放，战役开打后继续使用所选曲目。决斗胜利曲沿用原版。使用此字段导出的包要求 Host 1.6.8。
 
-决斗可选 `round_dialogues`，每条包含正整数 `round`、发言方 `speaker`（`player` 或 `enemy`）及 `text`。对白在对应回合后按列表顺序播放，可用 `<节点 ID>.round_dialogues.<从 0 开始的序号>.text` 翻译。可选正整数 `round_limit`，双方存活至该回合并播完台词后走 `win`。若设了该字段，台词回合必须在结束回合以内。使用这些设置需要 Host 1.6.14。
+决斗可选 `round_dialogues`，每条包含正整数 `round`、发言方 `speaker` 及 `text`。`speaker` 为 `player` 或 `enemy` 时由交战方发言。选择 `player_guest` 或 `enemy_guest` 时需填写 `character`（官方人物 ID 或本包 `user:` 角色），使用对应一侧的第三人对白框。对白在对应回合后按列表顺序播放，可用 `<节点 ID>.round_dialogues.<从 0 开始的序号>.text` 翻译。可选正整数 `round_limit`，双方存活至该回合并播完台词后走 `win`。若设了该字段，台词回合必须在结束回合以内。回合设置需要 Host 1.6.14，第三人对白需要 Host 1.6.16。
 
 | `battle_result` | `win`, `lose`；可选 `kind`("any"/"combat"/"battle"，默认 any) | 读取 Host 按完整包指纹和剧情 id 绑定的最后真实结果并分支。当前仅支持反编译确认的 win/lose；无结果、类型不符或伪造 draw/escape 都会 fail-closed。终止节点，不允许额外 goto |
 | `reward` | `entries`(1~32)：`kind`=stat/affinity/talent/item/flag，`key`，非 flag 用 `amount`，item 另用 `category`=book/misc/special | 编译期展开为现有 `Player` / `Character` / `AddTalent` / `AddBook|Misc|Special` / `AddStory` 与 `modflags`，不发明奖励存档系统 |
@@ -258,7 +258,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 1.4 的玩法内容沿用 `content_schema:1`，新增 `item`、`martial`、`support`、`skill` 类型，详细字段见[用户内容库](user_content.md#自定义物品功法援助与招式)。`item`、`item_check`、奖励的物品 ID 可引用本包 `user:` 内容：book 对应 martial，misc/special/consumable 对应同类别 item。事件结果的 item 动作也可使用 `key=user:...`。`custom_shop` 仅允许 book/misc/special，明确拒绝原版界面不展示的 consumable。类别不符、缺失定义或非法引用会拒绝打包。
 
-`combat` 可选 `player_supports`、`enemy_supports` 字符串列表，各最多 16 项且不重复；元素必须是本包 `user:` support 引用。`player_skills`、`enemy_skills` 各最多 8 项且不重复，必须是本包 `user:` skill 引用。编译时与既有决斗配置一起传给 Host。引用这些玩法内容的作品，导出时自动要求 Host **1.4.0**，未使用新功能的作品保持原来的最低版本要求。
+`combat` 可选 `player_supports`、`enemy_supports` 字符串列表，各最多 16 项且不重复。列表可混填原版支援 ID（例如 `C011_1`）与本包 `user:` support 引用。`player_skills`、`enemy_skills` 各最多 8 项且不重复，使用本包 `user:` skill 引用。自定义援助和招式需要 Host 1.4.0，原版支援需要 Host 1.6.16。导出时按实际内容设置最低版本。
 
 `combat.background` 保留 `center`、`backmountain` 等既有场景 ID，也接受决斗专用清单 `editor_data.combat_backgrounds` 中的 `combat:<Sprite.name>`，如 `combat:back_combat_backmountain_1`。当前收录 28 项；这些 ID 不可用于 `scene.view`，也不是 `user:` 图片或可自行填写的 Addressables 路径。Host 按原版 `CombatLevel.BackImage` 的精确 Sprite 引用加载，图片不打入作品包。只有使用专用 ID 的导出包自动提高最低 Host 要求到 **1.6.2**，旧背景的最低要求不因此改变。
 
@@ -271,6 +271,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | type | 字段 | 说明 |
 | --- | --- | --- |
 | `branch` | `cases`(≥1)；可选 `source`("mod"默认/"game"/"stat"/"flag_value"/"condition")。键字段：source=stat 时用 `stat`（属性 id，editor_data stats 清单），其余来源用 `flag`（非空） | 条件分支，五来源：mod=按 modflags 是否已设；game=官方检查点 `checkpointmanager.Switch(flag)`；stat=主角属性 `luamanager.GetStatData(stat, 1)`；flag_value=官方任务旗标 `tonumber(luamanager.GetFlagData(flag))`；condition=官方条件检查点 `checkpointmanager.Condition(flag)`（bool）。case 结构按来源：mod/condition 用 `[{"value","goto"}]`（value 仅 1/2：mod=已设/未设，condition=真/假）；game 用 `[{"value","goto"}]`（任意整数）；stat/flag_value 用 `[{"op","value","goto"}]`（op 缺省 ">="，允许 >=/>/<=/</==）。未命中一律 else 落顺序下一节点（末节点且未覆盖全部取值 → LomcError；mod/condition 两 case 齐则覆盖） |
+| `branch`（多条件） | `source:"multiple"`、`conditions`（至少一条）、`success`、`failure`，可选 `match:"all"`（默认）或 `"any"` | 每条条件可从同样的五种来源选择。`mod`／`condition` 条件填 `flag`，用 `invert:true` 检查不成立。`game`／`flag_value` 条件填 `flag`，`stat` 条件填 `stat`，这三种还需填整数 `value`，可选 `op`（`game` 默认 `==`，其余默认 `>=`）。按列表顺序判定，得到结果就跳往成立或不成立节点。 |
 | `dice` | 必填 `max`(1～9999)、`header`、`bands`(2～4 条)；可选 `bonus`、`bonus_name`、`bonus_status`。除最后一档外每档必填递增的 `upper`，且须位于 bonus～max+bonus-1 的可达总点数内；每档必填 `text`,`goto` | 不再选择 `CH_*` 官方检查点。Host 生成 0～max 的随机点数并加固定 bonus，按从低到高的 upper 匹配结果；最后一档接收剩余点数。界面继续复用原版 `DiceMenuDialog`，各档文字和跳转均由作者直接设置 |
 | `goto_scene` | `scene`("Free"/"Title"/"Combat"/"Battle"/"GameOver"/"End"/"Story"/"DemoEnd")；可选 `key`(Combat=战斗id/Battle=战役id/GameOver=死亡画面id/End=结局标识), `next`, `title`, `desc`(均为 str，仅 End/GameOver 用), `image`(str，**仅 End 用**：包内图片相对路径，如 `assets/ending.png`) | 普通场景仍为 `luamanager.ChangeScene(scene,key,next)`。**End 特例按原版汗青书流程**：缓存自定义标题/正文/插图 → `runwait(endgamepanel.Open("__MORTAL_MOD_END__"))` → 玩家确认 → 黑幕 → Title；运行时 patch 真正的 `EndGamePanel`，完整复用官方版式；`image` 写入左页 `_picImage`，留空时借原版结局 20047 的 Picture 占位；图片缺失/损坏只警告并回退占位。End/GameOver 的 next 无效（原版按钮固定为读档/标题），旧值忽略并警告（旧兼容值 Story 按 Title 处理、不警告）。只有不带自定义内容且给官方 key 时才直接打开官方结局条目（按原版解锁/记录并给警告）。mod 专属 End key 若无 title/desc/image、mod 专属 GameOver key 若无 title/desc，直接校验失败，避免空白卡 |
 | `panel` | `panel`("martial"/"weapon"/"poison"/"cg"/"cgvideo"/"shop"/"newshop"/"credit"/"endgame")；可选 `key`(cg/cgvideo/endgame 的 id), `discount`(shop 用, 默认0), `mode`(martial 用, 默认0) | 打开系统面板，除 newshop 外均 `runwait`：`martialpanel.Open(mode)`/`weaponupgradepanel.Open()`/`poisonupgradepanel.Open()`/`cgpanel.Open(key)`/`cgvideopanel.Open(key,0)`/`shoppanel.Open(discount)`/`shoppanel.NewShop()`/`creditpanel.Open()`/`endgamepanel.Open(key)` |
@@ -281,6 +282,10 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `raw` | `code` | 原生 Lua 逃逸口：原样插入代码（多行合法）。**机制兜底**：任何节点表达不了的官方机制用它 |
 | `native_action` | `operations`，可选 `wait_after` | schema 2 原版整章导入的结构化调用／赋值／返回；保留原作用域与来源归属，不能用无关 Lua 替换其编译结果。 |
 | `native_branch` | `condition`、`success`、`failure` | schema 2 原版导入的结构化表达式分支，两个去向为实际节点 ID；见“原版章节补丁”。 |
+
+`say` 可选整数 `text_speed`。1～200 指定本句逐字显示的速度（字/秒），省略或为 0 时使用游戏速度。指定速度的作品要求 Host 1.6.17。
+
+`say` 可选布尔值 `auto_continue`。设为 `true` 时按本句文字显示进度自动执行下一步，并在句末停止本句剩余的配音。正文中的显式停顿仍按原版标签执行。该开关需要 Host 1.6.18。
 
 ### 3.2 常用取值（以 data/editor_data.json 为权威清单，schema 2 起带中文名）
 

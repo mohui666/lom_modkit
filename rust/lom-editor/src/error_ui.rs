@@ -214,6 +214,8 @@ fn readable_summary(message: &str) -> String {
         || message.contains("全场气泡开关和单个人物气泡")
     {
         Some("parallel_conflict")
+    } else if message.contains("压暗需选择单个人物") {
+        Some("dim_target")
     } else if message.contains("节点 id 必须") {
         Some("step_id")
     } else if message.contains("节点 id") && message.contains("重复") {
@@ -552,8 +554,8 @@ mod tests {
             }
         }
         assert_eq!(
-            checked, 266,
-            "reviewed custom-character affinity is now valid"
+            checked, 265,
+            "reviewed custom-character affinity and rest activity menus are now valid"
         );
         assert_eq!(
             readable_summary("story.json: 节点 \"s\"(say): 缺少必填字段 \"text\""),

@@ -50,16 +50,6 @@ namespace MortalModHost
         }
     }
 
-    [HarmonyPatch(typeof(Writer), "ProcessTokens")]
-    internal static class DialogueVoiceCompletionPatch
-    {
-        private static void Prefix(List<TextTagToken> tokens)
-        {
-            if (!string.IsNullOrEmpty(CustomAudioPlayer.CurrentVoice))
-                DialogueVoiceWaitRuntime.ProtectCompletion(tokens);
-        }
-    }
-
     [HarmonyPatch(typeof(Writer), "DoWaitVO")]
     internal static class DialogueVoiceTokenPatch
     {

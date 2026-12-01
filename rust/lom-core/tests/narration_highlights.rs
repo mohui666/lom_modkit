@@ -61,20 +61,27 @@ fn selection_is_validated_and_reports_absent_actors_at_the_narration_step() {
 
 #[test]
 fn exported_selection_keeps_its_character_asset_and_requires_the_updated_host() {
-    let sample =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/showcase3");
-    let mut project = Project::open(&sample).unwrap();
+    let mut project = Project::new();
+    let asset = "assets/user/character/showcase.lin_deng";
+    project.assets.insert(
+        format!("{asset}/content.json"),
+        serde_json::to_vec(&json!({
+            "schema": 1, "id": "showcase.lin_deng", "type": "character",
+            "name": "林灯", "files": {"main": "normal.png"},
+            "portraits": {"normal": "normal.png"}
+        }))
+        .unwrap(),
+    );
+    project.assets.insert(
+        format!("{asset}/normal.png"),
+        include_bytes!(
+            "../../../samples/showcase3/assets/user/character/showcase.lin_deng/normal.png"
+        )
+        .to_vec(),
+    );
     let mut input = story();
     input["nodes"][1]["highlight_characters"] = json!(["player", "user:showcase.lin_deng"]);
-    project.stories.clear();
     project.stories.insert("main".into(), input);
-    project.manifest["entry"] = json!("main");
-    project.manifest["campaign"]["triggers"] = json!([]);
-    project
-        .manifest
-        .as_object_mut()
-        .unwrap()
-        .remove("node_free_triggers");
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("highlight.lommod");
     for (minimum, expected) in [

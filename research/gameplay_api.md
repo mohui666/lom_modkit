@@ -569,3 +569,17 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 原版章节中的顺序沿用 `LuaManager.SetNextScript/Init`。议题面板标题沿用场景组件的 `LeanLocalizedBehaviour.TranslationName`，面板关闭后恢复原来的键。
 
 面板背景沿用 `StoryViewImage.LoadAsset` 使用的官方 View 地址，人物从 `StoryCharacterConfig.Get` 与 `StoryCharacterData.PortraitResourceList` 取得表情资源。临时图层挂在 `Fungus.Stage.PortraitCanvas`，替换人物时暂时隐藏已登场立绘，`CustomMenuDialog.OnDisable` 时归还显示状态和资源。
+
+## 2026-12-01 决斗第三人和原版支援
+
+本机 `CombatDialogItem.Action(CombatManager)` 将双方第三人的对白交给 `CombatManager.FriendSay(string,string,Sprite)` 和 `EnemySay(string,string,Sprite)`。两者调用各自的 `CombatDialogUI.Say`，等待 `WaitNextInput()` 后隐藏对白框。Host 复用这两个入口，官方人物姓名使用 `StoryCharacterData.NameKey` 确认的 `Character/<ID>`，头像地址来自现版角色配置的 `PortraitResourceList`。
+
+`CombatStateEffectDatabase.GetByKey(string)` 读取当前决斗使用的效果，`CombatStateEffectScriptable.StateType` 为 `Support` 时才作为原版支援处理。编辑器目录来源为安装游戏中该数据库的 196 个唯一支援键。Host 调用 `CombatActionController.AddStateEffect(string,int)` 使用原版效果、图标和触发逻辑。
+
+## 2026-12-01 对白文字显示速度
+
+本机 `Fungus.SayDialog.GetSayDialog()` 取得活动对白框，`GetWriter()` 从同一物体取 Writer。原版 `Writer.Write(...)` 将台词分词后交给 `ProcessTokens(List<TextTagToken>,bool,Action)`。该方法每句从 `writingSpeed` 初始化当前速度，并处理 `TokenType.SpeedStart`。Host 在选定 Writer 开始本句时插入此 token，以字/秒传入数值。`CharacterSayDialog.DoSay` 在此之前调用 `TextLineSpacingConfig.CheckTextSize(string)` 按原字符串长度选择行距，因此速度只传给 Writer，台词和本地化键沿用原入口。
+
+## 2026-12-01 连续对白
+
+本机 `Lua/fungus` 的 `M.say` 将 `sayoptions.waitforinput` 和 `fadewhendone` 传给 `SayDialog.DoSay`，用 `M.runwait` 等协程结束。仅在勾选的句子将两项设为 false。`Writer.Write` 因而省略最后追加的输入停顿，`ProcessTokens` 在原文字播放结束后完成协程。Host 只在这一次 Writer 开始时跳过自定义配音的自动等候，作用完成后恢复上一组 `sayoptions`。
