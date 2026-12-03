@@ -680,6 +680,13 @@ namespace MortalModHost
                     DialogueWritingPatch.Queue(RequireArgInt(args, 0), continueAfterText: true);
                     return DynValue.Nil;
                 }, "mod_dialogue_continue");
+                script.Globals["mod_dialogue_timing"] = new CallbackFunction((ctx, args) =>
+                {
+                    if (args.Count < 3 || args[1].Type != DataType.Boolean || args[2].Type != DataType.Number)
+                        throw new ArgumentException("对白播放设置需要自动接续开关和停留秒数");
+                    DialogueWritingPatch.Queue(RequireArgInt(args, 0), args[1].Boolean, args[2].Number);
+                    return DynValue.Nil;
+                }, "mod_dialogue_timing");
                 script.Globals["mod_character_title"] = new CallbackFunction((ctx, args) =>
                 {
                     CharacterTitleRuntime.Set(ArgString(args, 0), ArgString(args, 1), ArgString(args, 2, ""));

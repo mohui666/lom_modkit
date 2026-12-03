@@ -82,6 +82,19 @@ namespace MortalModHost
             patch.Invoke(null, new object[] { writer, next });
             Require(next.Count == 2 && next[1].type == TokenType.WaitForVoiceOver, "next line keeps ordinary voice protection");
 
+            DialogueWritingPatch.Queue(0, continueAfterText: true, waitSeconds: 2.5d);
+            var held = new List<TextTagToken> { Token(TokenType.Words), Token(TokenType.SizeEnd) };
+            patch.Invoke(null, new object[] { writer, held });
+            Require(held.Count == 3 && held[2].type == TokenType.Wait && held[2].paramList.Single() == "2.5",
+                "automatic continuation waits after the original text tokens");
+            DialogueWritingPatch.Queue(0, waitSeconds: 3d);
+            var smart = new List<TextTagToken> { Token(TokenType.Words), Token(TokenType.WaitForInputNoClear) };
+            patch.Invoke(null, new object[] { writer, smart });
+            Require(smart.Count == 2 && smart[1].type == TokenType.WaitForInputNoClear,
+                "smart playback delay preserves the native click wait");
+            Require(AutoDialogueRuntime.WaitWriter == writer && AutoDialogueRuntime.WaitSeconds == 3d,
+                "smart playback delay is passed to the current writer's timer");
+
             var natural = StartWait(writer);
             Require(natural.MoveNext(), "natural completion waits for actual playback");
             Require(natural.MoveNext(), "voice wait is not a fixed frame count");
@@ -114,11 +127,23 @@ namespace MortalModHost
     {
         internal static string CurrentVoice = "";
     }
+
+    internal static class AutoDialogueRuntime
+    {
+        internal static Writer WaitWriter;
+        internal static double WaitSeconds;
+
+        internal static void SetLineWait(Writer writer, double seconds)
+        {
+            WaitWriter = writer;
+            WaitSeconds = seconds;
+        }
+    }
 }
 
 namespace Fungus
 {
-    public enum TokenType { Words, Exit, WaitForInputNoClear, WaitForInputAndClear, WaitForVoiceOver, SizeEnd, SpeedStart }
+    public enum TokenType { Words, Exit, Wait, WaitForInputNoClear, WaitForInputAndClear, WaitForVoiceOver, SizeEnd, SpeedStart }
     public class SayDialog
     {
         public static SayDialog Active;

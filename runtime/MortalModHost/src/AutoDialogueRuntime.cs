@@ -16,6 +16,7 @@ namespace MortalModHost
         private static Writer _writer;
         private static SayDialog _dialog;
         private static bool _hadVoice;
+        private static double _lineWaitSeconds;
         private static AutoDialogueTiming _timing;
         internal static ConfigEntry<AutoDialogueSpeed> Speed;
         internal static AutoDialogueSpeed? RenderSpeed;
@@ -29,6 +30,11 @@ namespace MortalModHost
             _writer = writer;
             _dialog = dialog;
             _hadVoice = VoicePlaying();
+        }
+
+        internal static void SetLineWait(Writer writer, double seconds)
+        {
+            if (writer == _writer) _lineWaitSeconds = seconds;
         }
 
         private static bool VoicePlaying()
@@ -45,7 +51,12 @@ namespace MortalModHost
             bool voice = VoicePlaying();
             _hadVoice |= voice;
             if (!_writer.IsWaitingForInput) { _timing = null; return; }
-            if (_timing == null) _timing = new AutoDialogueTiming(_dialog.StoryText, _hadVoice);
+            if (_timing == null)
+            {
+                double waitSeconds = _writer.HasWordsRemaining ? 0d : _lineWaitSeconds;
+                _timing = new AutoDialogueTiming(_dialog.StoryText, _hadVoice, waitSeconds);
+                if (waitSeconds > 0d) _lineWaitSeconds = 0d;
+            }
             StoryManager manager = StoryManager.Instance;
             if (manager == null) return;
             DialogInput input = _writer.GetComponent<DialogInput>();
@@ -65,6 +76,7 @@ namespace MortalModHost
             _dialog = null;
             _timing = null;
             _hadVoice = false;
+            _lineWaitSeconds = 0d;
         }
     }
 

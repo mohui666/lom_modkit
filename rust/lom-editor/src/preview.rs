@@ -1071,7 +1071,10 @@ pub fn playback_duration(node: &Value) -> f64 {
             "say" => {
                 let reveal = dialogue_preview_speed(node)
                     .map_or(0.0, |speed| text(node, "text").chars().count() as f64 / speed);
-                if node["auto_continue"] == true {
+                let wait_seconds = number(node, "auto_wait_seconds", 0.0);
+                if wait_seconds > 0.0 {
+                    reveal + wait_seconds
+                } else if node["auto_continue"] == true {
                     reveal.max(1.0 / 30.0)
                 } else {
                     1.8 + reveal

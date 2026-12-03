@@ -468,56 +468,49 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
                     && node.get("show_message").is_none()
             })
         });
-        let matches = generated
-            .as_ref()
-            .is_ok_and(|lua| lua.as_bytes() == packaged)
+        let matches_compiled = |lua: &str| crate::codegen::matches_compiled_lua(story, lua, packaged);
+        let matches = generated.as_ref().is_ok_and(|lua| matches_compiled(lua))
             || crate::codegen::compile_story_previous_parallel_shock(
                 story,
                 Some(manifest),
                 Some(&source),
                 Some(resources.path()),
             )
-            .is_ok_and(|expected| expected.as_bytes() == packaged)
+            .is_ok_and(|lua| matches_compiled(&lua))
             || crate::codegen::compile_story_previous_big_picture_fades(
                 story,
                 Some(manifest),
                 Some(&source),
                 Some(resources.path()),
             )
-            .is_ok_and(|expected| expected.as_bytes() == packaged)
+            .is_ok_and(|lua| matches_compiled(&lua))
             || crate::codegen::compile_story_previous_big_pictures(
                 story,
                 Some(manifest),
                 Some(&source),
                 Some(resources.path()),
             )
-            .is_ok_and(|expected| expected.as_bytes() == packaged)
-            || crate::codegen::compile_story_previous_shock_wait(
+            .is_ok_and(|lua| matches_compiled(&lua))
+            || matches_compiled(&crate::codegen::compile_story_previous_shock_wait(
                 story,
                 Some(manifest),
                 Some(&source),
                 Some(resources.path()),
             )
-            .with_context(|| format!("无法复编译 {source} 以验证 {path}"))?
-            .as_bytes()
-                == packaged
-            || crate::codegen::compile_story_previous_visual_calls(
+            .with_context(|| format!("无法复编译 {source} 以验证 {path}"))?)
+            || matches_compiled(&crate::codegen::compile_story_previous_visual_calls(
                 story,
                 Some(manifest),
                 Some(&source),
                 Some(resources.path()),
-            )?
-            .as_bytes()
-                == packaged
+            )?)
             || (old_displayed_set
-                && crate::codegen::compile_story_previous_stat_sets(
+                && matches_compiled(&crate::codegen::compile_story_previous_stat_sets(
                     story,
                     Some(manifest),
                     Some(&source),
                     Some(resources.path()),
-                )?
-                .as_bytes()
-                    == packaged);
+                )?));
         ensure!(
             matches,
             "包内 {path} 不是由对应 {source} 编译生成，拒绝导入"
@@ -1645,6 +1638,14 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
             gif_images = true;
         }
     }
+    let dialogue_auto_wait = stories.values().any(|story| {
+        crate::parallel::story_actions(story).any(|(_, node)| {
+            node["type"] == "say"
+                && node["auto_wait_seconds"]
+                    .as_f64()
+                    .is_some_and(|seconds| seconds > 0.0)
+        })
+    });
     let dialogue_auto_continue = stories.values().any(|story| {
         crate::parallel::story_actions(story)
             .any(|(_, node)| node["type"] == "say" && node["auto_continue"] == true)
@@ -1662,7 +1663,8 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
             node["type"] == "dim" && node["all"] == true || validate::uses_combat_rounds(node)
         })
     });
-    if dialogue_auto_continue
+    if dialogue_auto_wait
+        || dialogue_auto_continue
         || dialogue_speed
         || requires_host_1616
         || requires_host_1614
@@ -1693,7 +1695,9 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         || positioned_event_picture
         || dialogue_dimming
     {
-        let (minimum, required) = if dialogue_auto_continue {
+        let (minimum, required) = if dialogue_auto_wait {
+            ([1, 6, 19], "1.6.19")
+        } else if dialogue_auto_continue {
             ([1, 6, 18], "1.6.18")
         } else if dialogue_speed {
             ([1, 6, 17], "1.6.17")

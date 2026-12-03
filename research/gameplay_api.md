@@ -583,3 +583,5 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 ## 2026-12-01 连续对白
 
 本机 `Lua/fungus` 的 `M.say` 将 `sayoptions.waitforinput` 和 `fadewhendone` 传给 `SayDialog.DoSay`，用 `M.runwait` 等协程结束。仅在勾选的句子将两项设为 false。`Writer.Write` 因而省略最后追加的输入停顿，`ProcessTokens` 在原文字播放结束后完成协程。Host 只在这一次 Writer 开始时跳过自定义配音的自动等候，作用完成后恢复上一组 `sayoptions`。
+
+`Fungus.Writer.ProcessTokens` 在文字分段处理完后执行尾部的 `TokenType.Wait`，由 `DoWait` 使用原版计时与输入逻辑。勾选自动接续且填写停留时，Host 在本句尾部加入这个 token。普通对白的自动播放仍走 `Writer.DoWaitForInput` 和 `DialogInput.SetNextLineFlag`，在 `Writer.HasWordsRemaining` 为 false 的输入等待中使用指定秒数，保留语音结束条件。

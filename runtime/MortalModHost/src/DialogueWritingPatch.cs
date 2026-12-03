@@ -12,10 +12,13 @@ namespace MortalModHost
         private static SayDialog _target;
         private static int _speed;
         private static bool _continueAfterText;
+        private static double _waitSeconds;
 
-        internal static void Queue(int speed, bool continueAfterText = false)
+        internal static void Queue(int speed, bool continueAfterText = false, double waitSeconds = 0d)
         {
-            if (speed < (continueAfterText ? 0 : 1) || speed > 200)
+            if (double.IsNaN(waitSeconds) || waitSeconds < 0d || waitSeconds > 60d)
+                throw new ArgumentOutOfRangeException(nameof(waitSeconds), "对白停留时间必须在 0～60 秒之间");
+            if (speed < (continueAfterText || waitSeconds > 0d ? 0 : 1) || speed > 200)
                 throw new ArgumentOutOfRangeException(nameof(speed), "对白文字速度超出范围");
             var dialog = SayDialog.GetSayDialog();
             if (dialog == null)
@@ -23,6 +26,7 @@ namespace MortalModHost
             _target = dialog;
             _speed = speed;
             _continueAfterText = continueAfterText;
+            _waitSeconds = waitSeconds;
         }
 
         internal static void Clear() { _target = null; }
@@ -42,6 +46,17 @@ namespace MortalModHost
                         type = TokenType.SpeedStart,
                         paramList = new List<string> { _speed.ToString(CultureInfo.InvariantCulture) },
                     });
+                }
+                if (_waitSeconds > 0d)
+                {
+                    if (continueAfterText)
+                        tokens.Add(new TextTagToken
+                        {
+                            type = TokenType.Wait,
+                            paramList = new List<string> { _waitSeconds.ToString("R", CultureInfo.InvariantCulture) },
+                        });
+                    else
+                        AutoDialogueRuntime.SetLineWait(__instance, _waitSeconds);
                 }
             }
             if (!continueAfterText && !string.IsNullOrEmpty(CustomAudioPlayer.CurrentVoice))

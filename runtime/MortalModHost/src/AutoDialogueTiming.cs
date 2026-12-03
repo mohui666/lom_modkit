@@ -16,14 +16,16 @@ namespace MortalModHost
         }
         internal readonly int Characters;
         internal float Elapsed { get; private set; }
+        private readonly double _waitSeconds;
         private float _voiceTail;
         private bool _hadVoice;
         private bool _sent;
 
-        internal AutoDialogueTiming(string displayedText, bool hadVoice)
+        internal AutoDialogueTiming(string displayedText, bool hadVoice, double waitSeconds = 0d)
         {
             Characters = NativeTextScan.Count(displayedText);
             _hadVoice = hadVoice;
+            _waitSeconds = waitSeconds;
         }
 
         internal static int CountCharactersManaged(string displayedText)
@@ -37,6 +39,7 @@ namespace MortalModHost
 
         internal float Duration(AutoDialogueSpeed speed)
         {
+            if (_waitSeconds > 0d) return (float)_waitSeconds;
             float multiplier = speed == AutoDialogueSpeed.Slow ? 1.35f : speed == AutoDialogueSpeed.Fast ? 0.75f : 1f;
             return Math.Max(1.2f, Characters / 8f) * multiplier;
         }

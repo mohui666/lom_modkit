@@ -1986,11 +1986,21 @@
     "chs": "显示完自动接续", "cht": "顯示完自動接續", "en": "Continue when text finishes", "ja": "文字表示後に自動で進む", "ko": "텍스트 표시 후 자동 진행"
   },
   "editor.say.auto_continue_hint": {
-    "chs": "文字显示完就执行下一步。若配音还在播放，会在这句结束时停止。",
-    "cht": "文字顯示完就執行下一步。若配音還在播放，會在這句結束時停止。",
-    "en": "Run the next step as soon as the text finishes. Any remaining voice audio stops with the line.",
-    "ja": "文字が表示されたら次のステップに進みます。再生中の音声はこの台詞の終了時に止まります。",
-    "ko": "글자가 모두 표시되면 다음 단계로 진행합니다. 남은 음성은 이 대사가 끝날 때 멈춥니다."
+    "chs": "文字显示完并停留设定时间后自动接续。若配音仍在播放，会在本句结束时停止。",
+    "cht": "文字顯示完並停留設定時間後自動接續。若配音仍在播放，會在本句結束時停止。",
+    "en": "Continue automatically after the text finishes and the set delay elapses. Any remaining voice audio stops with the line.",
+    "ja": "全文を表示して設定時間が経過すると自動で進みます。再生中の音声はこの台詞の終了時に止まります。",
+    "ko": "글자가 모두 표시되고 설정한 시간이 지나면 자동으로 진행합니다. 남은 음성은 이 대사가 끝날 때 멈춥니다."
+  },
+  "field.say.auto_wait_seconds": {
+    "chs": "播完停留（秒）", "cht": "播完停留（秒）", "en": "Hold after text (s)", "ja": "表示後の待ち時間（秒）", "ko": "표시 후 대기 시간(초)"
+  },
+  "editor.say.auto_wait_seconds_hint": {
+    "chs": "自动播放或勾选「显示完自动接续」时，文字显示完后停留指定秒数。0 使用默认节奏，支持小数。",
+    "cht": "自動播放或勾選「顯示完自動接續」時，文字顯示完後停留指定秒數。0 使用預設節奏，支援小數。",
+    "en": "Hold the finished line for this many seconds in auto-play or with automatic continuation. Set 0 to use the default timing. Decimals are supported.",
+    "ja": "自動再生中や「文字表示後に自動で進む」を有効にしたとき、表示完了後に指定した秒数だけ待ちます。0 は既定値で、小数も使えます。",
+    "ko": "자동 재생 중이거나 '텍스트 표시 후 자동 진행'이 켜져 있으면 글자가 모두 표시된 뒤 지정한 초만큼 기다립니다. 0은 기본값이며 소수를 입력할 수 있습니다."
   },
   "editor.combat.dialogue_text": {
     "chs": "输入台词", "cht": "輸入台詞", "en": "Dialogue text", "ja": "台詞を入力", "ko": "대사 입력"

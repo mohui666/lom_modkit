@@ -29,6 +29,13 @@ namespace MortalModHost
             if (!paused.Tick(0.61f, true, false, AutoDialogueSpeed.Standard)) throw new Exception("pause lost remaining time");
             if (!(text.Duration(AutoDialogueSpeed.Fast) < text.Duration(AutoDialogueSpeed.Standard)
                 && text.Duration(AutoDialogueSpeed.Slow) > text.Duration(AutoDialogueSpeed.Standard))) throw new Exception("speed settings");
+            var authored = new AutoDialogueTiming("短句", false, 2.5d);
+            if (authored.Tick(1f, false, false, AutoDialogueSpeed.Fast)) throw new Exception("manual mode advanced");
+            if (authored.Tick(2.25f, true, false, AutoDialogueSpeed.Fast)) throw new Exception("authored hold advanced early");
+            if (!authored.Tick(0.25f, true, false, AutoDialogueSpeed.Slow)) throw new Exception("authored hold was scaled");
+            var authoredVoice = new AutoDialogueTiming("配音", true, 2.5d);
+            if (authoredVoice.Tick(4f, true, true, AutoDialogueSpeed.Fast)) throw new Exception("authored hold cut off voice");
+            if (!authoredVoice.Tick(0.31f, true, false, AutoDialogueSpeed.Fast)) throw new Exception("authored hold did not advance after voice");
             Console.WriteLine("PASS smart autoplay reading time, voice tail, pause, speed and single advance (offline)");
         }
     }
