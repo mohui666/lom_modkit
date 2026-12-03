@@ -11,6 +11,7 @@ using Fungus;
 using HarmonyLib;
 using Mortal.Core;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace MortalModHost
 {
@@ -19,6 +20,7 @@ namespace MortalModHost
         internal const string Guid = "LOMAssistant";
         private const string LuaSuffix = ".LuaScript";
         private const string ModSaveMessage = "当前是 MOD 进度，请使用游戏菜单里的 MOD 存读档。咖啡伴侣的随时存档用于纯原版。";
+        private const string ModSnapshotMessage = "这个随时存档引用了 MOD 进度，请从对应玩法的普通 MOD 存档继续。";
         private static readonly Version ReviewedDiagnosticsVersion = new Version(3, 8, 2, 0);
         private static readonly HashSet<Type> ReviewedSharedPatches = new HashSet<Type>
         {
@@ -33,6 +35,7 @@ namespace MortalModHost
         private static Type _saveBrowser;
         private static FieldInfo _browserRoot, _savedSlot, _savedRootScript, _savedCurrentScript;
         private static MethodInfo _instrumentEvents, _notice;
+        private static PropertyInfo _infoSlot, _infoRootScript, _infoCurrentScript;
         private static Assembly _companionAssembly;
 
         internal static bool IsLoaded { get { return _companionAssembly != null; } }
@@ -63,6 +66,11 @@ namespace MortalModHost
                 PatchPrefix(harmony, log, _saveBrowser, "Reselect", nameof(UpdateSaveBrowser));
             }
 
+            // Coffee 3.8.3+ publishes LOMAssistant.Api.AnytimeSaveGate. Registering
+            // there keeps the same rules without patching Coffee's own methods;
+            // the prefixes below remain only for older Coffee versions.
+            if (RegisterAnytimeGate(assembly, log)) return;
+
             Type anytime = assembly.GetType("LOMAssistant.Features.AnytimeSave.AnytimeSave");
             Type snapshot = assembly.GetType("LOMAssistant.Features.AnytimeSave.SaveFile");
             Type events = assembly.GetType("LOMAssistant.EventPicker");
@@ -80,6 +88,45 @@ namespace MortalModHost
             if (_instrumentEvents != null)
                 PatchPrefix(harmony, log, anytime, "PrepareScript", nameof(PrepareScript),
                     typeof(LuaEnvironment), typeof(string), typeof(string));
+        }
+
+        private static bool RegisterAnytimeGate(Assembly assembly, ManualLogSource log)
+        {
+            Type gate = assembly.GetType("LOMAssistant.Api.AnytimeSaveGate");
+            Type info = assembly.GetType("LOMAssistant.Api.AnytimeSaveInfo");
+            if (gate == null || info == null) return false;
+            Type loadBlockedType = typeof(Func<,>).MakeGenericType(info, typeof(string));
+            MethodInfo register = gate.GetMethod("Register", BindingFlags.Public | BindingFlags.Static, null,
+                new[] { typeof(string), typeof(Func<string>), loadBlockedType }, null);
+            _infoSlot = info.GetProperty("NativeSlot");
+            _infoRootScript = info.GetProperty("RootScript");
+            _infoCurrentScript = info.GetProperty("CurrentScript");
+            if (register == null || _infoSlot == null || _infoRootScript == null || _infoCurrentScript == null)
+            {
+                log.LogWarning("咖啡伴侣随时存档接口与预期不符，改用旧版兼容方式");
+                return false;
+            }
+            Delegate loadBlocked = Delegate.CreateDelegate(loadBlockedType,
+                typeof(CoffeeCompanionCompatibility).GetMethod(nameof(AnytimeLoadBlocked), BindingFlags.NonPublic | BindingFlags.Static));
+            register.Invoke(null, new object[] { Plugin.GUID, new Func<string>(AnytimeBlocked), loadBlocked });
+            return true;
+        }
+
+        // Title keeps the last slot after leaving a MOD session; only treat a
+        // MOD slot as current progress once a scene is actually playing.
+        private static string AnytimeBlocked()
+        {
+            if (ModMode) return ModSaveMessage;
+            return SceneManager.GetActiveScene().name != "Title"
+                && ModSaveSlotPolicy.IsModSlot(SaveSystem.Instance?.CurrentSlot) ? ModSaveMessage : null;
+        }
+
+        private static string AnytimeLoadBlocked(object info)
+        {
+            bool modSnapshot = ModSaveSlotPolicy.IsModSlot((string)_infoSlot.GetValue(info, null))
+                || IsModScript((string)_infoRootScript.GetValue(info, null))
+                || IsModScript((string)_infoCurrentScript.GetValue(info, null));
+            return modSnapshot ? ModSnapshotMessage : null;
         }
 
         private static void PatchPrefix(Harmony harmony, ManualLogSource log, Type owner,
@@ -205,7 +252,7 @@ namespace MortalModHost
                 || IsModScript((string)_savedCurrentScript.GetValue(__0));
             if (!modSnapshot && !ModMode) return true;
             string message = modSnapshot
-                ? "这个随时存档引用了 MOD 进度，请从对应玩法的普通 MOD 存档继续。"
+                ? ModSnapshotMessage
                 : "请返回标题后，在纯原版中读取咖啡伴侣的随时存档。";
             _notice.Invoke(__instance, new object[] { message, 8f });
             return false;
