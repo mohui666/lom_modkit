@@ -1837,7 +1837,7 @@ impl Catalog {
                         "float" | "percent_scale" | "percent_cg_scale" | "percent_position"
                         | "percent_offset" | "percent_opacity" => {
                             let mut n = value.as_f64().unwrap_or(0.0);
-                            let drag = egui::DragValue::new(&mut n).speed(if key == "wait_after" {
+                            let drag = egui::DragValue::new(&mut n).speed(if matches!(key, "wait_after" | "auto_wait_seconds") {
                                 0.1
                             } else {
                                 0.25
@@ -1854,6 +1854,9 @@ impl Catalog {
                             };
                             let response = if node["type"] == "cg" && matches!(key, "image_x" | "image_y") {
                                 ui.add(drag.range(-100.0..=100.0))
+                            } else if key == "auto_wait_seconds" {
+                                ui.add(drag.range(0.0..=60.0))
+                                    .on_hover_text(crate::i18n::key("editor.say.auto_wait_seconds_hint"))
                             } else if ["wait_after", "fade_out", "fade_in"].contains(&key)
                                 || node["type"] == "hide_all" && key == "fadeDuration"
                                 || node["type"] == "effect" && matches!(key, "speed" | "stop_after")

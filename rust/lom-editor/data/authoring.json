@@ -1508,6 +1508,12 @@
           true
         ],
         [
+          "auto_wait_seconds",
+          "播完停留（秒）",
+          "float",
+          true
+        ],
+        [
           "character",
           "人物",
           "character",

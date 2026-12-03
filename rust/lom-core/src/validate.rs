@@ -1374,6 +1374,7 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
         }
         "say" => {
             ensure!(nonblank(&n["text"]), "必填字段 \"text\" 不能为空或仅含空白");
+            range(n, "auto_wait_seconds", 0.0, 60.0)?;
             if let Some(characters) = n.get("highlight_characters") {
                 let mut unique = BTreeSet::new();
                 for raw in characters.as_array().unwrap() {

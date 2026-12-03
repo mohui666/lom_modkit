@@ -233,7 +233,7 @@ namespace MortalModHost
                 || (edges & 1) != 0 && key == "goto" || (edges & 2) != 0 && key == "success"
                 || (edges & 4) != 0 && key == "failure"
                 || presentation && (key == "text" || key == "font_size" || key == "text_speed" || key == "voice"
-                    || key == "auto_continue" || key == "mood_icon" || key == "mood_character");
+                    || key == "auto_continue" || key == "auto_wait_seconds" || key == "mood_icon" || key == "mood_character");
         }
 
         private static bool EqualNode(Dictionary<string, object> left, Dictionary<string, object> right,

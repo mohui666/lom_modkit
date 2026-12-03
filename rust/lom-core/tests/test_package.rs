@@ -645,6 +645,48 @@ fn previous_visual_calls_can_be_imported_and_reexported_without_rewriting_raw_co
 }
 
 #[test]
+fn released_lua_helper_line_endings_keep_exact_story_ownership() {
+    let directory = tempfile::tempdir().unwrap();
+    basic_project(
+        directory.path(),
+        json!({}),
+        json!({"id":"main","start":"group","nodes":[
+            {"id":"group","type":"parallel","actions":[
+                {"type":"wait","seconds":0.5},
+                {"type":"wait","seconds":0.25}
+            ]},
+            {"id":"done","type":"end"}
+        ]}),
+    );
+    let current = directory.path().join("current.lommod");
+    package::pack_mod(directory.path(), Some(&current)).unwrap();
+    let mut entries = package::read_package(&current).unwrap();
+    let lua = std::str::from_utf8(&entries["lua/main.lua"]).unwrap();
+    let template = include_str!("../data/parallel.lua");
+    assert!(lua.contains(template));
+    let alternate = if template.contains("\r\n") {
+        template.replace("\r\n", "\n")
+    } else {
+        template.replace('\n', "\r\n")
+    };
+    let historical = lua.replacen(template, &alternate, 1);
+    entries.insert("lua/main.lua".into(), historical.as_bytes().to_vec());
+    let released = directory.path().join("released.lommod");
+    let released_entries = rewritten_hashes(entries, &released);
+    package::read_package(&released).unwrap();
+
+    let mut substituted = released_entries;
+    substituted
+        .get_mut("lua/main.lua")
+        .unwrap()
+        .extend_from_slice(b"\nreturn false\n");
+    let invalid = directory.path().join("substituted.lommod");
+    rewritten_hashes(substituted, &invalid);
+    let error = package::read_package(&invalid).unwrap_err();
+    assert!(error.to_string().contains("不是由对应"), "{error:#}");
+}
+
+#[test]
 fn regenerated_hashes_cannot_hide_lua_or_manifest_substitution() {
     let dir = tempfile::tempdir().unwrap();
     basic_project(
