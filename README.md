@@ -2,11 +2,11 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.6.15 · Windows x64 · 只需一个 exe**
+**当前版本 1.6.20 · Windows x64 · 只需一个 exe**
 
-[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.15/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.6.15/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.15) · [全部文档](docs/README.md)
+[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.20/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.6.20/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.20) · [全部文档](docs/README.md)
 
-可新建议题面板或修改原版面板，为议题设置消耗和剧情去向，也可以更换面板背景和人物。游戏内「MOD 工坊」更新了配色和布局。
+本版修复剧情使用画面百分比坐标播放部分特效时提前返回自由界面的问题。
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -19,7 +19,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「重新配置游戏环境」同步 Host 1.6.15，再重启游戏。
+升级后先退出游戏，在「游戏与 MOD」点击「重新配置游戏环境」同步 Host 1.6.20，再重启游戏。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |

@@ -148,19 +148,21 @@ namespace MortalModHost
             foreach (ParticleSystemRenderer renderer in instance.Root.GetComponentsInChildren<ParticleSystemRenderer>(true))
                 if (renderer.enabled && renderer.gameObject.activeInHierarchy) layers |= 1 << renderer.gameObject.layer;
             Camera camera = null;
-            foreach (Camera candidate in Resources.FindObjectsOfTypeAll<Camera>())
+            // The Story camera stack renders different particle layers, including UI effects on UICamera.
+            foreach (Camera candidate in Camera.allCameras)
             {
-                if (candidate == null || !candidate.isActiveAndEnabled || candidate.gameObject.name != "StageCamera"
+                if (candidate == null || !candidate.isActiveAndEnabled || candidate.cameraType != CameraType.Game
+                    || candidate.targetTexture != null
                     || candidate.gameObject.scene != instance.Controller.gameObject.scene
                     || (candidate.cullingMask & layers) == 0) continue;
-                if (camera != null) throw new InvalidOperationException("当前特效场景存在多个可用 StageCamera");
+                if (camera != null) throw new InvalidOperationException("多台剧情相机可渲染特效 " + instance.Playback.Name + "，无法确定画面百分比坐标");
                 camera = candidate;
             }
-            if (camera == null) throw new InvalidOperationException("找不到可渲染本特效的当前 StageCamera，无法使用画面百分比坐标");
+            if (camera == null) throw new InvalidOperationException("找不到可渲染特效 " + instance.Playback.Name + " 的剧情相机，无法使用画面百分比坐标");
             Ray ray = camera.ViewportPointToRay(new Vector3(x / 100f, 1f - y / 100f, 0f));
             float distance;
             if (!new Plane(Vector3.forward, Vector3.zero).Raycast(ray, out distance))
-                throw new InvalidOperationException("当前 StageCamera 射线未与特效 z=0 平面相交");
+                throw new InvalidOperationException("剧情相机 " + camera.name + " 的射线未与特效 z=0 平面相交");
             return ray.GetPoint(distance);
         }
 
