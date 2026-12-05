@@ -161,6 +161,14 @@ pub(super) fn write(base: &Path, source: &Path, project: &mut Project, limit: us
     remove_entries(&directory, previous.into_iter().skip(limit - 1))
 }
 
+pub(super) fn open_detached(path: &Path) -> Result<Project> {
+    let mut project = Project::open(path)?;
+    project.assets = project.assets.detached()?;
+    project.saved_assets.clear();
+    project.source = None;
+    Ok(project)
+}
+
 pub(super) enum Action {
     Open(PathBuf),
     Restore(PathBuf),
@@ -234,7 +242,7 @@ impl App {
     }
 
     pub(super) fn restore_checkpoint(&mut self, path: &Path) {
-        let project = match Project::open(path) {
+        let project = match open_detached(path) {
             Ok(project) => project,
             Err(error) => {
                 self.error = Some(crate::error_ui::capture(

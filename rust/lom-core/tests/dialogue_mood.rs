@@ -76,7 +76,7 @@ fn released_dialogues_keep_empty_mood_values_through_edit_save_export_and_reopen
     reopened.export(&exported).unwrap();
     let restored = Project::open(&exported).unwrap();
     assert_eq!(restored.stories, reopened.stories);
-    assert_eq!(restored.assets, assets);
+    assert!(restored.assets.same_contents(&assets).unwrap());
     assert_eq!(
         restored.manifest["min_host_version"],
         reopened.manifest["min_host_version"]

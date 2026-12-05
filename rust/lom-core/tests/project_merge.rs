@@ -23,8 +23,8 @@ fn independent_projects_get_reachable_entries_and_rewritten_assets_without_editi
     let original = second.clone();
     let report = project_merge::merge(&mut first, &second).unwrap();
     assert_eq!(report.chapters, 2);
-    assert_eq!(first.assets["assets/picture.png"], b"first");
-    assert_eq!(first.assets["assets/merge1/picture.png"], b"second");
+    assert_eq!(&*first.assets["assets/picture.png"].read().unwrap(), b"first");
+    assert_eq!(&*first.assets["assets/merge1/picture.png"].read().unwrap(), b"second");
     assert_eq!(
         first.stories["merge1_main"]["nodes"][0]["image"],
         "assets/merge1/picture.png"
@@ -212,7 +212,7 @@ fn conflicting_user_content_keeps_one_dot_ids_and_retargets_martial_talent_depen
     let talent_key = "assets/user/talent/fixture.awakening/content.json";
     first.assets.insert(talent_key.into(), lom_core::stable_json(&json!({"schema":1,"id":"fixture.awakening","type":"talent","name":"测试天赋","files":{"main":""}})).unwrap());
     let key = "assets/user/martial/fixture.manual/content.json";
-    let mut meta: serde_json::Value = serde_json::from_slice(&first.assets[key]).unwrap();
+    let mut meta: serde_json::Value = first.assets[key].json().unwrap();
     meta["levels"][0]["talents"] = json!([{"talent":"user:fixture.awakening","level":1}]);
     first
         .assets
@@ -220,7 +220,7 @@ fn conflicting_user_content_keeps_one_dot_ids_and_retargets_martial_talent_depen
     let second = first.clone();
     project_merge::merge(&mut first, &second).unwrap();
     let key = "assets/user/martial/merge1_fixture.manual/content.json";
-    let meta: serde_json::Value = serde_json::from_slice(&first.assets[key]).unwrap();
+    let meta: serde_json::Value = first.assets[key].json().unwrap();
     assert_eq!(meta["id"], "merge1_fixture.manual");
     assert_eq!(
         meta["levels"][0]["talents"][0]["talent"],

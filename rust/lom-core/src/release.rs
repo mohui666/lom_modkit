@@ -210,11 +210,10 @@ fn missing_code(r: &ContentSpec<'_>) -> &'static str {
         "impossible_content_reference"
     }
 }
-fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
+fn audit_content(project: &Project) -> Vec<PreflightIssue> {
     let mut out = Vec::new();
     let mut referenced = BTreeSet::new();
-    // The preflight root is a private snapshot. Resolve each asset once while
-    // retaining the per-node portrait/type diagnostics for every reference.
+    // Resolve metadata for each resource once while keeping node-level diagnostics.
     let mut resolved: BTreeMap<(String, String), std::result::Result<Value, String>> =
         BTreeMap::new();
     if let Ok(extensions) = crate::content::character_extensions(&project.assets) {
@@ -253,7 +252,7 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
                         continue;
                     }
                     if r.kind == "picture" {
-                        match crate::content::picture_content_kind(root, id) {
+                        match crate::content::project_picture_kind(&project.assets, id) {
                             Ok(kind) => r.kind = kind,
                             Err(error) => {
                                 out.push(PreflightIssue::new(
@@ -268,11 +267,13 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
                         }
                     }
                     referenced.insert((r.kind.to_owned(), id.to_owned()));
-                    let base = root.join(format!("assets/user/{}/{id}", r.kind));
-                    if !base.is_dir() {
-                        let other = crate::content::CONTENT_TYPES
-                            .iter()
-                            .any(|kind| root.join(format!("assets/user/{kind}/{id}")).is_dir());
+                    let has_folder = |kind: &str| {
+                        let prefix = format!("assets/user/{kind}/{id}/");
+                        project.assets.range(prefix.clone()..).next()
+                            .is_some_and(|(name, _)| name.starts_with(&prefix))
+                    };
+                    if !has_folder(r.kind) {
+                        let other = crate::content::CONTENT_TYPES.iter().any(|kind| has_folder(kind));
                         out.push(PreflightIssue::new(
                             "error",
                             if other {
@@ -289,8 +290,7 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
                     match resolved
                         .entry((r.kind.to_owned(), id.to_owned()))
                         .or_insert_with(|| {
-                            crate::content::resolve_content(root, r.kind, id)
-                                .map(|(meta, _)| meta)
+                            crate::content::resolve_project_metadata(&project.assets, r.kind, id)
                                 .map_err(|error| format!("{error:#}"))
                         }) {
                         Ok(meta) => {
@@ -383,26 +383,14 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
                         format!("非法内容引用: {}", r.raw),
                     ));
                 } else if r.kind == "image" {
-                    match crate::package::resolve_confined_file(root, &root.join(r.raw)) {
-                        Ok(file) => {
-                            if fs::metadata(file)
-                                .is_ok_and(|m| m.len() > crate::content::MAX_IMAGE_BYTES)
-                            {
-                                out.push(PreflightIssue::new(
-                                    "error",
-                                    "large_image",
-                                    sid,
-                                    nid,
-                                    format!("图片超过 8 MiB: {}", r.raw),
-                                ));
+                    match project.assets.get(r.raw) {
+                        Some(asset) if asset.validate_source().is_ok() => {
+                            if let Err(error) = crate::content::check_media_size("image", r.raw, asset.len()) {
+                                out.push(PreflightIssue::new("error", "large_image", sid, nid, error.to_string()));
                             }
                         }
-                        Err(_) => out.push(PreflightIssue::new(
-                            "error",
-                            "missing_image",
-                            sid,
-                            nid,
-                            format!("图片不存在: {}", r.raw),
+                        _ => out.push(PreflightIssue::new(
+                            "error", "missing_image", sid, nid, format!("图片不存在或已变化：{}", r.raw),
                         )),
                     }
                 }
@@ -417,7 +405,7 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
                 };
                 referenced.insert((kind.to_owned(), id.to_owned()));
                 let check =
-                    crate::content::resolve_content(root, kind, id).and_then(|(meta, _)| {
+                    crate::content::resolve_project_metadata(&project.assets, kind, id).and_then(|meta| {
                         ensure!(
                             kind != "item" || meta["category"] == category,
                             "{raw} 的物品类别不匹配"
@@ -470,8 +458,7 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
         match resolved
             .entry((kind.to_owned(), id.to_owned()))
             .or_insert_with(|| {
-                crate::content::resolve_content(root, kind, id)
-                    .map(|(meta, _)| meta)
+                crate::content::resolve_project_metadata(&project.assets, kind, id)
                     .map_err(|error| format!("{error:#}"))
             }) {
             Ok(meta) => {
@@ -531,17 +518,6 @@ fn audit_content(project: &Project, root: &Path) -> Vec<PreflightIssue> {
         ));
     }
     out
-}
-fn asset_root(project: &Project) -> Result<tempfile::TempDir> {
-    let temp = crate::workdir::create()?;
-    for (name, bytes) in &project.assets {
-        crate::package::canonical_archive_name(name)?;
-        ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下");
-        let path = temp.path().join(name);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
-    }
-    Ok(temp)
 }
 fn ordered(mut issues: Vec<PreflightIssue>) -> Vec<PreflightIssue> {
     issues.sort_by(|a, b| {
@@ -634,15 +610,14 @@ pub fn run_preflight(
             "入口章节不存在",
         ));
     }
-    match asset_root(project) {
-        Ok(root) => issues.extend(audit_content(project, root.path())),
-        Err(e) => issues.push(PreflightIssue::new(
-            "error",
-            "illegal_content_path",
-            "",
-            "",
-            format!("{e:#}"),
-        )),
+    let asset_paths = project.assets.keys().try_for_each(|name| {
+        crate::package::canonical_archive_name(name)?;
+        ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下：{name}");
+        Ok(())
+    });
+    match asset_paths {
+        Ok(()) => issues.extend(audit_content(project)),
+        Err(error) => issues.push(PreflightIssue::new("error", "illegal_content_path", "", "", format!("{error:#}"))),
     }
     for (sid, story) in &project.stories {
         issues.extend(match &catalog {

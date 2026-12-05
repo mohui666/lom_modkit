@@ -62,6 +62,66 @@ statmodifymanager.SetFlag("ORIGINAL_FLAG", 1)
 }
 
 #[test]
+fn structured_original_duel_emits_owned_resume_without_replaying_the_start() {
+    let fixture = fixture();
+    assert!(vanilla_import::check_inserted_gameplay(&fixture["story"], "combat").is_err());
+    let translations = serde_json::from_value(fixture["translations"].clone()).unwrap();
+    let mut story = vanilla_import::import(
+        fixture["source"].as_str().unwrap(), "native_import", "Decision", "DEMO", &translations,
+    ).unwrap();
+    let nodes = story["nodes"].as_array_mut().unwrap();
+    let inserted = 1;
+    let next = nodes[inserted]["id"].clone();
+    nodes.insert(inserted, json!({"id":"inserted","type":"combat","character":"brother3",
+        "win":next,"lose":next}));
+    let mut project = Project::new_vanilla_patch("DEMO").unwrap();
+    project.stories.clear();
+    project.stories.insert("native_import".into(), story.clone());
+    project.manifest["entry"] = json!("native_import");
+    project.manifest["min_host_version"] = json!("1.6.20");
+    project.manifest["tested_host_version"] = json!("1.6.20");
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("imported-duel.lommod");
+    project.export(&path).unwrap();
+    let reopened = Project::open(&path).unwrap();
+    assert_eq!(reopened.stories, project.stories);
+    assert_eq!(reopened.manifest["min_host_version"], "1.6.21");
+    assert!(reopened.manifest.get("tested_host_version").is_none());
+
+    project.manifest["min_host_version"] = json!("1.6.22");
+    project.manifest["tested_host_version"] = json!("1.6.22");
+    project.export(&path).unwrap();
+    let reopened = Project::open(&path).unwrap();
+    assert_eq!(reopened.manifest["min_host_version"], "1.6.22");
+    assert_eq!(reopened.manifest["tested_host_version"], "1.6.22");
+
+    let mut original = story.clone();
+    original["nodes"].as_array_mut().unwrap().remove(inserted);
+    project.stories.insert("native_import".into(), original);
+    project.manifest["min_host_version"] = json!("1.6.20");
+    project.manifest["tested_host_version"] = json!("1.6.20");
+    project.export(&path).unwrap();
+    assert_eq!(Project::open(&path).unwrap().manifest["min_host_version"], "1.6.20");
+
+    let lua = codegen::compile_story(&story, Some(&project.manifest), None, None).unwrap();
+    assert!(lua.contains("mod_original_duel_suspend(\"native_import\", \"inserted\", __lom_capture_duel())"));
+    assert!(lua.contains("mod_original_duel_finish(\"native_import\", __lom_target)\n\t__lom_current = __lom_target"));
+    assert!(!lua.contains("mod_gameplay_consume_resume"));
+    assert!(vanilla_import::check_inserted_gameplay(&story, "battle").is_err());
+    assert!(!lua.contains("__lom_duel_untracked_step = "));
+    story["nodes"].as_array_mut().unwrap().insert(inserted, json!({
+        "id":"untracked", "type":"native_action", "operations":[{
+            "kind":"assign", "target":{"kind":"name","name":"campaign_temp"},
+            "value":{"kind":"literal","value":2}
+        }]
+    }));
+    let lua = codegen::compile_story(&story, Some(&project.manifest), None, None).unwrap();
+    assert!(lua.contains("__lom_duel_untracked_step = \"untracked\"\ncampaign_temp = 2"));
+    story["vanilla_import"]["external"] = json!(true);
+    assert!(format!("{:#}", validate::validate_story(&story).unwrap_err()).contains("外部 Lua"));
+}
+
+#[test]
 fn imports_native_scopes_without_dropping_branches_choices_or_original_bytes() {
     let fixture = fixture();
     let translations = serde_json::from_value(fixture["translations"].clone()).unwrap();

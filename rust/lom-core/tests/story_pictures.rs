@@ -121,7 +121,7 @@ fn released_picture_package_can_be_edited_saved_exported_and_reopened() {
     saved.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, saved.stories);
-    assert_eq!(reopened.assets, saved.assets);
+    assert!(reopened.assets.same_contents(&saved.assets).unwrap());
     assert_eq!(std::fs::read(fixture).unwrap(), original);
     let mut entries = package::read_package(&output).unwrap();
     assert!(String::from_utf8_lossy(&entries["lua/main.lua"])

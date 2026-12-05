@@ -91,6 +91,24 @@ pub fn text(message: &str) -> String {
 }
 
 fn readable_summary(message: &str) -> String {
+    for prefix in [
+        "本地作品素材文件数超过 ",
+        "本地作品单个素材超过 ",
+        "素材单文件超过 ",
+        "本地作品素材已在编辑器外修改",
+        "素材元数据超过 ",
+        "无法为本地作品素材分配内存",
+        "素材在读取期间发生变化",
+        "原版整章的决斗续接",
+        "包解压后超过 ",
+        "包文件超过 ",
+        "包内条目超过 ",
+        "文本条目超过 ",
+    ] {
+        if let Some((_, detail)) = message.split_once(prefix) {
+            return crate::i18n::tr(&format!("{prefix}{detail}"));
+        }
+    }
     if message.starts_with("无法载入上次选择的预览素材库") {
         return crate::i18n::key("editor.preview.restore_failed");
     }

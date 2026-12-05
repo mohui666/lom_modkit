@@ -128,7 +128,7 @@ fn chapter_history_shares_unchanged_content_and_captures_pending_edits() {
     );
     assert!(std::sync::Arc::ptr_eq(&other, &app.last.stories["other"]));
     assert!(std::sync::Arc::ptr_eq(&assets, &app.last.assets));
-    assert_eq!(app.project.assets["media.bin"], vec![42; 1024]);
+    assert_eq!(&*app.project.assets["media.bin"].read().unwrap(), vec![42; 1024]);
 }
 
 #[test]

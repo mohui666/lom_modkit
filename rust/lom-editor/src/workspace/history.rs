@@ -442,13 +442,30 @@ impl App {
             if self.undo.len() > 100 {
                 self.undo.remove(0);
             }
+            // Count resident payloads retained by undo, not disk references or
+            // asset bytes already shared with the live or saved snapshot.
+            const MAX_UNDO_ASSET_BYTES: usize = 256 * 1024 * 1024;
+            let mut maps = BTreeSet::from([Arc::as_ptr(&self.last.assets), Arc::as_ptr(&self.saved.assets)]);
+            let mut seen: BTreeSet<_> = self.last.assets.values().chain(self.saved.assets.values())
+                .filter_map(|asset| asset.resident().map(|(key, _)| key)).collect();
+            let mut bytes = 0;
+            let keep = self.undo.iter().rev()
+                .take_while(|snapshot| {
+                    if maps.insert(Arc::as_ptr(&snapshot.assets)) {
+                        bytes += snapshot.assets.values().filter_map(|asset| asset.resident())
+                            .filter_map(|(key, bytes)| seen.insert(key).then_some(bytes)).sum::<usize>();
+                    }
+                    bytes <= MAX_UNDO_ASSET_BYTES
+                })
+                .count();
+            self.undo.drain(..self.undo.len() - keep);
         }
     }
     pub(super) fn track(&mut self) {
         // Asset editors report actual mutations. Comparing every image/audio byte
         // on every UI frame makes even an unchanged large project stall.
-        let assets_changed = (std::mem::take(&mut self.asset_dirty)
-            || self.last.assets.len() != self.project.assets.len())
+        self.asset_dirty = false;
+        let assets_changed = !self.last.assets.same_index(&self.project.assets)
             && *self.last.assets != self.project.assets;
         let stories_changed = changed_stories(&self.last.stories, &mut self.project.stories);
         if self.last.manifest != self.project.manifest

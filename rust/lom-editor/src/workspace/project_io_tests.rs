@@ -36,7 +36,7 @@ fn outer_directory_opens_the_unique_child_with_the_same_source_and_identity() {
     assert_eq!(from_folder, from_file);
     assert_eq!(from_folder.source, Some(folder.canonicalize().unwrap()));
     assert_eq!(identity(&from_folder), identity(&project));
-    assert_eq!(from_folder.assets, project.assets);
+    assert!(from_folder.assets.same_contents(&project.assets).unwrap());
     assert_eq!(
         std::fs::read(folder.join("manifest.json")).unwrap(),
         original_manifest
@@ -135,7 +135,7 @@ fn released_package_in_outer_directory_edits_saves_exports_reopens_without_ident
     let reopened = open_project(&saved_parent).unwrap();
     assert_eq!(identity(&reopened), before);
     assert_eq!(reopened.stories, project.stories);
-    assert_eq!(reopened.assets, assets);
+    assert!(reopened.assets.same_contents(&assets).unwrap());
     assert_eq!(reopened.paths, paths);
     let output_parent = temp.path().join("exported");
     std::fs::create_dir(&output_parent).unwrap();
@@ -144,7 +144,7 @@ fn released_package_in_outer_directory_edits_saves_exports_reopens_without_ident
     let exported = open_project(&output_parent).unwrap();
     assert_eq!(identity(&exported), before);
     assert_eq!(exported.stories, reopened.stories);
-    assert_eq!(exported.assets, assets);
+    assert!(exported.assets.same_contents(&assets).unwrap());
     assert_eq!(std::fs::read(&input).unwrap(), original);
     assert_eq!(std::fs::read(&fixture).unwrap(), original);
 
@@ -203,7 +203,7 @@ fn chapter_and_story_folder_without_manifest_open_the_full_released_project_and_
     {
         let mut opened = open_project(selected).unwrap();
         assert_eq!(opened.stories, historical.stories);
-        assert_eq!(opened.assets, historical.assets);
+        assert!(opened.assets.same_contents(&historical.assets).unwrap());
         assert_eq!(opened.source, Some(folder.canonicalize().unwrap()));
         opened.stories.get_mut("side").unwrap()["title"] = json!("继续编写第二章");
         // A chapter-only backup cannot reconstruct the deleted save identity;
@@ -213,7 +213,7 @@ fn chapter_and_story_folder_without_manifest_open_the_full_released_project_and_
         opened.save_to(&saved).unwrap();
         let reopened = open_project(&saved.join("story/main.json")).unwrap();
         assert_eq!(reopened.stories, opened.stories);
-        assert_eq!(reopened.assets, historical.assets);
+        assert!(reopened.assets.same_contents(&historical.assets).unwrap());
         let exported = saved.join("edited.lommod");
         reopened.export(&exported).unwrap();
         assert_eq!(open_project(&exported).unwrap().stories, opened.stories);

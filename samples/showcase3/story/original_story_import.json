@@ -320,6 +320,14 @@
       "type": "say"
     },
     {
+      "character": "brother3",
+      "id": "inserted_duel",
+      "lose": "segment1_0",
+      "type": "combat",
+      "win": "segment1_0",
+      "background": "center"
+    },
+    {
       "id": "segment1_0",
       "mode": "narrative",
       "text": "这是一整段插入剧情的开场。",

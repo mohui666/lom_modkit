@@ -80,7 +80,7 @@ fn released_1511_actor_can_gain_scale_save_export_reopen_without_changing_the_or
     edited.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, project.stories);
-    assert_eq!(reopened.assets, project.assets);
+    assert!(reopened.assets.same_contents(&project.assets).unwrap());
     assert_eq!(reopened.manifest["min_host_version"], "1.5.15");
     assert_eq!(std::fs::read(&fixture).unwrap(), original);
     let mut entries = package::read_package(&output).unwrap();

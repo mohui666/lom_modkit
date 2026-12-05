@@ -32,7 +32,7 @@ fn repairing_opening_updates_both_references_without_touching_event_rules() {
         "side"
     );
     assert_eq!(project.stories, original.stories);
-    assert_eq!(project.assets, original.assets);
+    assert!(project.assets.same_contents(&original.assets).unwrap());
     assert_eq!(
         project.scenario.as_ref().unwrap()["events"][1],
         original.scenario.as_ref().unwrap()["events"][1]
@@ -117,7 +117,7 @@ fn released_159_open_repair_convert_save_export_reopen_preserves_identity_and_re
         original.manifest["campaign_id"]
     );
     assert_eq!(project.stories, original.stories);
-    assert_eq!(project.assets, original.assets);
+    assert!(project.assets.same_contents(&original.assets).unwrap());
     let config = project.scenario.as_ref().unwrap();
     assert!(config.get("entry_event").is_none());
     assert_eq!(config["events"][0]["id"], "opening");
@@ -163,7 +163,7 @@ fn released_159_open_repair_convert_save_export_reopen_preserves_identity_and_re
     project.export(&final_package).unwrap();
     let reopened = Project::open(&final_package).unwrap();
     assert_eq!(reopened.stories, original.stories);
-    assert_eq!(reopened.assets, original.assets);
+    assert!(reopened.assets.same_contents(&original.assets).unwrap());
     assert_eq!(reopened.manifest["id"], original.manifest["id"]);
     assert_eq!(reopened.manifest["play_mode"], "sandbox");
     let mut entries = package::read_package(&final_package).unwrap();

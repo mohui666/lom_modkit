@@ -1457,7 +1457,7 @@ fn preview_character_title(project: &Project, state: &Value, id: &str) -> String
             if !path.ends_with("/content.json") {
                 continue;
             }
-            if let Ok(meta) = serde_json::from_slice::<Value>(bytes) {
+            if let Ok(meta) = bytes.json() {
                 if meta["type"] == "character" && meta["id"] == content_id {
                     return text(&meta, "title").into();
                 }
@@ -1473,7 +1473,7 @@ fn character_display_name(project: &Project, id: &str) -> String {
             if !path.ends_with("/content.json") {
                 continue;
             }
-            let Ok(meta) = serde_json::from_slice::<Value>(bytes) else {
+            let Ok(meta) = bytes.json() else {
                 continue;
             };
             if matches!(meta["type"].as_str(), Some("character" | "image"))
@@ -1945,7 +1945,7 @@ impl Preview {
 
     pub(crate) fn prepare_images(
         &mut self,
-        snapshot: &Arc<BTreeMap<String, Vec<u8>>>,
+        snapshot: &Arc<lom_core::project::Assets>,
         background: bool,
     ) {
         if self
@@ -2113,13 +2113,10 @@ impl Preview {
                 AssetSource::Project(_) if self.project_images.is_some() => {
                     format!("project:{}:{path}", self.asset_revision)
                 }
-                AssetSource::Project(bytes) => {
+                AssetSource::Project(asset) => {
                     // Headless and untracked callers can change the supplied
                     // project without a workspace asset revision.
-                    use std::hash::{Hash, Hasher};
-                    let mut hash = std::collections::hash_map::DefaultHasher::new();
-                    bytes.hash(&mut hash);
-                    format!("project:{path}:{}", hash.finish())
+                    format!("project:{path}:{}", asset.revision())
                 }
                 AssetSource::Library(file) => {
                     let metadata = std::fs::metadata(file).ok()?;
@@ -4356,7 +4353,7 @@ fn card_data(project: &Project, node: &Value) -> Option<CardData> {
                     if !path.ends_with("/content.json") {
                         continue;
                     }
-                    let Ok(meta) = serde_json::from_slice::<Value>(bytes) else {
+                    let Ok(meta) = bytes.json() else {
                         continue;
                     };
                     if meta["id"] != id {
@@ -6726,22 +6723,22 @@ mod content_tests {
             preview
                 .asset(&project, "user:showcase.courier_station", false, "")
                 .unwrap()
-                .1,
-            AssetSource::Project(&[1, 2, 3])
+                .1.bytes().unwrap().as_ref(),
+            &[1, 2, 3]
         );
         assert_eq!(
             preview
                 .asset(&project, "user:showcase.lin_deng", true, "happy")
                 .unwrap()
-                .1,
-            AssetSource::Project(&[6, 7])
+                .1.bytes().unwrap().as_ref(),
+            &[6, 7]
         );
         assert_eq!(
             preview
                 .asset(&project, "user:showcase.lin_deng", true, "missing")
                 .unwrap()
-                .1,
-            AssetSource::Project(&[4, 5])
+                .1.bytes().unwrap().as_ref(),
+            &[4, 5]
         );
         assert!(preview.mapping["characters"].is_object());
     }

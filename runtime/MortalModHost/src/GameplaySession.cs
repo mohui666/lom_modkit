@@ -65,6 +65,15 @@ namespace MortalModHost
         {
             get { return HasPending && string.Equals(_kind, "battle", StringComparison.Ordinal); }
         }
+        internal static object TransientContinuation { get; private set; }
+
+        internal static void AttachTransientContinuation(ModPackage package, string story, string node, object continuation)
+        {
+            if (!PendingCombat || !BelongsTo(package) || _story != story || _node != node
+                || continuation == null || TransientContinuation != null)
+                throw new InvalidOperationException("原版整章的决斗续接与当前战斗不匹配");
+            TransientContinuation = continuation;
+        }
         internal static bool HasRecordedResult { get { return _result.Length > 0; } }
         internal static bool ShouldForceCombatReturn { get { return PendingCombat; } }
         internal static bool MusicOverrideApplied { get; set; }
@@ -82,6 +91,8 @@ namespace MortalModHost
 
         internal static GameplayCheckpoint CaptureCheckpoint(ModPackage package)
         {
+            if (TransientContinuation != null)
+                throw new InvalidOperationException("原版整章插入决斗的临时续接不能写入存档");
             string storyBackground = CustomImageRuntime.ActiveBackgroundReference;
             if (!HasPending && string.IsNullOrEmpty(storyBackground)) return null;
             Owner(package);
@@ -305,16 +316,21 @@ namespace MortalModHost
 
         internal static string ConsumeResume(ModPackage package, string story)
         {
+            string target = PeekResume(package, story);
+            if (target.Length > 0) ClearPending();
+            return target;
+        }
+
+        internal static string PeekResume(ModPackage package, string story)
+        {
             if (!HasPending) return "";
             string owner = Owner(package);
             if (!string.Equals(_owner, owner, StringComparison.Ordinal)
                 || !string.Equals(_story, story, StringComparison.Ordinal))
                 throw new InvalidOperationException("Gameplay 结果所有者或剧情不匹配，拒绝消费");
             if (_result.Length == 0) return "";
-            string target = string.Equals(_result, "win", StringComparison.Ordinal)
+            return string.Equals(_result, "win", StringComparison.Ordinal)
                 ? _winTarget : _loseTarget;
-            ClearPending();
-            return target;
         }
 
         internal static void Reset()
@@ -328,6 +344,7 @@ namespace MortalModHost
 
         private static void ClearPending()
         {
+            TransientContinuation = null;
             _owner = "";
             _kind = "";
             _story = "";

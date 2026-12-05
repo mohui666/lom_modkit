@@ -112,7 +112,7 @@ fn released_158_event_book_opens_edits_saves_exports_reopens_and_still_rejects_s
     edited.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, edited.stories);
-    assert_eq!(reopened.assets, edited.assets);
+    assert!(reopened.assets.same_contents(&edited.assets).unwrap());
     assert_eq!(reopened.manifest["min_host_version"], "1.5.15");
     assert_eq!(std::fs::read(&fixture).unwrap(), original);
     let mut entries = package::read_package(&output).unwrap();

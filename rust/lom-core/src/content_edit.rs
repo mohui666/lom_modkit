@@ -1,7 +1,7 @@
 //! Transactional content editing. Shared-library removal is recoverable.
 use crate::{
     content, content_library, editing, package,
-    project::{self, Project},
+    project::{self, Assets, Project},
     stable_json,
 };
 use anyhow::{ensure, Context, Result};
@@ -15,10 +15,10 @@ pub fn update(
     project: &mut Project,
     key: &str,
     metadata: &Value,
-    files: &BTreeMap<String, Vec<u8>>,
+    files: &Assets,
 ) -> Result<()> {
     package::canonical_archive_name(key)?;
-    let old: Value = serde_json::from_slice(project.assets.get(key).context("内容不存在")?)?;
+    let old: Value = serde_json::from_slice(&project.assets.read(key)?.context("内容不存在")?)?;
     ensure!(
         metadata["id"] == old["id"] && metadata["type"] == old["type"],
         "内容 ID 与类型不能原地改变"
@@ -40,15 +40,8 @@ pub fn update(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let limit = if ["wav", "ogg"].contains(&ext.as_str()) {
-            20 * 1024 * 1024
-        } else {
-            8 * 1024 * 1024
-        };
-        ensure!(
-            !bytes.is_empty() && bytes.len() <= limit,
-            "素材为空或超过大小限制"
-        );
+        let kind = normalized["type"].as_str().context("缺少内容类型")?;
+        content::check_media_size(kind, name, bytes.len())?;
         ensure!(
             ["wav", "ogg"].contains(&ext.as_str()) || content::IMAGE_EXTENSIONS.contains(&ext.as_str()),
             "不支持的素材格式"
@@ -65,6 +58,7 @@ pub fn update(
         key.into(),
         stable_json(&content::content_metadata_payload(&normalized))?,
     );
+    project::check_local_asset_sizes(assets.iter().map(|(name, asset)| (name.as_str(), asset.len())))?;
     content::character_extensions(&assets)?;
     project.assets = assets;
     Ok(())
@@ -201,7 +195,7 @@ fn clear_portrait_alignment(fields: &mut serde_json::Map<String, Value>, portrai
 }
 
 pub fn remove_extension_portrait(project: &mut Project, key: &str, portrait: &str) -> Result<()> {
-    let mut meta: Value = serde_json::from_slice(project.assets.get(key).context("内容不存在")?)?;
+    let mut meta: Value = serde_json::from_slice(&project.assets.read(key)?.context("内容不存在")?)?;
     ensure!(
         extension_target(&meta).is_some(),
         "仅支持移除原版人物的扩展表情"
@@ -220,7 +214,7 @@ pub fn remove_extension_portrait(project: &mut Project, key: &str, portrait: &st
     }
     clear_portrait_alignment(meta.as_object_mut().unwrap(), portrait);
     let prefix = key.strip_suffix("content.json").context("内容路径无效")?;
-    update(project, key, &meta, &BTreeMap::new())?;
+    update(project, key, &meta, &Assets::new())?;
     if !content::listed_content_files(&meta).contains(&filename) {
         project.assets.remove(&format!("{prefix}{filename}"));
     }
@@ -251,7 +245,7 @@ pub fn repair_legacy_main_portrait_overrides(project: &mut Project) -> Result<us
         if !key.starts_with("assets/user/character/") || !key.ends_with("/content.json") {
             continue;
         }
-        let Ok(mut meta) = serde_json::from_slice::<Value>(bytes) else {
+        let Ok(mut meta) = serde_json::from_slice::<Value>(&bytes.read()?) else {
             continue;
         };
         let Some(character) = extension_target(&meta) else {
@@ -285,7 +279,7 @@ pub fn repair_legacy_main_portrait_overrides(project: &mut Project) -> Result<us
 }
 
 pub fn remove(project: &mut Project, key: &str) -> Result<()> {
-    let meta: Value = serde_json::from_slice(project.assets.get(key).context("内容不存在")?)?;
+    let meta: Value = serde_json::from_slice(&project.assets.read(key)?.context("内容不存在")?)?;
     let symbol = format!("user:{}", meta["id"].as_str().context("缺少内容 ID")?);
     let refs = editing::references(
         &project.stories,
@@ -316,7 +310,7 @@ pub fn remove(project: &mut Project, key: &str) -> Result<()> {
     );
     for (name, data) in &project.assets {
         if name.ends_with("/content.json") && !name.starts_with(&prefix) {
-            if let Ok(m) = serde_json::from_slice::<Value>(data) {
+            if let Ok(m) = serde_json::from_slice::<Value>(&data.read()?) {
                 ensure!(m["character"] != symbol, "仍有关联配音，请先解除角色绑定");
                 ensure!(
                     !m["levels"].as_array().into_iter().flatten().any(|level| {
@@ -376,7 +370,7 @@ pub fn store_shared(
     key: &str,
     replace: bool,
 ) -> Result<Option<PathBuf>> {
-    let meta: Value = serde_json::from_slice(project.assets.get(key).context("内容不存在")?)?;
+    let meta: Value = serde_json::from_slice(&project.assets.read(key)?.context("内容不存在")?)?;
     let normalized = content::normalize_content_metadata(&meta)?;
     let id = normalized["id"].as_str().context("缺少内容 ID")?;
     let kind = normalized["type"].as_str().context("缺少内容类型")?;
@@ -409,7 +403,7 @@ pub fn store_shared(
             .assets
             .get(&format!("{prefix}{name}"))
             .with_context(|| format!("缺少素材 {name}"))?;
-        project::atomic_write(&temp.path().join(name), bytes)?;
+        bytes.copy_to(&mut fs::File::create(temp.path().join(name))?)?;
     }
     project::atomic_write(
         &temp.path().join("content.json"),

@@ -127,7 +127,7 @@ fn project_keeps_original_utf8_bom_and_saves_without_overwriting_lua() {
     fs::write(&original, &bytes).unwrap();
     let mut project = Project::open(&original).unwrap();
     assert_eq!(project.source, None);
-    assert_eq!(project.assets["assets/imported/source.lua"], bytes);
+    assert_eq!(&*project.assets["assets/imported/source.lua"].read().unwrap(), bytes);
     let target = temp.path().join("导入的项目");
     project.save_to(&target).unwrap();
     assert_eq!(fs::read(&original).unwrap(), bytes);

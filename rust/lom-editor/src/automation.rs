@@ -584,7 +584,7 @@ mod tests {
             author.scenario.as_ref().unwrap()["events"][1]
         );
         assert_eq!(preview.stories["side"], author.stories["side"]);
-        assert_eq!(preview.assets, author.assets);
+        assert!(preview.assets.same_contents(&author.assets).unwrap());
         let entry = author.stories["side"]["start"].as_str().unwrap();
         let assessment = execute(
             "preview",

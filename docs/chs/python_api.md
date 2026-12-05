@@ -77,7 +77,7 @@ entry 默认首章；mode=story/addon/sandbox/vanilla_patch，最后一种需要
 | `project.stories` / `.manifest` / `.recipe` | 可修改的章节映射、作品配置、完整工程请求 |
 | `project.write(path)` / `.to_dict()` | 写请求 JSON／返回请求对象；请求不是供编辑器打开的最终工程 |
 | `CLI(executable)` | 接受 lom-editor.exe 或独立 lomc；自动为编辑器入口加 --cli |
-| `cli.build(project, output)` | 体检、临时编译打包重开，通过后保存工程并再次重开；返回 checks 和 issues |
+| `cli.build(project, output)` | 体检并编译章节，通过后保存本地工程并重开，返回 `checks` 和 `issues` |
 | `cli.export(project_path, output)` | 编译并导出 .lommod |
 | `cli.prepare_event_playtest(project, event_id, output, **options)` | 生成保留真实条件的隔离事件测试包；不启动游戏，options 见 CLI 事件试玩 |
 | `cli.playtest_event(project, event_id, game, **options)` | 发布真实事件试玩，返回 request_id；原版入口默认从前置章播放，不自动跳过选项或轮询 |

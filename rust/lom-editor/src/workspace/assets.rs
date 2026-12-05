@@ -84,7 +84,7 @@ impl App {
             .iter()
             .filter(|(k, _)| k.ends_with("/content.json"))
             .filter_map(|(key, bytes)| {
-                serde_json::from_slice::<Value>(bytes)
+                bytes.json()
                     .ok()
                     .map(|m| (key.clone(), m))
             })
@@ -149,26 +149,13 @@ impl App {
                 }
             });
         if let Some(bytes) = self.project.assets.get(&self.asset_selection) {
-            if let Ok(meta) = serde_json::from_slice::<Value>(bytes) {
+            if let Ok(meta) = bytes.json() {
                 if meta["type"] == "audio" {
                     ui.horizontal(|ui| {
                         if ui.button(tr("试听音频")).clicked() {
-                            let filename = meta["files"]["main"].as_str().unwrap_or("");
-                            let source = format!(
-                                "{}{filename}",
-                                self.asset_selection
-                                    .strip_suffix("content.json")
-                                    .unwrap_or("")
-                            );
-                            if let Some(data) = self.project.assets.get(&source) {
-                                let path = user_root()
-                                    .join("rust/preview-audio")
-                                    .join(Path::new(filename).file_name().unwrap_or_default());
-                                if let Err(e) = lom_core::project::atomic_write(&path, data)
-                                    .and_then(|_| self.audio.play(&path))
-                                {
-                                    self.error = Some(crate::error_ui::capture(e));
-                                }
+                            let reference = format!("user:{}", meta["id"].as_str().unwrap_or(""));
+                            if let Err(e) = self.audio.play_content(&self.project, &reference) {
+                                self.error = Some(crate::error_ui::capture(e));
                             }
                         }
                         if ui
@@ -436,21 +423,7 @@ impl App {
                 },
                 "素材类型与文件格式不符"
             );
-            let limit = if kind == "audio" {
-                lom_core::content::MAX_AUDIO_BYTES
-            } else {
-                lom_core::content::MAX_IMAGE_BYTES
-            };
-            anyhow::ensure!(
-                std::fs::metadata(path)?.len() <= limit,
-                "素材超过 {} MiB 上限",
-                limit / (1024 * 1024)
-            );
-            let bytes = std::fs::read(path)?;
-            anyhow::ensure!(
-                !bytes.is_empty() && bytes.len() as u64 <= limit,
-                "素材为空或超过大小上限"
-            );
+            let bytes = lom_core::content::read_media_asset(kind, path)?;
             if ext == "gif" {
                 lom_core::gif_image::first_frame(&bytes)
                     .with_context(|| format!("GIF 无法解码：{}", path.display()))?;
@@ -494,7 +467,8 @@ impl App {
                 image::load_from_memory(&bytes)?;
                 frames.push(json!(name));
             }
-            payload.insert(format!("{prefix}/{name}"), bytes);
+            let asset_path = format!("{prefix}/{name}");
+            payload.insert(asset_path.clone(), lom_core::project::Asset::stage(&asset_path, bytes)?);
         }
         anyhow::ensure!(kind == "talent" || !main.is_empty(), "未选择素材");
         let mut meta = json!({"schema":1,"content_schema":1,"id":id,"type":kind,"name":name,"files":{"main":main}});
@@ -526,7 +500,13 @@ impl App {
         let checked = lom_core::content::normalize_content_metadata(&meta)?;
         meta = lom_core::content::content_metadata_payload(&checked);
         let key = format!("{prefix}/content.json");
-        payload.insert(key.clone(), lom_core::stable_json(&meta)?);
+        payload.insert(key.clone(), lom_core::project::Asset::from(lom_core::stable_json(&meta)?));
+        lom_core::project::check_local_asset_sizes(
+            self.project.assets.iter()
+                .filter(|(name, _)| !payload.contains_key(*name))
+                .chain(&payload)
+                .map(|(name, data)| (name.as_str(), data.len())),
+        )?;
         self.project.assets.extend(payload);
         self.asset_selection = key;
         self.asset_dirty = true;

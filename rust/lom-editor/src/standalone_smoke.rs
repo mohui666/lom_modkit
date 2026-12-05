@@ -38,13 +38,13 @@ pub fn run(project: &Path, game: &Path, output: &Path) -> Result<()> {
     );
     for (name, bytes) in &project.assets {
         if name.ends_with(".json") {
-            let before: serde_json::Value = serde_json::from_slice(bytes)?;
-            let after: serde_json::Value = serde_json::from_slice(&reopened.assets[name])?;
+            let before = bytes.json()?;
+            let after = reopened.assets[name].json()?;
             let before = lom_core::content::normalize_content_metadata(&before)?;
             let after = lom_core::content::normalize_content_metadata(&after)?;
             ensure!(before == after, "素材定义不一致：{name}");
         } else {
-            ensure!(*bytes == reopened.assets[name], "素材内容不一致：{name}");
+            ensure!(bytes.same_bytes(&reopened.assets[name])?, "素材内容不一致：{name}");
         }
     }
     let runtime = root.join("runtime");

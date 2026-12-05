@@ -146,17 +146,7 @@ pub(super) fn compile_with_assets(project: &Project, story: &Value) -> anyhow::R
 pub(super) fn compile_lua(
     story: &Value,
     manifest: &Value,
-    assets: &BTreeMap<String, Vec<u8>>,
+    assets: &lom_core::project::Assets,
 ) -> anyhow::Result<String> {
-    let root = lom_core::workdir::create()?;
-    for (name, bytes) in assets {
-        lom_core::package::canonical_archive_name(name)?;
-        anyhow::ensure!(name.starts_with("assets/"), "项目素材必须位于 assets/");
-        let path = root.path().join(name);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, bytes)?;
-    }
-    lom_core::codegen::compile_story(story, Some(manifest), None, Some(root.path()))
+    lom_core::codegen::compile_story_with_assets(story, Some(manifest), None, assets)
 }

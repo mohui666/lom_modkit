@@ -19,7 +19,7 @@ pub(super) fn copy_images(
         if !path.starts_with("assets/user/") || !path.ends_with("/content.json") {
             continue;
         }
-        let meta: Value = serde_json::from_slice(bytes).with_context(|| path.clone())?;
+        let meta = bytes.json().with_context(|| path.clone())?;
         let kind = meta["type"].as_str().unwrap_or("");
         if !matches!(kind, "image" | "character") {
             continue;
@@ -64,10 +64,10 @@ pub(super) fn copy_images(
                 .iter()
                 .find(|(existing, _)| existing.eq_ignore_ascii_case(name))
             {
-                anyhow::ensure!(existing == name && existing_data == data,
+                anyhow::ensure!(existing == name && existing_data.same_bytes(data)?,
                     "当前作品已有不同内容的同名图片素材：{id}（{name}）。请使用空白新作品接收图片，或先处理当前作品的同名素材；本次未改动任何素材或章节。");
             } else {
-                additions.insert(name.clone(), data.clone());
+                additions.insert(name.clone(), data.detached()?);
             }
         }
     }
@@ -75,11 +75,13 @@ pub(super) fn copy_images(
         !image_refs.is_empty(),
         "所选作品没有可复制的自定义图片或人物立绘。"
     );
-    anyhow::ensure!(destination.assets.values().chain(additions.values()).map(Vec::len).sum::<usize>() <= 128 * 1024 * 1024,
-        "复制后的作品素材超过项目的 128 MiB 上限；请先移除不需要的素材，或复制到空白新作品。本次未改动任何素材或章节。");
+    lom_core::project::check_local_asset_sizes(
+        destination.assets.iter().chain(&additions)
+            .map(|(name, data)| (name.as_str(), data.len())),
+    )?;
     // Validate extension ownership using metadata only; image bytes are already
     // held in the two projects and need not be cloned again for this check.
-    let metadata: BTreeMap<_, _> = destination
+    let metadata: lom_core::project::Assets = destination
         .assets
         .iter()
         .chain(additions.iter())

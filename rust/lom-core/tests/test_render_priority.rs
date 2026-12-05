@@ -72,7 +72,7 @@ fn render_priority_upgrades_released_source_without_loosening_lua_ownership() {
     edited.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, edited.stories);
-    assert_eq!(reopened.assets, edited.assets);
+    assert!(reopened.assets.same_contents(&edited.assets).unwrap());
     assert_eq!(reopened.manifest["min_host_version"], "1.5.12");
     assert_eq!(
         legacy["nodes"].as_array().unwrap().len() + 1,

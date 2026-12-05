@@ -298,7 +298,7 @@ fn navigation_keeps_invalid_material_input_until_the_user_resolves_it() {
         .unwrap();
     app.center = Center::Assets;
     let mut draft: Value =
-        serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+        app.project.assets[&app.asset_selection].json().unwrap();
     draft["files"]["main"] = json!("../outside.png");
     app.content_panel = crate::content_panel::ContentPanel::pending_fixture(
         &app.project,
@@ -536,7 +536,7 @@ fn import_confirmation_generates_unique_identity_and_keeps_display_name() {
     app.asset_import_dialog.as_mut().unwrap().name = "春日背景".into();
     app.commit_asset_import().unwrap();
     let first = app.project.assets.clone();
-    let meta: Value = serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+    let meta: Value = app.project.assets[&app.asset_selection].json().unwrap();
     assert_eq!(meta["id"], "my_mod.image1");
     assert_eq!(meta["name"], "春日背景");
     app.asset_import_dialog = Some(AssetImportDialog {
@@ -547,10 +547,10 @@ fn import_confirmation_generates_unique_identity_and_keeps_display_name() {
         error: None,
     });
     app.commit_asset_import().unwrap();
-    let meta: Value = serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+    let meta: Value = app.project.assets[&app.asset_selection].json().unwrap();
     assert_eq!(meta["id"], "my_mod.image2");
     for (key, bytes) in first {
-        assert_eq!(app.project.assets[&key], bytes);
+        assert!(app.project.assets[&key].same_bytes(&bytes).unwrap());
     }
     let committed = snapshot(&app.project);
     app.asset_import_dialog = Some(AssetImportDialog {

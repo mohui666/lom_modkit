@@ -64,6 +64,7 @@ pub(super) struct ProjectMetadata {
     pub(super) paths: BTreeMap<String, PathBuf>,
     pub(super) story_subdir: bool,
     pub(super) has_manifest: bool,
+    pub(super) saved_assets: lom_core::project::Assets,
 }
 
 impl ProjectMetadata {
@@ -73,6 +74,7 @@ impl ProjectMetadata {
             paths: project.paths.clone(),
             story_subdir: project.story_subdir,
             has_manifest: project.has_manifest,
+            saved_assets: project.saved_assets.clone(),
         }
     }
 }
@@ -97,6 +99,7 @@ pub(super) fn project_from_snapshot(snapshot: &Snapshot, metadata: ProjectMetada
         paths: metadata.paths,
         story_subdir: metadata.story_subdir,
         has_manifest: metadata.has_manifest,
+        saved_assets: metadata.saved_assets,
     }
 }
 
@@ -228,10 +231,6 @@ impl App {
     }
 
     pub(super) fn track_save_snapshot(&mut self) {
-        // A caller can add/remove content directly through the core API. Check
-        // the small key set at a save boundary so a same-count rename cannot
-        // leave the shared asset snapshot stale; do not scan bytes every frame.
-        self.asset_dirty |= !self.last.assets.keys().eq(self.project.assets.keys());
         self.track();
     }
 
@@ -407,6 +406,21 @@ impl App {
                             self.project.source = metadata.source;
                             self.checkpoint_entries = None;
                             self.project.has_manifest = metadata.has_manifest;
+                            if !metadata.saved_assets.is_empty() {
+                                if self.project.assets.same_index(&snapshot.assets) {
+                                    self.project.assets = metadata.saved_assets.clone();
+                                } else {
+                                    // Rebind only assets that still belong to this save's snapshot.
+                                    for (name, stored) in &metadata.saved_assets {
+                                        if self.project.assets.get(name) == snapshot.assets.get(name) {
+                                            self.project.assets.insert(name.clone(), stored.clone());
+                                        }
+                                    }
+                                }
+                                self.last.assets = std::sync::Arc::new(self.project.assets.clone());
+                                snapshot.assets = std::sync::Arc::new(metadata.saved_assets.clone());
+                            }
+                            self.project.saved_assets = metadata.saved_assets;
                             self.last.paths = self.project.paths.clone();
                             snapshot.paths = metadata.paths;
                             self.saved = snapshot;

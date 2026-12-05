@@ -57,7 +57,7 @@ fn old_package_can_add_a_gif_and_export_the_original_animation() {
     Project::open(&source).unwrap().export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.manifest["min_host_version"], "1.6.11");
-    assert_eq!(reopened.assets[&asset], GIF);
+    assert_eq!(&*reopened.assets[&asset].read().unwrap(), GIF);
     assert_eq!(reopened.stories, project.stories);
     assert_eq!(fs::read(fixture).unwrap(), original);
 

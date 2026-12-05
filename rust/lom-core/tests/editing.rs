@@ -1,6 +1,6 @@
 use lom_core::{content_edit, editing, project::Project};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
 fn project() -> Project {
     let mut p = Project::new();
     p.stories = BTreeMap::from([
@@ -63,9 +63,9 @@ fn with_content() -> Project {
 fn content_edit_failure_leaves_assets_and_referenced_deletion_is_rejected() {
     let mut p = with_content();
     let before = p.clone();
-    let mut m: Value = serde_json::from_slice(&p.assets[KEY]).unwrap();
+    let mut m: Value = p.assets[KEY].json().unwrap();
     m["files"]["main"] = json!("missing.png");
-    assert!(content_edit::update(&mut p, KEY, &m, &BTreeMap::new()).is_err());
+    assert!(content_edit::update(&mut p, KEY, &m, &Default::default()).is_err());
     assert_eq!(p, before);
     assert!(content_edit::remove(&mut p, KEY).is_err());
     assert_eq!(p, before);
@@ -75,7 +75,7 @@ fn content_edit_failure_leaves_assets_and_referenced_deletion_is_rejected() {
         &mut p,
         KEY,
         &m,
-        &BTreeMap::from([("replacement.png".into(), vec![9, 8, 7])]),
+        &[("replacement.png".into(), vec![9, 8, 7])].into_iter().collect(),
     )
     .unwrap();
     assert!(p

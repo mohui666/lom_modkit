@@ -202,12 +202,8 @@ impl Player {
     ) -> Result<()> {
         let id = reference.strip_prefix("user:").context("音频引用无效")?;
         let root = format!("assets/user/audio/{id}/");
-        let meta: serde_json::Value = serde_json::from_slice(
-            project
-                .assets
-                .get(&format!("{root}content.json"))
-                .context("找不到作品音频")?,
-        )?;
+        let meta = project.assets.get(&format!("{root}content.json"))
+            .context("找不到作品音频")?.json()?;
         let file = meta["files"]["main"].as_str().context("音频缺少主文件")?;
         let data = project
             .assets
@@ -217,7 +213,8 @@ impl Player {
         let destination = workspace
             .path()
             .join(Path::new(file).file_name().context("音频文件名无效")?);
-        std::fs::write(&destination, data)?;
+        lom_core::content::check_media_size("audio", file, data.len())?;
+        data.copy_to(&mut std::fs::File::create(&destination)?)?;
         self.play(&destination)?;
         self.workspace = Some(workspace);
         self.description = Some(format!("作品音频“{reference}”"));

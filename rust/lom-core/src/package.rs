@@ -15,7 +15,7 @@ use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipArchive, Zip
 pub const MAX_PACKAGE_BYTES: u64 = 160 * 1024 * 1024;
 pub const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_TOTAL: u64 = 128 * 1024 * 1024;
+pub(crate) const MAX_TOTAL: u64 = 128 * 1024 * 1024;
 const CONTENT_HASH: &str = "package-content.sha256";
 const STORY_HASH: &str = "story-lua.sha256";
 pub type Entries = BTreeMap<String, Vec<u8>>;
@@ -83,9 +83,17 @@ pub fn resolve_confined_file(root: &Path, path: &Path) -> Result<PathBuf> {
     );
     Ok(real)
 }
-fn folded(name: &str) -> String {
+pub(crate) fn folded(name: &str) -> String {
     name.case_fold().collect()
 }
+fn check_archive_total(total: u64) -> Result<()> {
+    ensure!(
+        total <= MAX_TOTAL,
+        "包解压后超过 128 MiB（已统计 {total} 字节）。请移除未使用的素材、压缩文件或拆分作品后重试。"
+    );
+    Ok(())
+}
+
 fn check_names<'a>(names: impl IntoIterator<Item = (&'a str, u64)>) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut files = BTreeSet::new();
@@ -93,8 +101,14 @@ fn check_names<'a>(names: impl IntoIterator<Item = (&'a str, u64)>) -> Result<()
     let mut total = 0;
     for (name, size) in names {
         canonical_archive_name(name)?;
-        ensure!(seen.len() < 2048, "包内条目超过 2048 个");
-        ensure!(size <= MAX_ENTRY_BYTES, "包内条目超过 32 MiB: {name}");
+        ensure!(
+            seen.len() < 2048,
+            "包内条目超过 2048 个（已统计 {} 个）。请减少素材或拆分作品。", seen.len() + 1
+        );
+        ensure!(
+            size <= MAX_ENTRY_BYTES,
+            "包内条目超过 32 MiB：{name}（{size} 字节）。请缩小该文件后重试。"
+        );
         let lower = name.to_lowercase();
         let story_source = name.strip_prefix("story/").is_some_and(|rest| {
             rest.len() > ".json".len() && rest.ends_with(".json") && !rest.contains('/')
@@ -105,10 +119,10 @@ fn check_names<'a>(names: impl IntoIterator<Item = (&'a str, u64)>) -> Result<()
                 .any(|ext| lower.ends_with(ext))
                 || story_source
                 || size <= MAX_TEXT_BYTES,
-            "文本条目超过 4 MiB: {name}"
+            "文本条目超过 4 MiB：{name}（{size} 字节）。请缩减该文件后重试。"
         );
         total += size;
-        ensure!(total <= MAX_TOTAL, "包解压后超过 128 MiB");
+        check_archive_total(total)?;
         let fold = folded(name);
         ensure!(
             seen.insert(fold.clone()),
@@ -233,9 +247,14 @@ fn validate_raw_directory(file: &mut File, start: u64, unique_count: usize) -> R
     Ok(())
 }
 fn read_archive(file: &mut File) -> Result<Entries> {
+    read_archive_with_limits(file, MAX_PACKAGE_BYTES, MAX_ENTRY_BYTES)
+}
+
+pub(crate) fn read_archive_with_limits(file: &mut File, physical: u64, entry_limit: u64) -> Result<Entries> {
+    let size = file.metadata()?.len();
     ensure!(
-        file.metadata()?.len() <= MAX_PACKAGE_BYTES,
-        "包文件超过 160 MiB"
+        size <= physical,
+        "包文件超过 {} MiB（{size} 字节）。请减小素材或拆分后重新导出。", physical / (1024 * 1024)
     );
     let mut raw_directory = file.try_clone()?;
     let mut archive = ZipArchive::new(file)?;
@@ -244,11 +263,19 @@ fn read_archive(file: &mut File) -> Result<Entries> {
         archive.central_directory_start(),
         archive.len(),
     )?;
-    ensure!(archive.len() <= 2048, "包内条目超过 2048 个");
+    ensure!(
+        archive.len() <= 2048,
+        "包内条目超过 2048 个（{} 个）。请减少素材或拆分作品。", archive.len()
+    );
     let mut listing = Vec::new();
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
         ensure!(!entry.is_symlink(), "包内不允许符号链接: {}", entry.name());
+        ensure!(
+            entry.size() <= entry_limit,
+            "包内条目超过 {} MiB：{}（{} 字节）。请缩小该文件后重试。",
+            entry_limit / (1024 * 1024), entry.name(), entry.size()
+        );
         listing.push((entry.name().to_owned(), entry.size()));
     }
     check_names(listing.iter().map(|(n, s)| (n.as_str(), *s)))?;
@@ -256,7 +283,7 @@ fn read_archive(file: &mut File) -> Result<Entries> {
     for (i, (name, size)) in listing.into_iter().enumerate() {
         let entry = archive.by_index(i)?;
         let mut bytes = Vec::new();
-        entry.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut bytes)?;
+        entry.take(size + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 == size, "包内条目大小不符: {name}");
         if !name.ends_with('/') {
             entries.insert(name, bytes);
@@ -423,15 +450,8 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         .transpose()?
         .unwrap_or_default();
     ensure!(overrides == declared, "原版章节补丁声明与 Story 不一致");
-    let resources = crate::workdir::create()?;
-    for (name, bytes) in entries
-        .iter()
-        .filter(|(name, _)| name.starts_with("assets/"))
-    {
-        let destination = resources.path().join(name);
-        fs::create_dir_all(destination.parent().context("资源路径无效")?)?;
-        fs::write(destination, bytes)?;
-    }
+    let catalog = validate::extend_portrait_catalog(&content::archive_character_extensions(entries)?);
+    let resources = crate::codegen::CompileContent::Archive(entries, &catalog);
     for (path, packaged) in entries
         .iter()
         .filter(|(path, _)| path.starts_with("lua/") && path.ends_with(".lua"))
@@ -460,7 +480,7 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         } else {
             story
         };
-        let generated = compile_story(story, Some(manifest), Some(&source), Some(resources.path()));
+        let generated = crate::codegen::compile_story_with_archive(story, manifest, &source, resources);
         let old_displayed_set = story["nodes"].as_array().is_some_and(|nodes| {
             nodes.iter().any(|node| {
                 node["type"] == "stat_set"
@@ -474,42 +494,42 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
                 story,
                 Some(manifest),
                 Some(&source),
-                Some(resources.path()),
+                resources,
             )
             .is_ok_and(|lua| matches_compiled(&lua))
             || crate::codegen::compile_story_previous_big_picture_fades(
                 story,
                 Some(manifest),
                 Some(&source),
-                Some(resources.path()),
+                resources,
             )
             .is_ok_and(|lua| matches_compiled(&lua))
             || crate::codegen::compile_story_previous_big_pictures(
                 story,
                 Some(manifest),
                 Some(&source),
-                Some(resources.path()),
+                resources,
             )
             .is_ok_and(|lua| matches_compiled(&lua))
             || matches_compiled(&crate::codegen::compile_story_previous_shock_wait(
                 story,
                 Some(manifest),
                 Some(&source),
-                Some(resources.path()),
+                resources,
             )
             .with_context(|| format!("无法复编译 {source} 以验证 {path}"))?)
             || matches_compiled(&crate::codegen::compile_story_previous_visual_calls(
                 story,
                 Some(manifest),
                 Some(&source),
-                Some(resources.path()),
+                resources,
             )?)
             || (old_displayed_set
                 && matches_compiled(&crate::codegen::compile_story_previous_stat_sets(
                     story,
                     Some(manifest),
                     Some(&source),
-                    Some(resources.path()),
+                    resources,
                 )?));
         ensure!(
             matches,
@@ -528,15 +548,14 @@ pub fn write_package(mut entries: Entries, output: &Path) -> Result<PathBuf> {
         !entries.contains_key(CONTENT_HASH),
         "package-content.sha256 由打包器保留"
     );
+    const HASH_PREFIX: &str = "algorithm=lom-entry-sha256-v1\nsha256=";
+    check_names(entries.iter().map(|(n, b)| (n.as_str(), b.len() as u64))
+        .chain(std::iter::once((CONTENT_HASH, (HASH_PREFIX.len() + 64 + 1) as u64))))?;
     entries.insert(
         CONTENT_HASH.into(),
-        format!(
-            "algorithm=lom-entry-sha256-v1\nsha256={}\n",
-            content_hash(&entries)
-        )
+        format!("{HASH_PREFIX}{}\n", content_hash(&entries))
         .into_bytes(),
     );
-    check_names(entries.iter().map(|(n, b)| (n.as_str(), b.len() as u64)))?;
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -652,27 +671,105 @@ fn merge_triggers(manifest: &mut Value, stories: &BTreeMap<String, Value>) -> Re
     }
     Ok(())
 }
+#[derive(Clone, Copy)]
+enum PackSource<'a> {
+    Directory(&'a Path),
+    Project(&'a crate::project::Assets),
+}
+
+impl PackSource<'_> {
+    fn extensions(self) -> Result<BTreeMap<String, (String, Value)>> {
+        match self {
+            Self::Directory(root) => content::character_extensions_at(root),
+            Self::Project(assets) => content::character_extensions(assets),
+        }
+    }
+
+    fn picture_kind(self, id: &str) -> Result<&'static str> {
+        match self {
+            Self::Directory(root) => content::picture_content_kind(root, id),
+            Self::Project(assets) => content::project_picture_kind(assets, id),
+        }
+    }
+
+    fn metadata(self, kind: &str, id: &str) -> Result<Value> {
+        match self {
+            Self::Directory(root) => content::resolve_content(root, kind, id).map(|(metadata, _)| metadata),
+            Self::Project(assets) => content::resolve_project_metadata(assets, kind, id),
+        }
+    }
+
+    fn compile(self, story: &Value, manifest: &Value, source: &str) -> Result<Vec<u8>> {
+        let compiled = match self {
+            Self::Directory(root) => compile_story(story, Some(manifest), Some(source), Some(root)),
+            Self::Project(assets) => crate::codegen::compile_story_with_assets(story, Some(manifest), Some(source), assets),
+        }?;
+        Ok(compiled.into_bytes())
+    }
+
+    fn add_file(self, entries: &mut Entries, name: &str, kind: &str) -> Result<()> {
+        if entries.contains_key(name) {
+            return Ok(());
+        }
+        let asset = match self {
+            Self::Directory(root) => crate::project::Asset::from_file(name, &resolve_confined_file(root, &root.join(name))?)?,
+            Self::Project(assets) => assets.get(name).with_context(|| format!("找不到作品素材：{name}"))?.clone(),
+        };
+        content::check_media_size(kind, name, asset.len())?;
+        let total = entries.values().map(|data| data.len() as u64).sum::<u64>() + asset.len();
+        check_archive_total(total)?;
+        ensure!(entries.len() < 2048, "包内条目超过 2048 个。请减少打包素材或拆分作品。");
+        entries.insert(name.into(), asset.read()?.into_owned());
+        Ok(())
+    }
+
+    fn character_documents(self) -> Result<BTreeMap<String, crate::project::Asset>> {
+        let mut documents = BTreeMap::new();
+        match self {
+            Self::Directory(root) => {
+                let directory = root.join("assets/user/character");
+                if directory.is_dir() {
+                    for entry in fs::read_dir(directory)? {
+                        let entry = entry?;
+                        let filename = entry.path().join("content.json");
+                        if filename.is_file() {
+                            let id = entry.file_name().into_string().map_err(|_| anyhow::anyhow!("人物素材 ID 不是 UTF-8"))?;
+                            let path = resolve_confined_file(root, &filename)?;
+                            documents.insert(id.clone(), crate::project::Asset::from_file(&id, &path)?);
+                        }
+                    }
+                }
+            }
+            Self::Project(assets) => {
+                for (name, asset) in assets {
+                    if let Some(id) = name.strip_prefix("assets/user/character/")
+                        .and_then(|s| s.strip_suffix("/content.json"))
+                        .filter(|id| !id.contains('/'))
+                    {
+                        documents.insert(id.into(), asset.clone());
+                    }
+                }
+            }
+        }
+        Ok(documents)
+    }
+}
+
 fn add_user_content(
     entries: &mut Entries,
-    root: &Path,
+    source: PackSource<'_>,
     stories: &BTreeMap<String, Value>,
     scenario: Option<&Value>,
     manifest: &Value,
 ) -> Result<()> {
     let mut referenced: BTreeMap<String, String> = BTreeMap::new();
     let mut resolved = BTreeMap::new();
-    let extensions = content::character_extensions_at(root)?;
+    let extensions = source.extensions()?;
     let mut scenario_nodes = scenario
         .map(content::scenario_gameplay_nodes)
         .unwrap_or_default();
-    let characters = root.join("assets/user/character");
-    if characters.is_dir() {
-        for entry in fs::read_dir(characters)? {
-            let metadata_path = entry?.path().join("content.json");
-            if !metadata_path.is_file() {
-                continue;
-            }
-            let raw = load_json(resolve_confined_file(root, &metadata_path)?)?;
+    for (id, asset) in source.character_documents()? {
+            let raw = asset.json()?;
             if raw["biography"].is_null()
                 && raw.get("biography_pages").is_none()
                 && raw.get("initially_known").is_none()
@@ -681,25 +778,19 @@ fn add_user_content(
                 continue;
             }
             let metadata = content::normalize_content_metadata(&raw)
-                .with_context(|| format!("人物资料：{}", metadata_path.display()))?;
+                .with_context(|| format!("人物资料：{id}"))?;
             crate::character_profile::validate_for_export(&metadata)
-                .with_context(|| format!("人物资料：{}", metadata_path.display()))?;
+                .with_context(|| format!("人物资料：{id}"))?;
             ensure!(
                 metadata["type"] == "character"
-                    && metadata_path
-                        .parent()
-                        .and_then(Path::file_name)
-                        .and_then(|name| name.to_str())
-                        == metadata["id"].as_str(),
-                "人物资料 ID 与素材目录不一致：{}",
-                metadata_path.display()
+                    && metadata["id"] == id,
+                "人物资料 ID 与素材目录不一致：{id}"
             );
             if crate::character_profile::has_profile(&metadata) {
                 let character = crate::character_profile::affinity_reference(&metadata)
                     .context("人物资料缺少 id")?;
                 scenario_nodes.push(json!({"type":"affinity","character":character,"delta":0}));
             }
-        }
     }
     for trigger in manifest["campaign"]["triggers"]
         .as_array()
@@ -820,7 +911,7 @@ fn add_user_content(
                 continue;
             };
             let ctype = if ctype == "picture" {
-                content::picture_content_kind(root, id)
+                source.picture_kind(id)
                     .with_context(|| format!("章节 {story_id}，步骤 {} 的图片引用", parent["id"]))?
             } else {
                 ctype
@@ -834,7 +925,7 @@ fn add_user_content(
             let meta = match resolved.entry((ctype.to_owned(), id.to_owned())) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(content::resolve_content(root, ctype, id)?.0)
+                    entry.insert(source.metadata(ctype, id)?)
                 }
             };
             if ctype == "character" {
@@ -881,8 +972,7 @@ fn add_user_content(
                 );
                 for file in content::listed_content_files(meta) {
                     canonical_archive_name(&file)?;
-                    let path = resolve_confined_file(root, &root.join(&dir).join(&file))?;
-                    entries.insert(format!("{dir}/{file}"), fs::read(path)?);
+                    source.add_file(entries, &format!("{dir}/{file}"), ctype)?;
                 }
             }
         }
@@ -903,7 +993,7 @@ fn add_user_content(
                 else {
                     continue;
                 };
-                let (talent, _) = content::resolve_content(root, "talent", id)
+                let talent = source.metadata("talent", id)
                     .with_context(|| format!("{path}，第 {} 级升级天赋 user:{id}", level + 1))?;
                 let key = format!("assets/user/talent/{id}/content.json");
                 entries.insert(
@@ -921,7 +1011,7 @@ fn add_user_content(
             );
             continue;
         }
-        let (metadata, _) = content::resolve_content(root, kind, id)?;
+        let metadata = source.metadata(kind, id)?;
         let directory = format!("assets/user/{kind}/{id}");
         entries.insert(
             format!("{directory}/content.json"),
@@ -929,13 +1019,26 @@ fn add_user_content(
         );
         for file in content::listed_content_files(&metadata) {
             canonical_archive_name(&file)?;
-            let path = resolve_confined_file(root, &root.join(&directory).join(&file))?;
-            entries.insert(format!("{directory}/{file}"), fs::read(path)?);
+            source.add_file(entries, &format!("{directory}/{file}"), kind)?;
         }
         referenced.insert(id.into(), kind.into());
     }
     Ok(())
 }
+fn normalize_package_story(story: &mut Value, id: &str) -> Result<()> {
+    ensure!(story.is_object(), "story/{id}.json 必须是对象");
+    ensure!(story["id"] == id, "story/{id}.json 的 id 必须与文件名一致");
+    ensure!(
+        story.get("story_schema").is_none_or(|schema| schema.as_f64() == Some(2.0)),
+        "story/{id}.json 的 story_schema 必须为 2，请使用支持该章节格式的编辑器。"
+    );
+    story["story_schema"] = json!(2);
+    if let Some(config) = localization::localization_config(story) {
+        story["localization"] = config;
+    }
+    Ok(())
+}
+
 pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
     let default = if let Some(name) = root.file_name() {
         let mut name = name.to_os_string();
@@ -948,7 +1051,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         PathBuf::from(name)
     };
     let root = root.canonicalize().context("mod 目录不存在")?;
-    let mut manifest = load_json(resolve_confined_file(&root, &root.join("manifest.json"))?)?;
+    let manifest = load_json(resolve_confined_file(&root, &root.join("manifest.json"))?)?;
     validate::validate_manifest(&manifest)?;
     let story_dir = root.join("story");
     let mut stories = BTreeMap::new();
@@ -965,16 +1068,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
             .to_string();
         let path = resolve_confined_file(&root, &path)?;
         let mut story = load_json(&path)?;
-        validate::validate_story_with_content_root(&story, &root)
-            .with_context(|| format!("story/{stem}.json"))?;
-        story["story_schema"] = json!(2);
-        if let Some(config) = localization::localization_config(&story) {
-            story["localization"] = config;
-        }
-        ensure!(
-            story["id"] == stem,
-            "story/{stem}.json 的 id 必须与文件名一致"
-        );
+        normalize_package_story(&mut story, &stem)?;
         stories.insert(stem, story);
     }
     ensure!(!stories.is_empty(), "story/ 下没有剧情 JSON");
@@ -985,6 +1079,51 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
     } else {
         None
     };
+    pack_documents(manifest, stories, scenario, PackSource::Directory(&root), output.unwrap_or(&default))
+}
+
+pub(crate) fn pack_project(project: &crate::project::Project, output: &Path) -> Result<PathBuf> {
+    let manifest = project.manifest.clone();
+    validate::validate_manifest(&manifest)?;
+    crate::project::check_local_asset_sizes(
+        project.assets.iter().map(|(name, asset)| (name.as_str(), asset.len())),
+    )?;
+    for name in project.assets.keys() {
+        canonical_archive_name(name)?;
+        ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下：{name}");
+    }
+    let mut stories: BTreeMap<String, Value> = project.stories.iter()
+        .map(|(id, story)| (id.clone(), story.clone())).collect();
+    for (id, story) in &mut stories {
+        normalize_package_story(story, id)?;
+    }
+    let scenario = if crate::scenario::enabled(&manifest) {
+        let config = project.scenario.clone().context("作品缺少 scenario.json")?;
+        crate::scenario::validate(&config, &manifest, &stories)?;
+        Some(config)
+    } else {
+        None
+    };
+    pack_documents(manifest, stories, scenario, PackSource::Project(&project.assets), output)
+}
+
+fn pack_documents(
+    mut manifest: Value,
+    mut stories: BTreeMap<String, Value>,
+    mut scenario: Option<Value>,
+    assets: PackSource<'_>,
+    output: &Path,
+) -> Result<PathBuf> {
+    ensure!(!stories.is_empty(), "项目没有剧情章节");
+    // Compilation and source verification must see the same key order as the
+    // stored Story. In particular, some nested gameplay tables are emitted as JSON.
+    manifest.sort_all_objects();
+    for story in stories.values_mut() {
+        story.sort_all_objects();
+    }
+    if let Some(config) = scenario.as_mut() {
+        config.sort_all_objects();
+    }
     merge_triggers(&mut manifest, &stories)?;
     validate::validate_manifest(&manifest)?;
     for (key, val) in [
@@ -1252,6 +1391,19 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         crate::activity_menu::validate_chapters(&stories)?;
         validate::validate_manifest(&manifest)?;
     }
+    if stories
+        .values()
+        .any(crate::vanilla_import::uses_duel_continuation)
+    {
+        let required = crate::vanilla_import::DUEL_CONTINUATION_MIN_HOST;
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        validate::validate_manifest(&manifest)?;
+    }
     let mut entries = Entries::new();
     if let Some(config) = &scenario {
         entries.insert("scenario.json".into(), stable_json(&config)?);
@@ -1276,7 +1428,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         entries.insert(source.clone(), stable_json(story)?);
         entries.insert(
             format!("lua/{id}.lua"),
-            compile_story(story, Some(&manifest), Some(&source), Some(&root))?.into_bytes(),
+            assets.compile(story, &manifest, &source).with_context(|| source.clone())?,
         );
         let mod_id = manifest["id"].as_str().unwrap();
         for (key, text) in crate::vanilla_patch::texts(story, mod_id)?
@@ -1312,12 +1464,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
                         [".png", ".jpg", ".jpeg", ".gif"].iter().any(|e| lower.ends_with(e)),
                         "image 必须 PNG/JPEG/GIF"
                     );
-                    let path = resolve_confined_file(&root, &root.join(image))?;
-                    ensure!(
-                        fs::metadata(&path)?.len() <= 8 * 1024 * 1024,
-                        "image 超过 8 MiB"
-                    );
-                    entries.insert(image.into(), fs::read(path)?);
+                    assets.add_file(&mut entries, image, "image")?;
                 }
             }
         }
@@ -1332,13 +1479,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
                 let localized = localization::apply_story_locale(story, locale)?;
                 entries.insert(
                     format!("lua/{locale}/{id}.lua"),
-                    compile_story(
-                        &localized,
-                        Some(&manifest),
-                        Some(&format!("story/{id}.json")),
-                        Some(&root),
-                    )?
-                    .into_bytes(),
+                    assets.compile(&localized, &manifest, &format!("story/{id}.json"))?,
                 );
                 let mod_id = manifest["id"].as_str().unwrap();
                 for (key, text) in crate::vanilla_patch::texts(&localized, mod_id)?
@@ -1375,7 +1516,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         ));
     }
     entries.insert(STORY_HASH.into(), integrity.into_bytes());
-    add_user_content(&mut entries, &root, &stories, scenario.as_ref(), &manifest)?;
+    add_user_content(&mut entries, assets, &stories, scenario.as_ref(), &manifest)?;
     let new_portrait_layout = entries.iter().any(|(key, bytes)| {
         key.starts_with("assets/user/character/")
             && key.ends_with("/content.json")
@@ -1767,5 +1908,5 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
         })?;
         entries.insert("manifest.json".into(), stable_json(&manifest)?);
     }
-    write_package(entries, output.unwrap_or(&default))
+    write_package(entries, output)
 }

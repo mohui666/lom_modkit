@@ -1,6 +1,7 @@
 use crate::i18n::tr;
+use anyhow::Context;
 use eframe::egui;
-use lom_core::{content_edit, project::Project};
+use lom_core::{content_edit, project::{Asset, Assets, Project}};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "content_alignment.rs"]
@@ -9,9 +10,9 @@ mod alignment;
 /// The content input needed by recovery, without UI state or texture caches.
 pub(crate) struct PendingContentSnapshot {
     key: String,
-    source: Vec<u8>,
+    source: Asset,
     draft: Value,
-    files: BTreeMap<String, Vec<u8>>,
+    files: Assets,
 }
 
 impl PendingContentSnapshot {
@@ -23,12 +24,12 @@ impl PendingContentSnapshot {
 fn apply_content_input(
     project: &mut Project,
     key: &str,
-    source: &[u8],
+    source: &Asset,
     draft: &Value,
-    files: &BTreeMap<String, Vec<u8>>,
+    files: &Assets,
 ) -> anyhow::Result<bool> {
     anyhow::ensure!(
-        project.assets.get(key).map(Vec::as_slice) == Some(source),
+        project.assets.get(key) == Some(source),
         "素材已被其他操作修改；请撤销未完成的输入后重试"
     );
     content_edit::update(project, key, draft, files)?;
@@ -38,10 +39,10 @@ fn apply_content_input(
 #[derive(Default)]
 pub struct ContentPanel {
     key: String,
-    source: Vec<u8>,
+    source: Option<Asset>,
     draft: Value,
     baseline: Value,
-    files: BTreeMap<String, Vec<u8>>,
+    files: Assets,
     slot: usize,
     portrait: String,
     portrait_prefix: String,
@@ -65,7 +66,6 @@ impl ContentPanel {
     }
 
     fn replace_file(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        let bytes = std::fs::read(path)?;
         let ext = path
             .extension()
             .and_then(|s| s.to_str())
@@ -73,20 +73,18 @@ impl ContentPanel {
             .to_ascii_lowercase();
         let name = format!("{}.{ext}", uuid_name());
         let audio = self.draft["type"] == "audio";
-        let limit = if audio {
-            20 * 1024 * 1024
-        } else {
-            8 * 1024 * 1024
-        };
         anyhow::ensure!(
-            !bytes.is_empty() && bytes.len() <= limit,
-            "素材为空或超过大小限制"
+            if audio { matches!(ext.as_str(), "wav" | "ogg") }
+            else { lom_core::content::IMAGE_EXTENSIONS.contains(&ext.as_str()) },
+            "素材类型与文件格式不符"
         );
+        let bytes = lom_core::content::read_media_asset(if audio { "audio" } else { "image" }, path)?;
         if ext == "gif" && !audio {
             lom_core::gif_image::first_frame(&bytes)?;
         } else if !audio {
             image::load_from_memory(&bytes)?;
         }
+        let asset = Asset::stage(&name, bytes)?;
         if self.draft["type"] == "character" {
             match self.slot {
                 0 => {
@@ -117,7 +115,7 @@ impl ContentPanel {
         } else {
             self.draft["files"]["main"] = json!(name);
         }
-        self.files.insert(name, bytes);
+        self.files.insert(name, asset);
         self.preview = None;
         Ok(())
     }
@@ -137,11 +135,7 @@ impl ContentPanel {
                 lom_core::content::IMAGE_EXTENSIONS.contains(&ext.as_str()),
                 "立绘需要 PNG/JPEG/GIF 图片"
             );
-            anyhow::ensure!(
-                std::fs::metadata(path)?.len() <= lom_core::content::MAX_IMAGE_BYTES,
-                "图片超过 8 MiB"
-            );
-            let bytes = std::fs::read(path)?;
+            let bytes = lom_core::content::read_media_asset("image", path)?;
             if ext == "gif" {
                 lom_core::gif_image::first_frame(&bytes)?;
             } else {
@@ -166,7 +160,7 @@ impl ContentPanel {
             };
             let name = format!("{}.{ext}", uuid_name());
             draft["portraits"][&portrait] = json!(name);
-            files.insert(name, bytes);
+            files.insert(name.clone(), Asset::stage(&name, bytes)?);
             last = Some(portrait);
         }
         self.draft = draft;
@@ -196,8 +190,8 @@ impl ContentPanel {
         let source = project.assets[key].clone();
         Self {
             key: key.into(),
-            baseline: draft_from_source(&source),
-            source,
+            baseline: draft_from_source(&source.read().unwrap()),
+            source: Some(source),
             draft,
             ..Default::default()
         }
@@ -210,6 +204,7 @@ impl ContentPanel {
         self.alignment_mood = false;
         self.alignment_dragging = false;
         self.key.clear();
+        self.source = None;
         self.files.clear();
         self.preview = None;
         self.animation_frame = None;
@@ -220,8 +215,9 @@ impl ContentPanel {
         if !self.apply_pending_to_snapshot(project)? {
             return Ok(false);
         }
-        self.source = project.assets[&self.key].clone();
-        self.draft = draft_from_source(&self.source);
+        let source = project.assets[&self.key].clone();
+        self.draft = draft_from_source(&source.read()?);
+        self.source = Some(source);
         self.baseline = self.draft.clone();
         self.files.clear();
         self.message.clear();
@@ -232,12 +228,13 @@ impl ContentPanel {
         if !self.has_pending() {
             return Ok(false);
         }
-        apply_content_input(project, &self.key, &self.source, &self.draft, &self.files)
+        apply_content_input(project, &self.key, self.source.as_ref().context("缺少素材编辑快照")?, &self.draft, &self.files)
     }
     pub(crate) fn pending_snapshot(&self) -> Option<PendingContentSnapshot> {
-        self.has_pending().then(|| PendingContentSnapshot {
+        if !self.has_pending() { return None; }
+        Some(PendingContentSnapshot {
             key: self.key.clone(),
-            source: self.source.clone(),
+            source: self.source.clone()?,
             draft: self.draft.clone(),
             files: self.files.clone(),
         })
@@ -258,7 +255,7 @@ impl ContentPanel {
             return changed;
         };
         let key = selection.as_str();
-        if self.key != key || self.source != *bytes {
+        if self.key != key || self.source.as_ref() != Some(bytes) {
             // External project changes must not silently replace unfinished input.
             if self.has_pending() {
                 self.set_message(Err(anyhow::anyhow!(
@@ -266,9 +263,16 @@ impl ContentPanel {
                 )));
                 return changed;
             }
+            let source = match bytes.read() {
+                Ok(source) => source,
+                Err(error) => {
+                    self.set_message(Err(error));
+                    return changed;
+                }
+            };
             self.key = key.into();
-            self.source = bytes.clone();
-            self.draft = draft_from_source(bytes);
+            self.source = Some(bytes.clone());
+            self.draft = draft_from_source(&source);
             self.portrait = self.draft["portraits"]
                 .as_object()
                 .and_then(|p| {
@@ -659,16 +663,16 @@ impl ContentPanel {
             if let Some(name) = file {
                 let asset = format!("{}{name}", key.strip_suffix("content.json").unwrap_or(""));
                 if let Some(bytes) = self.files.get(name).or_else(|| project.assets.get(&asset)) {
-                    let cache = format!("{asset}:{}", bytes.len());
+                    let cache = format!("{asset}:{}", bytes.revision());
                     if self.preview.as_ref().is_none_or(|(k, _, _)| *k != cache) {
-                        self.preview = if lom_core::gif_image::is_gif(bytes) {
-                            lom_core::gif_image::decode(bytes, Some(512)).ok().map(|decoded| {
+                        self.preview = bytes.read().ok().and_then(|bytes| if lom_core::gif_image::is_gif(&bytes) {
+                            lom_core::gif_image::decode(&bytes, Some(512)).ok().map(|decoded| {
                                 let gif = crate::gif_preview::Player::new(decoded);
                                 let texture = ui.ctx().load_texture(&cache, egui::ImageData::Color(gif.first()), egui::TextureOptions::LINEAR);
                                 (cache, texture, Some(gif))
                             })
                         } else {
-                            image::load_from_memory(bytes).ok().map(|image| {
+                            image::load_from_memory(&bytes).ok().map(|image| {
                                 let pixels = image.thumbnail(1024, 1024).to_rgba8();
                                 let texture = ui.ctx().load_texture(
                                     &cache,
@@ -680,7 +684,7 @@ impl ContentPanel {
                                 );
                                 (cache, texture, None)
                             })
-                        };
+                        });
                     }
                     if let Some((_, texture, gif)) = &mut self.preview {
                         if let Some(pixels) = gif.as_mut().and_then(|gif| gif.update(ui.ctx())) {
@@ -742,7 +746,7 @@ impl ContentPanel {
             .key
             .strip_suffix("content.json")
             .ok_or_else(|| anyhow::anyhow!("内容路径无效"))?;
-        let mut files = BTreeMap::new();
+        let mut files = Assets::new();
         for (index, path) in paths.iter().enumerate() {
             anyhow::ensure!(
                 path.extension()
@@ -750,11 +754,7 @@ impl ContentPanel {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
                 "动画帧必须是PNG"
             );
-            let bytes = std::fs::read(path)?;
-            anyhow::ensure!(
-                !bytes.is_empty() && bytes.len() <= lom_core::content::MAX_IMAGE_BYTES as usize,
-                "动画帧为空或超过8 MiB"
-            );
+            let bytes = lom_core::content::read_media_asset("image", path)?;
             anyhow::ensure!(
                 image::guess_format(&bytes)? == image::ImageFormat::Png,
                 "动画帧必须是PNG编码"
@@ -773,7 +773,7 @@ impl ContentPanel {
                 original.into()
             };
             frames.push(json!(name));
-            files.insert(name, bytes);
+            files.insert(name.clone(), Asset::stage(&name, bytes)?);
         }
         let mut next = self.draft.clone();
         if !next["animation"].is_object() {
@@ -1517,7 +1517,7 @@ mod tests {
         panel.replace_file(&path).unwrap();
         let cover = panel.draft["files"]["main"].as_str().unwrap();
         assert_ne!(cover, "tired.png");
-        assert_eq!(panel.files[cover], png);
+        assert_eq!(&*panel.files[cover].read().unwrap(), png);
         assert_eq!(panel.draft["portraits"], original);
 
         panel.slot = 1;
@@ -1582,14 +1582,14 @@ mod tests {
             .append_animation_frames(&project, &vec![a; 119])
             .is_err());
         panel.apply_pending(&mut project).unwrap();
-        let saved: Value = serde_json::from_slice(&project.assets[&key]).unwrap();
+        let saved: Value = project.assets[&key].json().unwrap();
         assert_eq!(
             saved["animation"]["frames"],
             previous_draft["animation"]["frames"]
         );
         for file in lom_core::content::listed_content_files(&saved) {
             assert_eq!(
-                project.assets[&format!("assets/user/skill/demo.test/{file}")],
+                &*project.assets[&format!("assets/user/skill/demo.test/{file}")].read().unwrap(),
                 png
             );
         }
@@ -1630,7 +1630,7 @@ mod tests {
             assert_eq!(project, original, "{kind}");
             panel.draft["description"] = json!("修改后的说明");
             panel.apply_pending(&mut project).unwrap();
-            let saved: Value = serde_json::from_slice(&project.assets[&key]).unwrap();
+            let saved: Value = project.assets[&key].json().unwrap();
             assert_eq!(saved["description"], "修改后的说明");
             lom_core::content::normalize_content_metadata(&saved).unwrap();
         }
@@ -1686,11 +1686,11 @@ mod tests {
         assert!(panel.select(&mut project, &mut selection));
         assert_eq!(selection, second);
         assert!(!panel.has_pending());
-        let metadata: Value = serde_json::from_slice(&project.assets[&first]).unwrap();
+        let metadata: Value = project.assets[&first].json().unwrap();
         assert_eq!(metadata["name"], "新角色名");
         assert_eq!(metadata["files"]["main"], "new.png");
         assert_eq!(
-            project.assets["assets/user/character/demo.hero/new.png"],
+            &*project.assets["assets/user/character/demo.hero/new.png"].read().unwrap(),
             vec![4, 5, 6]
         );
     }
@@ -1726,7 +1726,7 @@ mod tests {
         panel.draft["name"] = json!("  林灯 旅人  ");
         panel.draft["scale"] = json!(200);
         assert!(panel.apply_pending(&mut project).unwrap());
-        let saved: Value = serde_json::from_slice(&project.assets[&first]).unwrap();
+        let saved: Value = project.assets[&first].json().unwrap();
         assert_eq!(saved["name"], "林灯 旅人");
         assert_eq!(saved["scale"], 200);
         assert_eq!(panel.draft["name"], saved["name"]);
@@ -1754,11 +1754,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         recovery.save_to(dir.path()).unwrap();
         let restored = Project::open(dir.path()).unwrap();
-        let metadata: Value = serde_json::from_slice(&restored.assets[&first]).unwrap();
+        let metadata: Value = restored.assets[&first].json().unwrap();
         assert_eq!(metadata["name"], "林灯 旅人");
         assert_eq!(metadata["files"]["main"], "new.png");
         assert_eq!(
-            restored.assets["assets/user/character/demo.hero/new.png"],
+            &*restored.assets["assets/user/character/demo.hero/new.png"].read().unwrap(),
             vec![4, 5, 6]
         );
         assert_eq!(project, original);

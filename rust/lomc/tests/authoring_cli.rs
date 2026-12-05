@@ -121,7 +121,7 @@ fn all_showcase_nodes_and_assets_roundtrip_through_declarative_cli() {
     assert_eq!(code, 0, "{result}");
     let before = lom_core::project::Project::open(&source).unwrap();
     let after = lom_core::project::Project::open(&output).unwrap();
-    assert_eq!(before.assets, after.assets);
+    assert!(before.assets.same_contents(&after.assets).unwrap());
     assert_eq!(before.paths, after.paths);
     assert_eq!(
         before.manifest["campaign_id"],

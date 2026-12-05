@@ -461,7 +461,7 @@ fn chapter_deletion_retargets_references_undoes_and_stays_deleted_after_save() {
     assert_eq!(reopened.stories.len(), 2);
     assert_eq!(reopened.manifest["entry"], "keep");
     assert!(!root.join("story/owned-opening.json").exists());
-    assert_eq!(reopened.assets, *before.assets);
+    assert!(reopened.assets.same_contents(&*before.assets).unwrap());
 }
 #[test]
 fn chapter_deletion_keeps_the_last_chapter() {

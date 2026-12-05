@@ -174,7 +174,7 @@ mod tests {
         assert_eq!(task["states"], json!(["locked", "done", "accepted"]));
         assert_eq!(task["initial"], "accepted");
         assert_eq!(reopened.stories, original.stories);
-        assert_eq!(reopened.assets, original.assets);
+        assert!(reopened.assets.same_contents(&original.assets).unwrap());
         assert_eq!(
             reopened.manifest["campaign_id"],
             original.manifest["campaign_id"]

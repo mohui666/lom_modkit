@@ -164,25 +164,41 @@ pub(crate) fn has_event_picture_offset(node: &Value) -> bool {
 
 /// Original-character additions stay in project assets, never in the preview cache.
 pub fn character_extensions(
-    assets: &std::collections::BTreeMap<String, Vec<u8>>,
+    assets: &crate::project::Assets,
+) -> Result<std::collections::BTreeMap<String, (String, Value)>> {
+    collect_character_extensions(
+        assets.iter()
+            .filter(|(key, _)| key.starts_with("assets/user/character/") && key.ends_with("/content.json"))
+            .map(|(key, asset)| (key.as_str(), asset.json())),
+    )
+}
+
+pub(crate) fn archive_character_extensions(
+    entries: &crate::package::Entries,
+) -> Result<std::collections::BTreeMap<String, (String, Value)>> {
+    collect_character_extensions(entries.iter().filter_map(|(key, bytes)| {
+        let id = key.strip_prefix("assets/user/character/")?.strip_suffix("/content.json")?;
+        (!id.contains('/')).then(|| (key.as_str(), parse_content_json(bytes)))
+    }))
+}
+
+fn collect_character_extensions<'a>(
+    metadata: impl Iterator<Item = (&'a str, Result<Value>)>,
 ) -> Result<std::collections::BTreeMap<String, (String, Value)>> {
     let mut extensions = std::collections::BTreeMap::new();
-    for (key, bytes) in assets {
-        if !key.starts_with("assets/user/character/") || !key.ends_with("/content.json") {
-            continue;
-        }
-        let raw: Value = serde_json::from_slice(bytes).with_context(|| key.clone())?;
+    for (key, raw) in metadata {
+        let raw = raw.with_context(|| key.to_owned())?;
         if raw.get("extends").is_none_or(|v| v.is_null() || v == "") {
             continue;
         }
-        let meta = normalize_content_metadata(&raw).with_context(|| key.clone())?;
+        let meta = normalize_content_metadata(&raw).with_context(|| key.to_owned())?;
         ensure!(
             meta["type"] == "character",
             "原版人物扩展必须是 character 类型"
         );
         let id = text(&meta, "id");
         ensure!(
-            key == &format!("assets/user/character/{id}/content.json"),
+            key == format!("assets/user/character/{id}/content.json"),
             "扩展素材 ID 与目录不一致：{key}"
         );
         let target = text(&meta, "extends").to_owned();
@@ -190,7 +206,7 @@ pub fn character_extensions(
             !extensions.contains_key(&target),
             "原版人物 {target} 存在多份扩展，请合并到同一素材内"
         );
-        extensions.insert(target, (key.clone(), meta));
+        extensions.insert(target, (key.to_owned(), meta));
     }
     Ok(extensions)
 }
@@ -198,7 +214,7 @@ pub fn character_extensions_at(
     root: &Path,
 ) -> Result<std::collections::BTreeMap<String, (String, Value)>> {
     let directory = root.join("assets/user/character");
-    let mut assets = std::collections::BTreeMap::new();
+    let mut assets = crate::project::Assets::new();
     if directory.exists() {
         for entry in std::fs::read_dir(directory)? {
             let path = entry?.path().join("content.json");
@@ -208,11 +224,74 @@ pub fn character_extensions_at(
                     .strip_prefix(root.canonicalize()?)?
                     .to_string_lossy()
                     .replace('\\', "/");
-                assets.insert(key, std::fs::read(path)?);
+                let asset = crate::project::Asset::from_file(&key, &path)?;
+                assets.insert(key, asset);
             }
         }
     }
     character_extensions(&assets)
+}
+
+pub fn check_media_size(kind: &str, name: &str, size: u64) -> Result<()> {
+    let maximum = if kind == "audio" { MAX_AUDIO_BYTES } else { MAX_IMAGE_BYTES };
+    ensure!(size != 0, "素材为空：{name}。请选择有效的文件。");
+    ensure!(
+        size <= maximum,
+        "素材单文件超过 {} MiB：{name}（{size} 字节）。请压缩、重新编码或更换此素材。",
+        maximum / (1024 * 1024)
+    );
+    Ok(())
+}
+
+pub fn read_media_asset(kind: &str, path: &Path) -> Result<Vec<u8>> {
+    let name = path.display().to_string();
+    check_media_size(kind, &name, path.metadata()?.len())?;
+    let asset = crate::project::Asset::from_file(&name, path)?;
+    check_media_size(kind, &name, asset.len())?;
+    Ok(asset.read()?.into_owned())
+}
+
+pub(crate) fn resolve_project_metadata(assets: &crate::project::Assets, kind: &str, id: &str) -> Result<Value> {
+    resolve_indexed_metadata(
+        kind, id,
+        |key| assets.get(key).map(crate::project::Asset::json).transpose(),
+        |key| assets.get(key).map(|asset| {
+            asset.validate_source()?;
+            Ok(asset.len())
+        }).transpose(),
+    )
+}
+
+pub(crate) fn resolve_archive_metadata(entries: &crate::package::Entries, kind: &str, id: &str) -> Result<Value> {
+    resolve_indexed_metadata(
+        kind, id,
+        |key| entries.get(key).map(|bytes| parse_content_json(bytes)).transpose(),
+        |key| Ok(entries.get(key).map(|bytes| bytes.len() as u64)),
+    )
+}
+
+fn parse_content_json(bytes: &[u8]) -> Result<Value> {
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    Ok(serde_json::from_slice(bytes)?)
+}
+
+fn resolve_indexed_metadata(
+    kind: &str, id: &str,
+    metadata_at: impl Fn(&str) -> Result<Option<Value>>,
+    size_at: impl Fn(&str) -> Result<Option<u64>>,
+) -> Result<Value> {
+    let dir = package_content_dir(kind, id)?;
+    let key = format!("{dir}/content.json");
+    let raw = metadata_at(&key).with_context(|| key.clone())?
+        .with_context(|| format!("找不到用户内容 user:{id}（类型 {kind}）"))?;
+    let metadata = normalize_content_metadata(&raw)?;
+    ensure!(metadata["id"] == id && metadata["type"] == kind, "用户内容 {id} 的 ID 或类型与目录不一致");
+    for name in listed_content_files(&metadata) {
+        let size = size_at(&format!("{dir}/{name}"))?
+            .with_context(|| format!("用户内容 user:{id} 的文件不存在：{name}"))?;
+        check_media_size(kind, &format!("user:{id}/{name}"), size)?;
+    }
+    Ok(metadata)
 }
 pub fn normalize_character_intro(raw: &Value) -> Result<Value> {
     if raw.is_null() {
@@ -993,21 +1072,26 @@ pub fn content_metadata_payload(meta: &Value) -> Value {
     Value::Object(p)
 }
 pub fn load_content_metadata(path: &Path) -> Result<Value> {
-    let raw = std::fs::read_to_string(path)
-        .with_context(|| format!("无法读取 content.json：{}", path.display()))?;
-    let data: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+    let name = path.display().to_string();
+    let asset = crate::project::Asset::from_file(&name, path)?;
+    let data = asset.json()
         .with_context(|| format!("content.json 不是合法 JSON：{}", path.display()))?;
     normalize_content_metadata(&data).with_context(|| path.display().to_string())
 }
 /// Story pictures can reuse an imported image or an item's/manual's own icon.
 pub fn picture_content_kind(root: &Path, id: &str) -> Result<&'static str> {
+    find_picture_kind(id, |name| root.join(name).is_file())
+}
+pub(crate) fn project_picture_kind(assets: &crate::project::Assets, id: &str) -> Result<&'static str> {
+    find_picture_kind(id, |name| assets.contains_key(name))
+}
+fn find_picture_kind(id: &str, exists: impl Fn(&str) -> bool) -> Result<&'static str> {
     validate_content_id(id)?;
     let kinds: Vec<_> = PICTURE_CONTENT_TYPES
         .iter()
         .copied()
         .filter(|kind| {
-            root.join(format!("assets/user/{kind}/{id}/content.json"))
-                .is_file()
+            exists(&format!("assets/user/{kind}/{id}/content.json"))
         })
         .collect();
     ensure!(
@@ -1046,11 +1130,6 @@ pub fn resolve_content(root: &Path, kind: &str, id: &str) -> Result<(Value, Path
         "用户内容 {id} 的 type 与目录类型 {kind} 不一致"
     );
     let files = listed_content_files(&meta);
-    let max = if kind == "audio" {
-        MAX_AUDIO_BYTES
-    } else {
-        MAX_IMAGE_BYTES
-    };
     let mut main = None;
     for name in files {
         let path = folder
@@ -1063,11 +1142,7 @@ pub fn resolve_content(root: &Path, kind: &str, id: &str) -> Result<(Value, Path
         );
         let stat = path.metadata()?;
         ensure!(stat.is_file(), "用户内容 user:{id} 的文件不存在：{name}");
-        ensure!(
-            stat.len() <= max,
-            "用户内容 user:{id}/{name} 超过单文件大小限制 {} MB",
-            max / 1024 / 1024
-        );
+        check_media_size(kind, &format!("user:{id}/{name}"), stat.len())?;
         if name == text(&meta["files"], "main") {
             main = Some(path);
         }

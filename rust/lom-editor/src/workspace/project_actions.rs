@@ -493,9 +493,8 @@ impl App {
                 Err(error) => self.error = Some(crate::error_ui::capture(error)),
             },
             Pending::Recover(path) => self.recover(&path),
-            Pending::OpenCheckpoint(path) => match Project::open(&path) {
-                Ok(mut project) => {
-                    project.source = None;
+            Pending::OpenCheckpoint(path) => match checkpoints::open_detached(&path) {
+                Ok(project) => {
                     self.install(project);
                     self.document_dirty = true;
                     self.status = crate::i18n::key("editor.checkpoints.opened");

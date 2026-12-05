@@ -1,6 +1,6 @@
 //! Save through the core ownership checks, then remove only verified, saved files.
 use anyhow::{ensure, Context, Result};
-use lom_core::{load_json, package, project::Project};
+use lom_core::{load_json, package, project::{Asset, Assets, Project}};
 use serde_json::Value;
 use std::{
     borrow::Cow,
@@ -24,7 +24,7 @@ impl StoryBaseline for Value {
 pub fn save_project<T: StoryBaseline>(
     project: &mut Project,
     target: &Path,
-    saved_assets: &BTreeMap<String, Vec<u8>>,
+    saved_assets: &Assets,
     saved_stories: &BTreeMap<String, T>,
     saved_paths: &BTreeMap<String, PathBuf>,
 ) -> Result<()> {
@@ -97,27 +97,20 @@ pub fn save_project<T: StoryBaseline>(
         }
     }
 
-    // Validate every deletion before allowing any project documents to be written.
-    for (name, expected) in &removed_assets {
-        verify_asset(&root, name, expected)?;
-    }
-    for (name, expected) in &removed_stories {
-        verify_story(&root, name, expected)?;
-    }
-    project.save_to(target)?;
-
-    // Check again after saving: an external edit during the write must not be deleted.
+    // Verify ownership and include removals in the same transaction as writes.
+    let mut removals = Vec::new();
     for (name, expected) in removed_assets {
         if let Some(path) = verify_asset(&root, name, expected)? {
-            remove_owned_file(&path)?;
+            expected.preserve_before_removing(&path)?;
+            removals.push(path);
         }
     }
     for (name, expected) in removed_stories {
         if let Some(path) = verify_story(&root, &name, &expected)? {
-            remove_owned_file(&path)?;
+            removals.push(path);
         }
     }
-    Ok(())
+    project.save_to_with_removals(target, &removals)
 }
 
 fn same_source_root(project: &Project, target: &Path) -> Result<Option<PathBuf>> {
@@ -186,7 +179,7 @@ fn owned_file(root: &Path, name: &str) -> Result<Option<PathBuf>> {
     Ok(Some(path))
 }
 
-fn verify_asset(root: &Path, name: &str, expected: &[u8]) -> Result<Option<PathBuf>> {
+fn verify_asset(root: &Path, name: &str, expected: &Asset) -> Result<Option<PathBuf>> {
     ensure!(
         name.starts_with("assets/"),
         "待删除资源不在 assets 内：{name}"
@@ -194,7 +187,7 @@ fn verify_asset(root: &Path, name: &str, expected: &[u8]) -> Result<Option<PathB
     let path = owned_file(root, name)?;
     if let Some(path) = &path {
         ensure!(
-            fs::read(path)? == expected,
+            expected.matches_disk(path)?,
             "资源已在编辑器外修改，未删除：{name}"
         );
     }
@@ -210,16 +203,6 @@ fn verify_story(root: &Path, name: &str, expected: &Value) -> Result<Option<Path
         );
     }
     Ok(path)
-}
-
-fn remove_owned_file(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => {
-            Err(error).with_context(|| format!("保存后清理已删除文件失败：{}", path.display()))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -283,7 +266,7 @@ mod tests {
                 !reopened.assets.contains_key("assets/removed.bin"),
                 "{layout}"
             );
-            assert_eq!(reopened.assets["assets/foreign.bin"], b"foreign");
+            assert_eq!(&*reopened.assets["assets/foreign.bin"].read().unwrap(), b"foreign");
         }
     }
 

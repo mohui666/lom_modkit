@@ -1,4 +1,5 @@
 use super::{egui, opaque_bounds, Rect, Value};
+use lom_core::project::{Asset, Assets};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -6,7 +7,7 @@ use std::{
     sync::{mpsc, Arc},
 };
 
-type AssetMap = BTreeMap<String, Vec<u8>>;
+type AssetMap = Assets;
 pub(super) type AssetSnapshot = Arc<AssetMap>;
 type ImageLocation = (String, Arc<Value>);
 
@@ -16,13 +17,13 @@ struct Content {
 }
 
 impl Content {
-    fn read(path: &str, bytes: &[u8]) -> Option<Self> {
+    fn read(path: &str, bytes: &Asset) -> Option<Self> {
         if !path.ends_with("/content.json") {
             return None;
         }
         Some(Self {
             path: path.to_owned(),
-            metadata: Arc::new(serde_json::from_slice(bytes).ok()?),
+            metadata: Arc::new(bytes.json().ok()?),
         })
     }
 
@@ -132,15 +133,22 @@ pub(super) const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub(super) enum AssetSource<'a> {
-    Project(&'a [u8]),
+    Project(&'a Asset),
     Library(PathBuf),
 }
 
 impl<'a> AssetSource<'a> {
-    pub(super) fn bytes(self) -> std::io::Result<Cow<'a, [u8]>> {
+    pub(super) fn bytes(self) -> anyhow::Result<Cow<'a, [u8]>> {
         match self {
-            Self::Project(bytes) => Ok(Cow::Borrowed(bytes)),
-            Self::Library(path) => std::fs::read(path).map(Cow::Owned),
+            Self::Project(bytes) => bytes.read(),
+            Self::Library(path) => {
+                use std::io::Read;
+                let file = std::fs::File::open(path)?;
+                let mut bytes = Vec::new();
+                file.take((MAX_IMAGE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+                anyhow::ensure!(bytes.len() <= MAX_IMAGE_BYTES, "预览素材单文件超过 32 MiB");
+                Ok(Cow::Owned(bytes))
+            }
         }
     }
 }

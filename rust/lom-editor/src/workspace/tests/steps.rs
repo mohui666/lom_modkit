@@ -271,6 +271,35 @@ fn structured_branch_app() -> App {
 }
 
 #[test]
+fn structured_duel_add_and_paste_route_both_results_to_the_original_successor() {
+    let mut app = structured_branch_app();
+    app.selected = 0;
+    let original_next = app.story()["nodes"][1]["id"].clone();
+    app.add_node("combat");
+    assert!(app.error.is_none());
+    let first = app.selected;
+    let duel = &app.story()["nodes"][first];
+    assert_eq!(duel["type"], "combat");
+    assert_eq!(duel["win"], original_next);
+    assert_eq!(duel["lose"], original_next);
+
+    app.copy();
+    app.paste();
+    assert!(app.error.is_none());
+    let nodes = &app.story()["nodes"];
+    let copy = &nodes[app.selected];
+    assert_eq!(copy["win"], original_next);
+    assert_eq!(copy["lose"], original_next);
+    assert_eq!(nodes[first]["win"], copy["id"]);
+    assert_eq!(nodes[first]["lose"], copy["id"]);
+
+    let count = nodes.as_array().unwrap().len();
+    app.add_node("battle");
+    assert!(app.error.is_some());
+    assert_eq!(app.story()["nodes"].as_array().unwrap().len(), count);
+}
+
+#[test]
 fn original_negated_choice_routes_match_the_compiled_condition() {
     let mut project = Project::new_vanilla_patch("DEMO").unwrap();
     let story = lom_core::vanilla_import::import(

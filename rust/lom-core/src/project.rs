@@ -3,14 +3,15 @@ use crate::{load_json, package, stable_json};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
-    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 mod stories;
 pub use stories::Stories;
+mod assets;
+pub use assets::{check_local_asset_file, check_local_asset_sizes, Asset, Assets, MAX_LOCAL_ASSET_FILES, MAX_LOCAL_ASSET_FILE_BYTES};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
@@ -20,7 +21,9 @@ pub struct Project {
     /// Story ID -> original filename relative to story/ (or standalone parent).
     pub paths: BTreeMap<String, PathBuf>,
     pub source: Option<PathBuf>,
-    pub assets: BTreeMap<String, Vec<u8>>,
+    pub assets: Assets,
+    /// Files persisted in the current source directory, for ownership and undo.
+    pub saved_assets: Assets,
     pub story_subdir: bool,
     pub has_manifest: bool,
 }
@@ -74,7 +77,8 @@ impl Project {
             stories: BTreeMap::from([("main".into(), story)]).into(),
             paths: BTreeMap::new(),
             source: None,
-            assets: BTreeMap::new(),
+            assets: Assets::new(),
+            saved_assets: Assets::new(),
             story_subdir: true,
             has_manifest: true,
         }
@@ -106,7 +110,8 @@ impl Project {
         if directory {
             project.has_manifest = path.join("manifest.json").is_file();
             if project.has_manifest {
-                project.manifest = load_json(path.join("manifest.json"))?;
+                let manifest = package::resolve_confined_file(&path, &path.join("manifest.json"))?;
+                project.manifest = load_json(manifest)?;
                 ensure!(project.manifest.is_object(), "manifest 必须是对象");
                 ensure!(
                     project.manifest.get("entry").is_none_or(Value::is_string),
@@ -173,6 +178,7 @@ impl Project {
             collect_assets(root, &root.join("assets"), &mut project.assets)?;
         }
         ensure!(!project.stories.is_empty(), "项目没有剧情章节");
+        project.saved_assets = project.assets.clone();
         if !project.has_manifest {
             let entry = if project.stories.contains_key("main") {
                 "main"
@@ -210,6 +216,7 @@ impl Project {
                 .into_iter()
                 .filter(|(name, _)| name.starts_with("assets/"))
                 .collect(),
+            saved_assets: Assets::new(),
             story_subdir: true,
             has_manifest: true,
         };
@@ -221,7 +228,9 @@ impl Project {
     /// Import into an unsaved project. Saving must never overwrite the original
     /// Lua file; retain its exact bytes even when editable nodes were recognized.
     pub fn import_lua(path: &Path) -> Result<(Self, crate::lua_import::ImportReport)> {
-        let bytes = fs::read(path).with_context(|| format!("无法读取 Lua {}", path.display()))?;
+        let name = "assets/imported/source.lua";
+        let asset = Asset::from_file(name, path)?;
+        let bytes = asset.read()?;
         let source = std::str::from_utf8(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
             .context("Lua 文件需要使用 UTF-8 编码")?;
         let title = path
@@ -234,7 +243,7 @@ impl Project {
         project.stories = BTreeMap::from([("main".into(), imported.story)]).into();
         project
             .assets
-            .insert("assets/imported/source.lua".into(), bytes);
+            .insert(name.into(), Asset::stage(name, bytes.into_owned())?);
         Ok((project, imported.report))
     }
     fn insert_story(&mut self, story: Value, filename: PathBuf) -> Result<()> {
@@ -271,9 +280,79 @@ impl Project {
         Ok(())
     }
     pub fn save_to(&mut self, target: &Path) -> Result<()> {
+        self.save_to_with_removals(target, &[])
+    }
+
+    pub fn save_to_with_removals(&mut self, target: &Path, removals: &[PathBuf]) -> Result<()> {
+        self.save_documents(target, removals, None)
+    }
+
+    pub fn save_recovery(&mut self, target: &Path, removals: &[PathBuf], session: &Value) -> Result<()> {
+        ensure!(!matches!(target.extension().and_then(|ext| ext.to_str()), Some("json" | "lommod")),
+            "恢复副本需要工程目录");
+        self.save_documents(target, removals, Some(session))
+    }
+
+    pub fn recovery_asset_versions(&self) -> Value {
+        Value::Object(self.saved_assets.iter().filter_map(|(name, asset)| {
+            serde_json::to_value(asset.stamp()?).ok().map(|version| (name.clone(), version))
+        }).collect())
+    }
+
+    /// Establish ownership only for the matching versions from the original
+    /// directory. Older sessions can reuse an original file with identical bytes.
+    pub fn recover_asset_ownership(&mut self, versions: &Value) -> Result<()> {
+        let mut owned = Assets::new();
+        if let Some(source) = self.source.as_deref().filter(|path| path.exists()) {
+            let source = source.canonicalize()?;
+            let root = if source.is_dir() {
+                Some(source.as_path())
+            } else if source.extension().is_some_and(|ext| ext == "json") {
+                source.parent().and_then(|parent| {
+                    if parent.file_name().is_some_and(|name| name == "story") {
+                        parent.parent()
+                    } else {
+                        Some(parent)
+                    }
+                })
+            } else {
+                None
+            };
+            if let Some(root) = root {
+                let mut original = Assets::new();
+                collect_assets(root, &root.join("assets"), &mut original)?;
+                for (name, asset) in original {
+                    let matches = if let Some(version) = versions.get(&name) {
+                        serde_json::from_value::<assets::FileStamp>(version.clone())
+                            .is_ok_and(|stamp| asset.stamp() == Some(&stamp))
+                    } else if versions.is_null() {
+                        if let Some(recovered) = self.assets.get(&name) {
+                            recovered.matches_disk(&root.join(&name))?
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if matches {
+                        owned.insert(name, asset);
+                    }
+                }
+            }
+        }
+        self.saved_assets = owned;
+        Ok(())
+    }
+
+    fn save_documents(&mut self, target: &Path, removals: &[PathBuf], recovery: Option<&Value>) -> Result<()> {
+        check_local_asset_sizes(
+            self.assets.iter().map(|(name, data)| (name.as_str(), data.len())),
+        )?;
         if target.extension().and_then(|s| s.to_str()) == Some("lommod") {
+            ensure!(removals.is_empty(), "导出作品包不能删除工程文件");
             self.export(target)?;
             self.source = Some(target.to_path_buf());
+            self.saved_assets = Assets::new();
             return Ok(());
         }
         if target.extension().and_then(|s| s.to_str()) == Some("json") {
@@ -302,23 +381,17 @@ impl Project {
                 .and_then(|p| p.canonicalize().ok())
                 .zip(absolute.canonicalize().ok())
                 .is_some_and(|(source, target)| source == target);
-            let mut writes = vec![(absolute.clone(), Cow::Owned(stable_json(story)?))];
-            for (name, bytes) in &self.assets {
-                package::canonical_archive_name(name)?;
-                ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下");
-                let destination = asset_root.join(name);
-                ensure!(
-                    !destination.exists() || same_source,
-                    "目标资源不属于当前项目，拒绝覆盖: {name}"
-                );
-                writes.push((destination, Cow::Borrowed(bytes.as_slice())));
-            }
-            write_confined_files(asset_root, &writes)?;
+            ensure!(!absolute.exists() || same_source, "目标章节不属于当前工程，拒绝覆盖");
+            ensure!(same_source || removals.is_empty(), "另存工程不能删除原工程文件");
+            let mut writes = vec![(absolute.clone(), FileContents::Document(stable_json(story)?))];
+            self.prepare_assets(asset_root, same_source, removals, &mut writes)?;
+            write_confined_files(asset_root, writes, removals)?;
             self.paths = BTreeMap::from([(
                 id.clone(),
                 PathBuf::from(target.file_name().context("无效文件名")?),
             )]);
             self.source = Some(target.canonicalize()?);
+            self.rebind_assets(&asset_root.canonicalize()?)?;
             return Ok(());
         }
         let target = if target.exists() {
@@ -327,6 +400,7 @@ impl Project {
             std::env::current_dir()?.join(target)
         };
         let same_source = self.source.as_ref().is_some_and(|p| p == &target);
+        ensure!(same_source || removals.is_empty(), "另存工程不能删除原工程文件");
         let mut writes = Vec::new();
         let mut names = BTreeSet::new();
         let mut new_paths = BTreeMap::new();
@@ -357,7 +431,7 @@ impl Project {
                     path.display()
                 );
             }
-            writes.push((path, Cow::Owned(stable_json(story)?)));
+            writes.push((path, FileContents::Document(stable_json(story)?)));
             new_paths.insert(id.clone(), filename);
         }
         let manifest_path = target.join("manifest.json");
@@ -365,46 +439,122 @@ impl Project {
             !manifest_path.exists() || same_source,
             "目标 manifest 不属于当前项目，拒绝覆盖"
         );
-        writes.push((manifest_path, Cow::Owned(stable_json(&self.manifest)?)));
+        writes.push((manifest_path, FileContents::Document(stable_json(&self.manifest)?)));
         if let Some(scenario) = &self.scenario {
             let path = target.join("scenario.json");
             ensure!(
                 !path.exists() || same_source,
                 "目标 scenario.json 不属于当前项目，拒绝覆盖"
             );
-            writes.push((path, Cow::Owned(stable_json(scenario)?)));
+            writes.push((path, FileContents::Document(stable_json(scenario)?)));
         }
-        for (name, bytes) in &self.assets {
-            package::canonical_archive_name(name)?;
-            ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下");
-            let dest = target.join(name);
-            ensure!(!dest.exists() || same_source, "目标资源已存在: {name}");
-            writes.push((dest, Cow::Borrowed(bytes.as_slice())));
+        if let Some(session) = recovery {
+            let path = target.join("session.json");
+            ensure!(!path.exists() || same_source, "恢复信息不属于当前工程，拒绝覆盖");
+            writes.push((path, FileContents::Document(stable_json(session)?)));
         }
-        write_confined_files(&target, &writes)?;
+        self.prepare_assets(&target, same_source, removals, &mut writes)?;
+        write_confined_files(&target, writes, removals)?;
         let root = target.canonicalize()?;
+        self.rebind_assets(&root)?;
         self.paths = new_paths;
         self.source = Some(root);
         self.has_manifest = true;
         Ok(())
     }
+
+    fn prepare_assets<'a>(
+        &'a self, root: &Path, same_source: bool, removals: &[PathBuf],
+        writes: &mut Vec<(PathBuf, FileContents<'a>)>,
+    ) -> Result<()> {
+        let mut existing = Assets::new();
+        let canonical = root.is_dir().then(|| root.canonicalize()).transpose()?;
+        if let Some(canonical) = &canonical {
+            collect_assets(canonical, &canonical.join("assets"), &mut existing)?;
+        }
+        let mut effective = BTreeSet::new();
+        for (name, asset) in &self.assets {
+            package::canonical_archive_name(name)?;
+            ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下：{name}");
+            ensure!(effective.insert(package::folded(name)), "本地作品素材路径冲突：{name}");
+            let dest = root.join(name);
+            if let Some(on_disk) = existing.get(name) {
+                let previous = same_source.then(|| self.saved_assets.get(name)).flatten()
+                    .with_context(|| format!("目标素材不属于当前工程，拒绝覆盖：{name}。请另选保存目录。"))?;
+                ensure!(previous.same_disk_version(on_disk) || previous.matches_disk(&dest)?,
+                    "本地作品素材已在编辑器外修改：{name}。请另存作品后重试。");
+                if previous == asset {
+                    continue;
+                }
+                previous.preserve_before_removing(&dest)?;
+            } else {
+                ensure!(!dest.exists(), "目标素材路径已被占用：{name}。请另选保存目录。");
+            }
+            writes.push((dest, FileContents::Asset(asset)));
+        }
+        // Unowned files already in the destination will be visible on reopen.
+        // Include them in the same path, count and single-file checks.
+        if let Some(canonical) = &canonical {
+            for name in existing.keys() {
+                let path = canonical.join(name);
+                if !removals.contains(&path) {
+                    if !self.assets.contains_key(name) {
+                        ensure!(effective.insert(package::folded(name)), "本地作品素材路径冲突：{name}");
+                    }
+                    assets::check_local_asset_count(effective.len())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn rebind_assets(&mut self, root: &Path) -> Result<()> {
+        let assets = self.assets.iter().map(|(name, asset)| {
+            let path = package::resolve_confined_file(root, &root.join(name))?;
+            let next = asset.rebound(root, path, name)?;
+            Ok((name.clone(), if asset.same_disk_version(&next) { asset.clone() } else { next }))
+        }).collect::<Result<Assets>>()?;
+        self.saved_assets = assets.clone();
+        self.assets = assets;
+        Ok(())
+    }
+
     pub fn export(&self, target: &Path) -> Result<PathBuf> {
         crate::game_tools::check_export_mod_ids(target, &self.manifest)?;
-        let temp = crate::workdir::create()?;
-        let mut project = self.clone();
-        project.paths.clear();
-        project.source = None;
-        project.story_subdir = true;
-        project.has_manifest = true;
-        project.save_to(temp.path())?;
-        package::pack_mod(temp.path(), Some(target))
+        package::pack_project(self, target)
     }
 }
-/// Prepare all temporary files before replacing any owned document or asset.
-fn write_confined_files(root: &Path, writes: &[(PathBuf, Cow<'_, [u8]>)]) -> Result<()> {
+
+enum FileContents<'a> {
+    Document(Vec<u8>),
+    Asset(&'a Asset),
+}
+
+struct PreparedFile {
+    path: PathBuf,
+    replacement: Option<tempfile::NamedTempFile>,
+    original: Option<tempfile::NamedTempFile>,
+    stamp: Option<assets::FileStamp>,
+}
+
+fn file_stamp(path: &Path) -> io::Result<Option<assets::FileStamp>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some(assets::FileStamp::read(&meta)?)),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidInput, "保存目标不是普通文件")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Stage writes and backups before changing the source. Reverse a partial commit
+/// if a subsequent file is locked or cannot be replaced.
+fn write_confined_files(
+    root: &Path, writes: Vec<(PathBuf, FileContents<'_>)>, removals: &[PathBuf],
+) -> Result<()> {
     fs::create_dir_all(root)?;
     let root = root.canonicalize()?;
-    for (path, _) in writes {
+    let mut unique = BTreeSet::new();
+    for path in writes.iter().map(|(path, _)| path).chain(removals) {
         ensure!(
             !path.is_symlink(),
             "拒绝通过符号链接保存: {}",
@@ -425,8 +575,11 @@ fn write_confined_files(root: &Path, writes: &[(PathBuf, Cow<'_, [u8]>)]) -> Res
             "保存目录逃逸: {}",
             path.display()
         );
+        let canonical_parent = existing_parent.canonicalize()?.join(parent.strip_prefix(existing_parent)?);
+        let canonical_path = canonical_parent.join(path.file_name().context("无效保存文件名")?);
+        ensure!(unique.insert(canonical_path.to_string_lossy().to_lowercase()), "保存路径冲突：{}", path.display());
     }
-    for (path, _) in writes {
+    for (path, _) in &writes {
         fs::create_dir_all(path.parent().context("无效保存路径")?)?;
         ensure!(
             path.parent()
@@ -438,7 +591,9 @@ fn write_confined_files(root: &Path, writes: &[(PathBuf, Cow<'_, [u8]>)]) -> Res
         );
     }
     let mut prepared = Vec::new();
-    for (path, bytes) in writes {
+    for (path, content) in writes.into_iter().map(|(path, content)| (path, Some(content)))
+        .chain(removals.iter().cloned().map(|path| (path, None)))
+    {
         // tempfile's Windows persist calls Win32 directly, so both its source
         // and destination need the canonical parent for paths beyond MAX_PATH.
         #[cfg(windows)]
@@ -447,13 +602,60 @@ fn write_confined_files(root: &Path, writes: &[(PathBuf, Cow<'_, [u8]>)]) -> Res
             .context("无效保存路径")?
             .canonicalize()?
             .join(path.file_name().context("无效保存文件名")?);
-        let mut file = tempfile::NamedTempFile::new_in(path.parent().context("无效保存路径")?)?;
-        file.write_all(bytes)?;
-        file.as_file().sync_all()?;
-        prepared.push((file, path));
+        let parent = path.parent().context("无效保存路径")?;
+        let stamp = file_stamp(&path)?;
+        let replacement = if let Some(content) = content {
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            match content {
+                FileContents::Document(bytes) => file.write_all(&bytes)?,
+                FileContents::Asset(asset) => asset.copy_to(&mut file)?,
+            }
+            file.as_file().sync_all()?;
+            Some(file)
+        } else { None };
+        let original = if stamp.is_some() {
+            let mut backup = tempfile::NamedTempFile::new_in(parent)?;
+            io::copy(&mut fs::File::open(&path)?, &mut backup)?;
+            Some(backup)
+        } else { None };
+        ensure!(file_stamp(&path)? == stamp, "保存期间目标文件已改变：{}", path.display());
+        prepared.push(PreparedFile { path, replacement, original, stamp });
     }
-    for (file, path) in prepared {
-        file.persist(path)?;
+    for index in 0..prepared.len() {
+        let entry = &mut prepared[index];
+        let result = file_stamp(&entry.path).and_then(|current| {
+            if current != entry.stamp {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "保存期间目标文件已改变"));
+            }
+            if let Some(file) = entry.replacement.take() {
+                let persisted = if current.is_some() { file.persist(&entry.path) }
+                    else { file.persist_noclobber(&entry.path) };
+                persisted.map(|_| ()).map_err(|error| error.error)
+            } else {
+                fs::remove_file(&entry.path)
+            }
+        });
+        if let Err(error) = result {
+            let failed = entry.path.display().to_string();
+            let mut rollback_errors = Vec::new();
+            for previous in prepared[..index].iter_mut().rev() {
+                let rollback = if let Some(backup) = previous.original.take() {
+                    backup.persist(&previous.path).map(|_| ()).map_err(|error| {
+                        let backup = error.file.keep().ok().map(|(_, path)| path);
+                        format!("{}（备份 {}）：{}", previous.path.display(),
+                            backup.as_deref().map_or("不可用".into(), |path| path.display().to_string()),
+                            error.error)
+                    })
+                } else {
+                    fs::remove_file(&previous.path).map_err(|error| error.to_string())
+                };
+                if let Err(error) = rollback {
+                    rollback_errors.push(error);
+                }
+            }
+            ensure!(rollback_errors.is_empty(), "保存失败：{failed}：{error}。部分文件未能回滚：{}", rollback_errors.join("；"));
+            return Err(error).with_context(|| format!("无法替换或移除项目文件：{failed}。请检查文件是否占用、只读或缺少权限。"));
+        }
     }
     Ok(())
 }
@@ -499,43 +701,153 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     })?;
     Ok(())
 }
-fn collect_assets(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> Result<()> {
+fn collect_assets(root: &Path, dir: &Path, out: &mut Assets) -> Result<()> {
     if !dir.exists() {
         return Ok(());
     }
+    let resolved = dir.canonicalize()?;
     ensure!(
-        !dir.is_symlink(),
-        "资源目录不能是符号链接: {}",
+        !dir.is_symlink() && resolved.starts_with(root) && resolved != root,
+        "资源目录不能是符号链接或目录联接: {}",
         dir.display()
     );
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        ensure!(!path.is_symlink(), "资源不能是符号链接: {}", path.display());
-        if path.is_dir() {
-            collect_assets(root, &path, out)?;
-        } else if path.is_file() {
-            let path = package::resolve_confined_file(root, &path)?;
-            let rel = path
-                .strip_prefix(root)?
-                .to_str()
-                .context("资源名不是 UTF-8")?
-                .replace('\\', "/");
-            ensure!(
-                fs::metadata(&path)?.len() <= package::MAX_ENTRY_BYTES,
-                "资源超过 32 MiB: {rel}"
-            );
-            out.insert(rel, fs::read(path)?);
-            ensure!(
-                out.values().map(Vec::len).sum::<usize>() <= 128 * 1024 * 1024,
-                "项目资源超过 128 MiB"
-            );
+    // On Windows, a real directory named `Assets` also matches `assets`.
+    // Walk its actual directory entries so nested names have the on-disk case.
+    let mut directories = vec![resolved.clone()];
+    let mut names = BTreeSet::new();
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            let path = entry.path();
+            let ty = entry.file_type()?;
+            ensure!(!ty.is_symlink(), "资源不能是符号链接：{}", path.display());
+            if ty.is_dir() {
+                ensure!(path.canonicalize()? == path, "资源目录不能是目录联接：{}", path.display());
+                directories.push(path);
+            } else if ty.is_file() {
+                let path = package::resolve_confined_file(root, &path)?;
+                let relative = path.strip_prefix(&resolved)?
+                    .to_str().context("资源名不是 UTF-8")?.replace('\\', "/");
+                let name = format!("assets/{relative}");
+                package::canonical_archive_name(&name)?;
+                ensure!(names.insert(package::folded(&name)), "本地作品素材路径冲突：{name}");
+                assets::check_local_asset_count(out.len() + 1)?;
+                let asset = Asset::local(root, path, &name)?;
+                out.insert(name, asset);
+            }
         }
     }
     Ok(())
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_asset_budget_is_independent_of_archive_and_single_file_limits() {
+        let entry = MAX_LOCAL_ASSET_FILE_BYTES;
+        for files in [3, 4, 5, 12, MAX_LOCAL_ASSET_FILES] {
+            assert!(check_local_asset_sizes((0..files).map(|_| ("audio.wav", entry))).is_ok());
+        }
+        assert!(check_local_asset_sizes((0..=MAX_LOCAL_ASSET_FILES).map(|_| ("audio.wav", 0)))
+            .unwrap_err()
+            .to_string()
+            .contains(&MAX_LOCAL_ASSET_FILES.to_string()));
+        assert!(check_local_asset_sizes([("audio.wav", entry - 1)]).is_ok());
+        assert!(check_local_asset_sizes([("large.wav", entry + 1)])
+            .unwrap_err()
+            .to_string()
+            .contains("32 MiB"));
+    }
+
+    #[test]
+    fn large_local_project_keeps_assets_on_disk_and_rebinds_after_save_as() {
+        let temporary = tempfile::tempdir().unwrap();
+        let source = temporary.path().join("source");
+        Project::new().save_to(&source).unwrap();
+        let assets = source.join("assets");
+        fs::create_dir(&assets).unwrap();
+        for index in 0..9 {
+            let mut asset = fs::File::create(assets.join(format!("{index}.bin"))).unwrap();
+            asset.write_all(&[index]).unwrap();
+            asset.set_len(MAX_LOCAL_ASSET_FILE_BYTES).unwrap();
+        }
+        let path = assets.join("8.bin");
+        let modified = path.metadata().unwrap().modified().unwrap();
+        let mut project = Project::open(&source).unwrap();
+        assert_eq!(project.assets.values().map(Asset::len).sum::<u64>(), 288 * 1024 * 1024);
+        assert!(project.assets.values().all(|asset| asset.resident().is_none()));
+        project.stories.get_mut("main").unwrap()["title"] = json!("大工程已编辑");
+        project.save_to(&source.canonicalize().unwrap()).unwrap();
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+        let target = temporary.path().join("saved");
+        project.save_to(&target).unwrap();
+        fs::rename(&source, temporary.path().join("moved")).unwrap();
+        assert_eq!(project.assets["assets/8.bin"].read().unwrap()[0], 8);
+        let reopened = Project::open(&target).unwrap();
+        assert_eq!(reopened.stories["main"]["title"], "大工程已编辑");
+        assert!(reopened.assets.same_contents(&project.assets).unwrap());
+    }
+
+    #[test]
+    fn oversized_assets_and_foreign_save_as_target_fail_before_writing() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("original");
+        let mut project = Project::new();
+        project.save_to(&original).unwrap();
+        let original = original.canonicalize().unwrap();
+        let chapter = original.join("story/main.json");
+        let bytes = fs::read(&chapter).unwrap();
+        project.stories.get_mut("main").unwrap()["title"] = json!("未保存");
+        project.assets.insert("assets/large.bin".into(), vec![0; MAX_LOCAL_ASSET_FILE_BYTES as usize + 1]);
+        assert!(project.save_to(&original).is_err());
+        assert_eq!(fs::read(&chapter).unwrap(), bytes);
+        project.assets.clear();
+
+        let destination = root.path().join("foreign");
+        fs::create_dir_all(destination.join("assets")).unwrap();
+        fs::File::create(destination.join("assets/huge")).unwrap()
+            .set_len(MAX_LOCAL_ASSET_FILE_BYTES + 1).unwrap();
+        assert!(project.save_to(&destination).is_err());
+        assert!(!destination.join("manifest.json").exists());
+        assert!(!destination.join("story/main.json").exists());
+        assert_eq!(fs::read(chapter).unwrap(), bytes);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_file_rolls_back_an_earlier_document_replacement() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("a.json");
+        let second = directory.path().join("b.json");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+        // Allow the transaction to inspect and back up the file, but deny replacement.
+        let _lock = fs::OpenOptions::new().read(true).share_mode(1).open(&second).unwrap();
+        let writes = vec![
+            (first.clone(), FileContents::Document(b"new first".to_vec())),
+            (second.clone(), FileContents::Document(b"new second".to_vec())),
+        ];
+        assert!(write_confined_files(directory.path(), writes, &[]).is_err());
+        assert_eq!(fs::read(first).unwrap(), b"first");
+        assert_eq!(fs::read(second).unwrap(), b"second");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn local_project_opens_assets_directory_with_windows_case_insensitivity() {
+        let dir = tempfile::tempdir().unwrap();
+        Project::new().save_to(dir.path()).unwrap();
+        let assets = dir.path().join("Assets");
+        fs::create_dir(&assets).unwrap();
+        fs::write(assets.join("note.txt"), b"asset").unwrap();
+        if dir.path().join("assets").is_dir() {
+            let reopened = Project::open(dir.path()).unwrap();
+            assert_eq!(&*reopened.assets["assets/note.txt"].read().unwrap(), b"asset");
+        }
+    }
     #[cfg(windows)]
     fn long_windows_path(root: &Path, minimum_units: usize) -> PathBuf {
         use std::os::windows::ffi::OsStrExt;
@@ -588,7 +900,7 @@ mod tests {
         project.stories.get_mut("main").unwrap()["title"] = json!("恢复立绘替换");
         project.save_to(&target).unwrap();
         let reopened = Project::open(&target).unwrap();
-        assert_eq!(reopened.assets[name], b"replacement portrait");
+        assert_eq!(&*reopened.assets[name].read().unwrap(), b"replacement portrait");
         assert_eq!(reopened.stories["main"]["title"], "恢复立绘替换");
         assert_eq!(reopened.source, Some(target.canonicalize().unwrap()));
     }

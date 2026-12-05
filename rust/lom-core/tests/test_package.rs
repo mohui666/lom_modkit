@@ -468,7 +468,7 @@ fn released_1_4_14_packages_open_edit_export_and_reopen_without_rewriting_the_so
         );
         let old_entries = package::read_package(&old).unwrap();
         assert_eq!(
-            project.assets["assets/user/image/test.marker/pixel.png"],
+            &*project.assets["assets/user/image/test.marker/pixel.png"].read().unwrap(),
             b"authored resource"
         );
         let story = project.stories.get_mut("chapter1").unwrap();
@@ -491,13 +491,13 @@ fn released_1_4_14_packages_open_edit_export_and_reopen_without_rewriting_the_so
             .unwrap()["text"] = json!("修改后继续创作");
         let saved = dir.path().join("edited");
         project.save_to(&saved).unwrap();
-        let mut reopened = lom_core::project::Project::open(&saved).unwrap();
+        let reopened = lom_core::project::Project::open(&saved).unwrap();
         assert_eq!(reopened.stories, project.stories);
         let exported = dir.path().join("updated.lommod");
         reopened.export(&exported).unwrap();
         let updated = lom_core::project::Project::open(&exported).unwrap();
         assert_eq!(updated.stories, project.stories);
-        assert_eq!(updated.assets, project.assets);
+        assert!(updated.assets.same_contents(&project.assets).unwrap());
         let entries = package::read_package(&exported).unwrap();
         if case["name"] == "event_book" {
             let lua = std::str::from_utf8(&entries["lua/chapter1.lua"]).unwrap();
@@ -660,9 +660,39 @@ fn released_lua_helper_line_endings_keep_exact_story_ownership() {
     );
     let current = directory.path().join("current.lommod");
     package::pack_mod(directory.path(), Some(&current)).unwrap();
-    let mut entries = package::read_package(&current).unwrap();
+    assert_helper_line_endings(&current, include_str!("../data/parallel.lua"));
+}
+
+#[test]
+fn imported_duel_helper_line_endings_keep_exact_story_ownership() {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/vanilla-import.json")).unwrap();
+    let mut story = lom_core::vanilla_import::import(
+        fixture["source"].as_str().unwrap(),
+        "main",
+        "Duel continuation",
+        "DEMO",
+        &serde_json::from_value(fixture["translations"].clone()).unwrap(),
+    )
+    .unwrap();
+    let nodes = story["nodes"].as_array_mut().unwrap();
+    let next = nodes[1]["id"].clone();
+    nodes.insert(
+        1,
+        json!({"id":"duel","type":"combat","character":"brother3","win":next,"lose":next}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let current = dir.path().join("duel.lommod");
+    let mut project = lom_core::project::Project::new_vanilla_patch("DEMO").unwrap();
+    project.stories.insert("main".into(), story);
+    project.manifest["entry"] = json!("main");
+    project.export(&current).unwrap();
+    assert_helper_line_endings(&current, include_str!("../data/vanilla_duel.lua"));
+}
+
+fn assert_helper_line_endings(current: &Path, template: &str) {
+    let directory = tempfile::tempdir().unwrap();
+    let mut entries = package::read_package(current).unwrap();
     let lua = std::str::from_utf8(&entries["lua/main.lua"]).unwrap();
-    let template = include_str!("../data/parallel.lua");
     assert!(lua.contains(template));
     let alternate = if template.contains("\r\n") {
         template.replace("\r\n", "\n")

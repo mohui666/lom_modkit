@@ -63,9 +63,9 @@ impl ContentPanel {
                         self.files
                             .get(name)
                             .or_else(|| project.assets.get(&format!("{root}{name}")))
-                            .map(|bytes| (name.to_owned(), bytes.clone()))
+                            .map(|asset| Ok((name.to_owned(), asset.read()?.into_owned())))
                     })
-                    .collect::<BTreeMap<_, _>>()
+                    .collect::<anyhow::Result<BTreeMap<_, _>>>()
             };
             if ui
                 .button(crate::i18n::key("common.alignment.auto_all"))
@@ -73,7 +73,7 @@ impl ContentPanel {
             {
                 let images = files();
                 self.draft["portrait_reference"] = json!(reference);
-                let result = alignment::auto_align(&mut self.draft, &images)
+                let result = images.and_then(|images| alignment::auto_align(&mut self.draft, &images))
                     .map(|_| crate::i18n::key("common.alignment.auto_done"));
                 self.set_message(result);
             }
@@ -123,15 +123,15 @@ impl ContentPanel {
                 return;
             };
             self.alignment_textures.retain(|cache_key, _| {
-                cache_key == &format!("{root}{filename}:{}", current_bytes.len())
-                    || cache_key == &format!("{root}{refname}:{}", reference_bytes.len())
+                cache_key == &format!("{root}{filename}:{}", current_bytes.revision())
+                    || cache_key == &format!("{root}{refname}:{}", reference_bytes.revision())
             });
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .button(crate::i18n::key("common.alignment.bottom"))
                     .clicked()
                 {
-                    match alignment::visible_rect(&current_bytes, transform) {
+                    match current_bytes.read().and_then(|bytes| alignment::visible_rect(&bytes, transform)) {
                         Ok(bounds) => {
                             transform[1] += bounds[3] - 1080.0;
                             changed = true;
@@ -150,17 +150,14 @@ impl ContentPanel {
                     .on_disabled_hover_text(crate::i18n::key("common.alignment.official_hint"))
                     .clicked()
                 {
-                    match alignment::visible_rect(
-                        &reference_bytes,
-                        alignment::layout(&self.draft, &reference),
-                    ) {
-                        Ok(bounds) => {
-                            let image = image::load_from_memory(&reference_bytes)
-                                .expect("visible_rect decoded the image");
-                            let rect = alignment::image_rect(
-                                [image.width(), image.height()],
-                                alignment::layout(&self.draft, &reference),
-                            );
+                    let transform = alignment::layout(&self.draft, &reference);
+                    let geometry = reference_bytes.read().and_then(|bytes| {
+                        let bounds = alignment::visible_rect(&bytes, transform)?;
+                        let image = image::load_from_memory(&bytes)?;
+                        Ok((bounds, alignment::image_rect([image.width(), image.height()], transform)))
+                    });
+                    match geometry {
+                        Ok((bounds, rect)) => {
                             self.draft["mood_x"] =
                                 json!((((bounds[0] + bounds[2]) / 2.0 - rect[0])
                                     / (rect[2] - rect[0])
@@ -226,9 +223,9 @@ impl ContentPanel {
                 (&refname, &reference_bytes, true),
                 (&filename, &current_bytes, false),
             ] {
-                let cache_key = format!("{root}{name}:{}", bytes.len());
+                let cache_key = format!("{root}{name}:{}", bytes.revision());
                 if !self.alignment_textures.contains_key(&cache_key) {
-                    if let Ok(image) = image::load_from_memory(bytes) {
+                    if let Ok(image) = bytes.read().and_then(|data| Ok(image::load_from_memory(&data)?)) {
                         let size = [image.width(), image.height()];
                         let rgba = image.thumbnail(1024, 1024).to_rgba8();
                         let texture = ui.ctx().load_texture(

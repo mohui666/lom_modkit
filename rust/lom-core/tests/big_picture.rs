@@ -1,7 +1,7 @@
 use lom_core::{codegen, content_edit, package, project::Project, release, validate};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 fn refresh_integrity(entries: &mut package::Entries) {
     let record = String::from_utf8(entries["story-lua.sha256"].clone()).unwrap();
@@ -49,7 +49,7 @@ fn released_1518_picture_fades_open_edit_export_and_reject_other_lua() {
     edited.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, edited.stories);
-    assert_eq!(reopened.assets, edited.assets);
+    assert!(reopened.assets.same_contents(&edited.assets).unwrap());
     assert_eq!(reopened.manifest["min_host_version"], "1.5.19");
     let mut entries = package::read_package(&output).unwrap();
     assert!(String::from_utf8_lossy(&entries["lua/main.lua"])
@@ -174,9 +174,9 @@ fn released_158_big_picture_opens_then_edits_saves_exports_and_reopens() {
         .contains("fade_in"));
     project.stories.get_mut("main").unwrap()["nodes"][2]["fade_in"] = json!(0.5);
     let key = "assets/user/image/test.image/content.json";
-    let mut meta: serde_json::Value = serde_json::from_slice(&project.assets[key]).unwrap();
+    let mut meta: serde_json::Value = project.assets[key].json().unwrap();
     meta["name"] = json!("自定义大图");
-    content_edit::update(&mut project, key, &meta, &BTreeMap::new()).unwrap();
+    content_edit::update(&mut project, key, &meta, &Default::default()).unwrap();
     // Isolate the custom big picture reference: it must package/protect the image
     // independently of the old event node that was needed by the 1.5.8 fixture.
     project.stories.get_mut("main").unwrap()["nodes"]
@@ -193,7 +193,7 @@ fn released_158_big_picture_opens_then_edits_saves_exports_and_reopens() {
     edited.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, edited.stories);
-    assert_eq!(reopened.assets[key], edited.assets[key]);
+    assert!(reopened.assets[key].same_bytes(&edited.assets[key]).unwrap());
     assert_eq!(reopened.manifest["min_host_version"], "1.5.9");
     assert!(
         !release::run_preflight(&edited, release::Profile::Editing, "1.5.9")
