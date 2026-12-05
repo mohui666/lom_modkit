@@ -63,7 +63,7 @@ fn old_released_package_can_add_brightening_and_reopen_without_accepting_unrelat
     saved.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, saved.stories);
-    assert_eq!(reopened.assets, saved.assets);
+    assert!(reopened.assets.same_contents(&saved.assets).unwrap());
     assert_eq!(
         &reopened.stories["main"]["nodes"].as_array().unwrap()[2..],
         old["nodes"].as_array().unwrap()

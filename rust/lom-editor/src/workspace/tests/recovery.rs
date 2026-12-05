@@ -195,6 +195,52 @@ fn clearing_recovery_waits_until_the_active_recovery_write_has_finished() {
 }
 
 #[test]
+fn large_directory_autosave_and_recovery_keep_unchanged_assets() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    Project::new().save_to(&root).unwrap();
+    let assets = root.join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    for index in 0..5 {
+        std::fs::File::create(assets.join(format!("room-{index}.bin"))).unwrap()
+            .set_len(lom_core::project::MAX_LOCAL_ASSET_FILE_BYTES).unwrap();
+    }
+    let image = "assets/room-0.bin";
+    let stamp = |path: &Path| std::fs::metadata(path.join(image)).unwrap().modified().unwrap();
+    let original_stamp = stamp(&root);
+    let mut app = app();
+    app.install(Project::open(&root).unwrap());
+    app.recovery_dir = dir.path().join("recovery");
+    let mut checkpoint_stamp = None;
+    for text in ["恢复一", "恢复二"] {
+        app.project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!(text);
+        app.track();
+        app.last_recovery = Instant::now() - Duration::from_secs(31);
+        app.autosave();
+        finish_saves(&mut app);
+        let recovered = Project::open(&app.recovery_dir).unwrap();
+        assert_eq!(recovered.stories["main"]["nodes"][0]["text"], text);
+        assert_eq!(recovered.assets.len(), 5);
+        let current_stamp = stamp(&app.recovery_dir);
+        if let Some(before) = checkpoint_stamp {
+            assert_eq!(current_stamp, before);
+        }
+        checkpoint_stamp = Some(current_stamp);
+    }
+    app.auto_save_project = true;
+    app.auto_save_checkpoints = 0;
+    app.last_auto_save = Instant::now() - Duration::from_secs(301);
+    app.autosave();
+    finish_saves(&mut app);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(stamp(&root), original_stamp);
+    assert!(!app.dirty());
+    let reopened = Project::open(&root).unwrap();
+    assert_eq!(reopened.stories["main"]["nodes"][0]["text"], "恢复二");
+    assert_eq!(reopened.assets.len(), 5);
+}
+
+#[test]
 fn update_preparation_leaves_unsaved_work_for_the_final_install_decision() {
     let mut app = app();
     app.project.manifest["name"] = json!("下载期间仍可继续创作");
@@ -380,11 +426,11 @@ fn automatic_checkpoints_rotate_restore_and_clear_only_the_current_project() {
     let items = checkpoints::list(&base, &source).unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(
-        Project::open(&items[0].path).unwrap().assets[asset],
+        &*Project::open(&items[0].path).unwrap().assets[asset].read().unwrap(),
         vec![3]
     );
     assert_eq!(
-        Project::open(&items[1].path).unwrap().assets[asset],
+        &*Project::open(&items[1].path).unwrap().assets[asset].read().unwrap(),
         vec![2]
     );
 
@@ -401,15 +447,15 @@ fn automatic_checkpoints_rotate_restore_and_clear_only_the_current_project() {
     editor.restore_checkpoint(&items[1].path);
     assert_eq!(editor.project.source, source_before);
     assert_eq!(editor.story()["nodes"][0]["text"], "版本 2");
-    assert_eq!(editor.project.assets[asset], vec![2]);
+    assert_eq!(&*editor.project.assets[asset].read().unwrap(), vec![2]);
     assert!(editor.dirty());
-    assert_eq!(Project::open(&source).unwrap().assets[asset], vec![3]);
+    assert_eq!(&*Project::open(&source).unwrap().assets[asset].read().unwrap(), vec![3]);
     editor.undo();
     assert_eq!(editor.story()["nodes"][0]["text"], "版本 3");
     editor.redo();
     assert!(editor.save_at(&source, false));
     finish_saves(&mut editor);
-    assert_eq!(Project::open(&source).unwrap().assets[asset], vec![2]);
+    assert_eq!(&*Project::open(&source).unwrap().assets[asset].read().unwrap(), vec![2]);
     assert_eq!(checkpoints::list(&base, &source).unwrap().len(), 2);
 
     let mut another = Project::new();
@@ -424,9 +470,10 @@ fn automatic_checkpoints_rotate_restore_and_clear_only_the_current_project() {
     finish_saves(&mut editor);
     assert!(checkpoints::list(&base, &source).unwrap().is_empty());
     assert_eq!(checkpoints::list(&base, &other).unwrap().len(), 1);
-    assert_eq!(Project::open(&source).unwrap().assets[asset], vec![2]);
+    assert_eq!(&*Project::open(&source).unwrap().assets[asset].read().unwrap(), vec![2]);
     assert!(manual.is_file());
     assert!(recovery.is_file());
+    assert_eq!(&*copy.project.assets[asset].read().unwrap(), vec![2]);
 }
 
 #[test]
@@ -558,7 +605,7 @@ fn recovery_removes_deleted_owned_assets_without_removing_unknown_files() {
     app.last_recovery = Instant::now() - Duration::from_secs(31);
     app.autosave();
     finish_saves(&mut app);
-    assert_eq!(app.recovery_assets, owned);
+    assert!(app.recovery_assets.keys().eq(owned.iter()));
     let unknown = app.recovery_dir.join("assets/unknown.bin");
     std::fs::write(&unknown, b"unowned data").unwrap();
     lom_core::content_edit::remove(&mut app.project, &app.asset_selection).unwrap();
@@ -642,7 +689,7 @@ fn recovery_refreshes_after_cancelling_a_material_draft_in_a_clean_project() {
     finish_saves(&mut app);
     assert!(!app.dirty());
     let key = app.asset_selection.clone();
-    let mut draft: Value = serde_json::from_slice(&app.project.assets[&key]).unwrap();
+    let mut draft: Value = app.project.assets[&key].json().unwrap();
     let original = draft["name"].clone();
     draft["name"] = json!("已取消的素材输入");
     app.content_panel =
@@ -651,7 +698,7 @@ fn recovery_refreshes_after_cancelling_a_material_draft_in_a_clean_project() {
     app.autosave();
     finish_saves(&mut app);
     let restored = Project::open(&app.recovery_dir).unwrap();
-    let meta: Value = serde_json::from_slice(&restored.assets[&key]).unwrap();
+    let meta: Value = restored.assets[&key].json().unwrap();
     assert_eq!(meta["name"], "已取消的素材输入");
 
     app.content_panel.reset();
@@ -660,7 +707,7 @@ fn recovery_refreshes_after_cancelling_a_material_draft_in_a_clean_project() {
     app.autosave();
     finish_saves(&mut app);
     let restored = Project::open(&app.recovery_dir).unwrap();
-    let meta: Value = serde_json::from_slice(&restored.assets[&key]).unwrap();
+    let meta: Value = restored.assets[&key].json().unwrap();
     assert_eq!(meta["name"], original);
     assert!(!app.recovery_needs_refresh());
 }
@@ -691,7 +738,7 @@ fn save_and_recovery_capture_same_count_asset_renames_without_a_ui_dirty_flag() 
         assert!(app.error.is_none(), "{:?}", app.error);
 
         let key = app.asset_selection.clone();
-        let mut meta: Value = serde_json::from_slice(&app.project.assets[&key]).unwrap();
+        let mut meta: Value = app.project.assets[&key].json().unwrap();
         let prefix = key.strip_suffix("content.json").unwrap();
         let old = format!("{prefix}{}", meta["files"]["main"].as_str().unwrap());
         let new = format!("{prefix}renamed.png");
@@ -718,7 +765,7 @@ fn save_and_recovery_capture_same_count_asset_renames_without_a_ui_dirty_flag() 
         assert!(restored.assets.contains_key(&new));
         assert!(!restored.assets.contains_key(&old));
         assert!(!target.join(old).exists());
-        let meta: Value = serde_json::from_slice(&restored.assets[&key]).unwrap();
+        let meta: Value = restored.assets[&key].json().unwrap();
         assert_eq!(meta["files"]["main"], "renamed.png");
     }
 }
@@ -735,7 +782,7 @@ fn recovery_includes_valid_pending_content_without_changing_live_input() {
     app.track();
     let before = snapshot(&app.project);
     let mut draft: Value =
-        serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+        app.project.assets[&app.asset_selection].json().unwrap();
     draft["name"] = json!("new title ");
     app.content_panel = crate::content_panel::ContentPanel::pending_fixture(
         &app.project,
@@ -746,7 +793,7 @@ fn recovery_includes_valid_pending_content_without_changing_live_input() {
     app.autosave();
     finish_saves(&mut app);
     let restored = Project::open(&app.recovery_dir).unwrap();
-    let meta: Value = serde_json::from_slice(&restored.assets[&app.asset_selection]).unwrap();
+    let meta: Value = restored.assets[&app.asset_selection].json().unwrap();
     assert_eq!(meta["name"], "new title");
     assert!(snapshot(&app.project) == before);
     assert!(app.content_panel.has_pending());
@@ -920,12 +967,14 @@ fn windows_recovery_restores_chapters_assets_and_original_source_after_exit() {
     let image = dir.path().join("恢复 素材.png");
     std::fs::write(&image, b"image fixture").unwrap();
     let mut writer = app();
+    writer.project.assets.insert("assets/restore.bin".into(), vec![1]);
     writer.project.save_to(&original).unwrap();
     writer.saved = snapshot(&writer.project);
     writer.recovery_dir = dir.path().join(format!("{pid}-{stamp}"));
     writer.begin_chapter(false);
     writer.chapter_dialog.as_mut().unwrap().name = "未保存章节".into();
     writer.commit_chapter().unwrap();
+    writer.project.assets.insert("assets/restore.bin".into(), vec![2]);
     writer
         .import_assets(vec![image], "test.recovered", "恢复素材", 0)
         .unwrap();
@@ -940,14 +989,20 @@ fn windows_recovery_restores_chapters_assets_and_original_source_after_exit() {
     restored.recover(&writer.recovery_dir);
     assert!(restored.error.is_none(), "{:?}", restored.error);
     assert_eq!(restored.project.stories, writer.project.stories);
-    assert_eq!(restored.project.assets, writer.project.assets);
+    assert!(restored.project.assets.same_contents(&writer.project.assets).unwrap());
     assert_eq!(restored.project.source, writer.project.source);
     assert_eq!(restored.project.paths, writer.project.paths);
     assert_eq!(restored.current, writer.current);
     assert!(restored.dirty());
     let unchanged = Project::open(&original).unwrap();
     assert_eq!(unchanged.stories.len(), 1);
-    assert!(unchanged.assets.is_empty());
+    assert_eq!(&*unchanged.assets["assets/restore.bin"].read().unwrap(), b"\x01");
+    assert!(restored.save_at(&original, false));
+    finish_saves(&mut restored);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    let reopened = Project::open(&original).unwrap();
+    assert_eq!(reopened.stories, writer.project.stories);
+    assert!(reopened.assets.same_contents(&writer.project.assets).unwrap());
 
     let active = dir.path().join(format!("{}-{stamp}", std::process::id()));
     std::fs::create_dir(&active).unwrap();

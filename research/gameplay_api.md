@@ -572,7 +572,9 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 
 ## 2026-12-01 决斗第三人和原版支援
 
-本机 `CombatDialogItem.Action(CombatManager)` 将双方第三人的对白交给 `CombatManager.FriendSay(string,string,Sprite)` 和 `EnemySay(string,string,Sprite)`。两者调用各自的 `CombatDialogUI.Say`，等待 `WaitNextInput()` 后隐藏对白框。Host 复用这两个入口，官方人物姓名使用 `StoryCharacterData.NameKey` 确认的 `Character/<ID>`，头像地址来自现版角色配置的 `PortraitResourceList`。
+本机 `CombatDialogItem.Action(CombatManager)` 将双方第三人的对白交给 `CombatManager.FriendSay(string,string,Sprite)` 和 `EnemySay(string,string,Sprite)`。两者调用各自的 `CombatDialogUI.Say`，等待 `WaitNextInput()` 后隐藏对白框。Host 复用这两个入口，官方人物姓名使用 `StoryCharacterData.NameKey` 确认的 `Character/<ID>`。
+
+原版决斗头像来自已加载的 `CombatEventActionDialog._dialogs`。对白项的 `_characterKey.Value` 是人物 ID，`_characterImage` 是原版作者为该对白指定的 Sprite。Host 在一次决斗中复用能按人物 ID 唯一确定的第三人头像。有多个原版头像或没有可确定的头像时，沿用 `PortraitResourceList` 的默认立绘。原版对白项和 Sprite 均为只读引用。
 
 `CombatStateEffectDatabase.GetByKey(string)` 读取当前决斗使用的效果，`CombatStateEffectScriptable.StateType` 为 `Support` 时才作为原版支援处理。编辑器目录来源为安装游戏中该数据库的 196 个唯一支援键。Host 调用 `CombatActionController.AddStateEffect(string,int)` 使用原版效果、图标和触发逻辑。
 

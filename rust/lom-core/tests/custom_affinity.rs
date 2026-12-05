@@ -36,9 +36,7 @@ fn affinity_only_reference_packages_avatar_biography_and_requires_current_host()
     project.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.manifest["min_host_version"], "1.5.10");
-    let metadata: Value = serde_json::from_slice(
-        &reopened.assets["assets/user/character/demo.biography/content.json"],
-    )
+    let metadata: Value = reopened.assets["assets/user/character/demo.biography/content.json"].json()
     .unwrap();
     assert_eq!(metadata["avatar"], "avatar.png");
     assert_eq!(metadata["initial_affinity"], 25);
@@ -68,7 +66,7 @@ fn story_affinity_packages_the_character_extension_avatar_without_a_stage_refere
     let mut project = Project::new();
     add_character(&mut project);
     let key = "assets/user/character/demo.biography/content.json";
-    let mut metadata: Value = serde_json::from_slice(&project.assets[key]).unwrap();
+    let mut metadata: Value = project.assets[key].json().unwrap();
     metadata["extends"] = json!("special830");
     metadata.as_object_mut().unwrap().remove("biography");
     project
@@ -94,11 +92,11 @@ fn story_affinity_packages_the_character_extension_avatar_without_a_stage_refere
     let package = folder.path().join("affinity.lommod");
     saved.export(&package).unwrap();
     let reopened = Project::open(&package).unwrap();
-    let metadata: Value = serde_json::from_slice(&reopened.assets[key]).unwrap();
+    let metadata: Value = reopened.assets[key].json().unwrap();
     assert_eq!(metadata["extends"], "special830");
     assert_eq!(metadata["avatar"], "avatar.png");
     let avatar = "assets/user/character/demo.biography/avatar.png";
-    assert_eq!(reopened.assets[avatar], saved.assets[avatar]);
+    assert!(reopened.assets[avatar].same_bytes(&saved.assets[avatar]).unwrap());
     assert_eq!(reopened.manifest["min_host_version"], "1.6.9");
 }
 
@@ -152,7 +150,7 @@ fn status_biography_without_a_stage_reference_is_packaged_and_preserved() {
     project.export(&package).unwrap();
     let mut reopened = Project::open(&package).unwrap();
     let key = "assets/user/character/demo.biography/content.json";
-    let mut metadata: Value = serde_json::from_slice(&reopened.assets[key]).unwrap();
+    let mut metadata: Value = reopened.assets[key].json().unwrap();
     assert_eq!(
         metadata["biography"],
         "状态页独立传记，随当前好感等级一起显示。"
@@ -167,7 +165,7 @@ fn status_biography_without_a_stage_reference_is_packaged_and_preserved() {
     let exported = folder.path().join("edited.lommod");
     saved.export(&exported).unwrap();
     let final_project = Project::open(&exported).unwrap();
-    let final_metadata: Value = serde_json::from_slice(&final_project.assets[key]).unwrap();
+    let final_metadata: Value = final_project.assets[key].json().unwrap();
     assert_eq!(final_metadata["biography"], metadata["biography"]);
     assert_eq!(
         final_metadata["intro"]["text"],

@@ -336,8 +336,7 @@ fn project_items(project: &Project) -> Result<Vec<Item>> {
         .iter()
         .filter(|(key, _)| key.ends_with("/content.json"))
     {
-        let meta: Value =
-            serde_json::from_slice(bytes).with_context(|| format!("素材描述无效：{key}"))?;
+        let meta = bytes.json().with_context(|| format!("素材描述无效：{key}"))?;
         let Some(id) = meta["id"].as_str() else {
             continue;
         };
@@ -513,7 +512,7 @@ fn image_details(
         cached["measured"].clone()
     } else {
         let data = if let Some(bytes) = bytes {
-            bytes.clone()
+            bytes.read()?.into_owned()
         } else {
             std::fs::read(&source)?
         };

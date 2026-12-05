@@ -2525,6 +2525,13 @@
           "inherit_dialog": true
         },
         {
+          "id": "inserted_duel",
+          "type": "combat",
+          "character": "brother3",
+          "win": "segment1_0",
+          "lose": "segment1_0"
+        },
+        {
           "id": "segment1_0",
           "type": "say",
           "mode": "narrative",

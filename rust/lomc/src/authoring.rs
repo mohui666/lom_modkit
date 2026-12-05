@@ -2,7 +2,7 @@
 use anyhow::{ensure, Context, Result};
 use lom_core::{load_json, project::Project, stable_json, validate};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 pub fn schema(section: &str) -> Result<Value> {
     Ok(match section {
@@ -289,7 +289,7 @@ pub fn build(request: &Path, output: &Path) -> Result<Value> {
             );
             project.assets.insert(
                 name.clone(),
-                fs::read(&file).with_context(|| format!("读取资源失败：{}", file.display()))?,
+                lom_core::project::Asset::from_file(name, &file)?,
             );
         }
     }
@@ -309,16 +309,20 @@ pub fn build(request: &Path, output: &Path) -> Result<Value> {
     if issues.iter().any(|i| i.severity == "error") {
         return Ok(json!({"ok":false,"issues":issues}));
     }
-    // Exercise the real compiler, resource collector and package reader before
-    // touching the requested output. A JSON/schema check alone is insufficient.
-    let verification = lom_core::workdir::create()?;
-    let package = project.export(&verification.path().join("check.lommod"))?;
-    Project::open(&package).context("生成结果未通过编辑器包读取检查")?;
+    // Validate the exact local sources without applying distribution budgets.
+    for (id, story) in &project.stories {
+        lom_core::codegen::compile_story_with_assets(
+            story,
+            Some(&project.manifest),
+            Some(&format!("story/{id}.json")),
+            &project.assets,
+        ).with_context(|| format!("无法编译章节 {id}"))?;
+    }
     // Save uses the same file ownership and confined-path checks as the editor.
     project.save_to(output)?;
     Project::open(output).context("生成结果未通过编辑器工程读取检查")?;
     Ok(
         json!({"ok":true,"output":output,"chapters":project.stories.len(),"issues":issues,
-        "checks":["preflight","compile","package_reopen","project_reopen"]}),
+        "checks":["preflight","compile","project_reopen"]}),
     )
 }

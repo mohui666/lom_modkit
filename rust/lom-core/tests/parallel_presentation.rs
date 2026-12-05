@@ -390,12 +390,12 @@ fn released_package_edit_roundtrip(name: &str) {
     project.save_to(&folder).unwrap();
     let saved = Project::open(&folder).unwrap();
     assert_eq!(saved.stories, project.stories);
-    assert_eq!(saved.assets, old_assets);
+    assert!(saved.assets.same_contents(&old_assets).unwrap());
     let exported = directory.path().join("edited.lommod");
     saved.export(&exported).unwrap();
     let restored = Project::open(&exported).unwrap();
     assert_eq!(restored.stories, saved.stories);
-    assert_eq!(restored.assets, old_assets);
+    assert!(restored.assets.same_contents(&old_assets).unwrap());
     assert_eq!(restored.manifest["min_host_version"], "1.5.15");
     assert_eq!(
         (
@@ -462,7 +462,7 @@ fn released_1514_package_can_add_portraits_with_independent_dimming_and_reopen()
     saved.export(&exported).unwrap();
     let restored = Project::open(&exported).unwrap();
     assert_eq!(restored.stories, saved.stories);
-    assert_eq!(restored.assets, old_assets);
+    assert!(restored.assets.same_contents(&old_assets).unwrap());
     assert_eq!(
         restored.manifest["min_host_version"],
         project.manifest["min_host_version"]
@@ -505,12 +505,12 @@ fn released_1514_package_can_add_beautified_parallel_arrival_save_export_and_reo
     project.save_to(&folder).unwrap();
     let saved = Project::open(&folder).unwrap();
     assert_eq!(saved.stories, project.stories);
-    assert_eq!(saved.assets, old_assets);
+    assert!(saved.assets.same_contents(&old_assets).unwrap());
     let exported = directory.path().join("edited.lommod");
     saved.export(&exported).unwrap();
     let restored = Project::open(&exported).unwrap();
     assert_eq!(restored.stories, project.stories);
-    assert_eq!(restored.assets, old_assets);
+    assert!(restored.assets.same_contents(&old_assets).unwrap());
     assert_eq!(
         &restored.stories["main"]["nodes"].as_array().unwrap()[1..],
         old_story["nodes"].as_array().unwrap()

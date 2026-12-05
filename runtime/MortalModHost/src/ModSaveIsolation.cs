@@ -148,6 +148,16 @@ namespace MortalModHost
     [HarmonyPatch(typeof(SaveSystem), "LoadGameData", new Type[] { })]
     internal static class ClearModCampaignAfterOfficialLoadPatch
     {
+        private static void Prefix() { CancelTransientDuelOnLoad(); }
+
+        internal static void CancelTransientDuelOnLoad()
+        {
+            if (GameplaySession.TransientContinuation == null) return;
+            GameplaySceneTransition.Reset();
+            CombatPlayerStatSession.Restore();
+            GameplaySession.Reset();
+        }
+
         private static void Postfix(SaveSystem __instance)
         {
             ModSaveIsolation.ClearAfterOfficialLoad(__instance);
@@ -157,6 +167,8 @@ namespace MortalModHost
     [HarmonyPatch(typeof(SaveSystem), "AutoLoadGameData", new Type[] { typeof(string) })]
     internal static class ClearModCampaignAfterOfficialAutoLoadPatch
     {
+        private static void Prefix() { ClearModCampaignAfterOfficialLoadPatch.CancelTransientDuelOnLoad(); }
+
         private static void Postfix(SaveSystem __instance, string slot)
         {
             if (__instance == null || ModSaveSlotPolicy.IsModSlot(__instance.CurrentSlot)
@@ -178,6 +190,7 @@ namespace MortalModHost
     {
         private static bool Prefix(SaveSystem __instance)
         {
+            if (GameplaySession.TransientContinuation != null) return false;
             try { return !ModSaveIsolation.TrySaveIsolatedAuto(__instance, "auto"); }
             catch (Exception ex)
             {
@@ -192,6 +205,7 @@ namespace MortalModHost
     {
         private static bool Prefix(SaveSystem __instance)
         {
+            if (GameplaySession.TransientContinuation != null) return false;
             try { return !ModSaveIsolation.TrySaveIsolatedAuto(__instance, "auto_free"); }
             catch (Exception ex)
             {
@@ -206,6 +220,7 @@ namespace MortalModHost
     {
         private static bool Prefix(SaveSystem __instance)
         {
+            if (GameplaySession.TransientContinuation != null) return false;
             try { return !ModSaveIsolation.TrySaveIsolatedAuto(__instance, "auto_battle"); }
             catch (Exception ex)
             {

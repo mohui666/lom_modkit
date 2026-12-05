@@ -217,13 +217,21 @@ namespace MortalModHost
                 typeof(SaveSystem), nameof(SaveSystem.SaveGameData), new Type[] { typeof(string) });
         }
 
-        private static void Prefix(out bool __state)
+        private static bool Prefix(out bool __state)
         {
+            __state = false;
+            if (GameplaySession.TransientContinuation != null)
+            {
+                PersistentModState.Log?.LogWarning("原版整章决斗期间暂停存档，返回剧情后可继续保存。");
+                return false;
+            }
             __state = CombatPlayerStatSession.SuspendForSave();
+            return true;
         }
 
-        private static void Postfix(SaveSystem __instance, string slot)
+        private static void Postfix(SaveSystem __instance, string slot, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 PersistentModState.FlushToSlot(slot);
@@ -315,8 +323,11 @@ namespace MortalModHost
                 new Type[] { typeof(string) });
         }
 
-        private static void Postfix(SaveSystem __instance, string slot)
+        private static bool Prefix() { return GameplaySession.TransientContinuation == null; }
+
+        private static void Postfix(SaveSystem __instance, string slot, bool __runOriginal)
         {
+            if (!__runOriginal) return;
             try
             {
                 PersistentModState.FlushToSlot(slot);

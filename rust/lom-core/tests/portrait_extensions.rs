@@ -32,7 +32,7 @@ fn portrait_calibration_survives_save_export_and_reopen_and_requires_the_new_hos
     let mut project = project();
     project.stories.get_mut("main").unwrap()["story_schema"] = json!(2);
     let key = "assets/user/character/demo.xia/content.json";
-    let mut metadata: Value = serde_json::from_slice(&project.assets[key]).unwrap();
+    let mut metadata: Value = project.assets[key].json().unwrap();
     metadata["portrait_reference"] = json!("tired");
     metadata["portrait_layouts"] =
         json!({"tired":{"x":-24.5,"y":-80,"scale":85.5},"sleep":{"x":3,"y":-90,"scale":100}});
@@ -43,13 +43,13 @@ fn portrait_calibration_survives_save_export_and_reopen_and_requires_the_new_hos
     let package = root.path().join("calibrated.lommod");
     saved.export(&package).unwrap();
     let loaded = Project::open(&package).unwrap();
-    let actual: Value = serde_json::from_slice(&loaded.assets[key]).unwrap();
+    let actual: Value = loaded.assets[key].json().unwrap();
     assert_eq!(actual["portrait_layouts"]["tired"]["x"], -24.5);
     assert_eq!(actual["portrait_reference"], "tired");
     assert_eq!(loaded.manifest["min_host_version"], "1.4.6");
     for (name, bytes) in &project.assets {
         if name.ends_with(".png") {
-            assert_eq!(&loaded.assets[name], bytes);
+            assert!(loaded.assets[name].same_bytes(bytes).unwrap(), "{name}");
         }
     }
 }
@@ -88,7 +88,7 @@ fn added_expressions_compile_travel_with_the_package_and_preserve_official_ones(
         "special825"
     );
     assert!(!String::from_utf8(
-        loaded.assets["assets/user/character/demo.xia/content.json"].clone()
+        loaded.assets["assets/user/character/demo.xia/content.json"].read().unwrap().into_owned()
     )
     .unwrap()
     .contains("normal"));
@@ -109,7 +109,7 @@ fn extensions_do_not_relax_validation_for_other_people_or_undefined_expressions(
         content_edit::remove(&mut project, "assets/user/character/demo.xia/content.json").is_err()
     );
     let mut duplicate: Value =
-        serde_json::from_slice(&project.assets["assets/user/character/demo.xia/content.json"])
+        project.assets["assets/user/character/demo.xia/content.json"].json()
             .unwrap();
     duplicate["id"] = json!("demo.duplicate");
     project.assets.insert(
@@ -131,7 +131,7 @@ fn released_164_override_can_be_removed_without_editing_the_story() {
     let key = "assets/user/character/demo.player_extra/content.json";
     let mut project = Project::open(&fixture).unwrap();
     let original = project.clone();
-    let meta: Value = serde_json::from_slice(&project.assets[key]).unwrap();
+    let meta: Value = project.assets[key].json().unwrap();
     assert_eq!(meta["files"]["main"], meta["portraits"]["normal"]);
 
     let refs = content_edit::story_references(&project, &meta);
@@ -171,7 +171,7 @@ fn released_164_override_can_be_removed_without_editing_the_story() {
 
     content_edit::remove_extension_portrait(&mut project, key, "normal").unwrap();
     assert_eq!(project.stories, original.stories);
-    let restored: Value = serde_json::from_slice(&project.assets[key]).unwrap();
+    let restored: Value = project.assets[key].json().unwrap();
     assert_eq!(restored["portraits"], json!({"tired":"tired.png"}));
     assert_eq!(restored["files"]["main"], "tired.png");
     assert!(restored.get("portrait_reference").is_none());
@@ -193,7 +193,7 @@ fn released_164_override_can_be_removed_without_editing_the_story() {
     saved.export(&output).unwrap();
     let result = Project::open(&output).unwrap();
     assert_eq!(result.stories, original.stories);
-    assert_eq!(result.assets, saved.assets);
+    assert!(result.assets.same_contents(&saved.assets).unwrap());
     assert_eq!(
         package::inspect_package(&output).unwrap()["source_lua_match"],
         true
@@ -204,9 +204,7 @@ fn released_164_override_can_be_removed_without_editing_the_story() {
 #[test]
 fn scales_preserve_small_large_and_fractional_values_and_reject_invalid_input() {
     for scale in [0.01, 25.5, 280.5, 2500.0] {
-        let mut meta: Value = serde_json::from_slice(
-            &project().assets["assets/user/character/demo.xia/content.json"],
-        )
+        let mut meta: Value = project().assets["assets/user/character/demo.xia/content.json"].json()
         .unwrap();
         meta["scale"] = json!(scale);
         let normalized = content::normalize_content_metadata(&meta).unwrap();

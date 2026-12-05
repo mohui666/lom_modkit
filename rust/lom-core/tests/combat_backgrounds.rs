@@ -163,7 +163,7 @@ fn released_combat_and_battle_nodes_round_trip_with_per_fight_music() {
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.manifest["min_host_version"], "1.6.8");
     assert_eq!(reopened.stories, edited.stories);
-    assert_eq!(reopened.assets, edited.assets);
+    assert!(reopened.assets.same_contents(&edited.assets).unwrap());
     let mut entries = package::read_package(&output).unwrap();
     for (chapter, _, music) in selections {
         let lua = std::str::from_utf8(&entries[&format!("lua/{chapter}.lua")]).unwrap();

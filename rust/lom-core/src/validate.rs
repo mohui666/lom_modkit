@@ -33,7 +33,7 @@ pub fn editor_data() -> &'static Value {
         data
     })
 }
-fn extend_portrait_catalog(extensions: &BTreeMap<String, (String, Value)>) -> Value {
+pub(crate) fn extend_portrait_catalog(extensions: &BTreeMap<String, (String, Value)>) -> Value {
     let mut catalog = editor_data().clone();
     for (target, (_, meta)) in extensions {
         if let Some(character) = catalog["characters"]
@@ -52,7 +52,7 @@ fn extend_portrait_catalog(extensions: &BTreeMap<String, (String, Value)>) -> Va
     }
     catalog
 }
-pub fn catalog_with_assets(assets: &BTreeMap<String, Vec<u8>>) -> Result<Value> {
+pub fn catalog_with_assets(assets: &crate::project::Assets) -> Result<Value> {
     Ok(extend_portrait_catalog(
         &crate::content::character_extensions(assets)?,
     ))
@@ -1906,16 +1906,11 @@ pub fn validate_story_with_catalog(story: &Value, catalog: &Value) -> Result<Vec
 // Only package verification reproduces the released empty-effect-name rule.
 pub(crate) fn validate_story_before_1_4_17(
     story: &Value,
-    root: Option<&std::path::Path>,
+    catalog: &Value,
 ) -> Result<Vec<String>> {
-    let extensions = root
-        .map(crate::content::character_extensions_at)
-        .transpose()?
-        .unwrap_or_default();
-    let catalog = extend_portrait_catalog(&extensions);
-    story_inner(story, &catalog, false)
+    story_inner(story, catalog, false)
         .map_err(|error| anyhow::anyhow!("story.json: {error:#}"))?;
-    Ok(collect_warnings(story, &catalog))
+    Ok(collect_warnings(story, catalog))
 }
 fn story_inner(story: &Value, catalog: &Value, check_effect_names: bool) -> Result<()> {
     object(story, "顶层必须是 JSON 对象")?;

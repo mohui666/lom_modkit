@@ -84,10 +84,10 @@ fn standalone_story_save_persists_asset_changes_at_the_original_root() {
         p.save_to(&file).unwrap();
         let reloaded = Project::open(&file).unwrap();
         assert_eq!(
-            reloaded.assets["assets/user/image/test.picture/main.png"],
+            &*reloaded.assets["assets/user/image/test.picture/main.png"].read().unwrap(),
             b"changed"
         );
-        assert_eq!(reloaded.assets["assets/new.png"], b"new");
+        assert_eq!(&*reloaded.assets["assets/new.png"].read().unwrap(), b"new");
         assert_eq!(reloaded.stories["main"]["title"], "保存后的章节");
     }
 }

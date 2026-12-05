@@ -234,7 +234,7 @@ pub fn merge(destination: &mut Project, incoming: &Project) -> Result<MergeRepor
     }
     for (path, bytes) in &incoming.assets {
         if path.starts_with("assets/user/") && path.ends_with("/content.json") {
-            let meta: Value = serde_json::from_slice(bytes).with_context(|| path.clone())?;
+            let meta: Value = serde_json::from_slice(&bytes.read()?).with_context(|| path.clone())?;
             let id = text(&meta, "id");
             if existing_ids.contains(&id.to_ascii_lowercase()) {
                 let (namespace, name) = id.split_once('.').context("素材 ID 缺少命名空间")?;
@@ -299,23 +299,25 @@ pub fn merge(destination: &mut Project, incoming: &Project) -> Result<MergeRepor
             .insert(new_id.clone(), format!("{new_id}.json").into());
         merged.stories.insert(new_id.clone(), story);
     }
+    let mut asset_names: BTreeSet<_> = merged.assets.keys().map(|path| path.to_lowercase()).collect();
+    let planned = incoming.assets.iter().map(|(path, bytes)| (assets[path].as_str(), bytes.len()));
+    crate::project::check_local_asset_sizes(
+        merged.assets.iter().map(|(path, bytes)| (path.as_str(), bytes.len())).chain(planned),
+    )?;
     for (path, bytes) in &incoming.assets {
         let bytes = if path.ends_with("/content.json") {
-            let mut meta: Value = serde_json::from_slice(bytes)?;
+            let mut meta: Value = serde_json::from_slice(&bytes.read()?)?;
             if let Some(id) = content_ids.get(text(&meta, "id")) {
                 meta["id"] = json!(id);
             }
             rewrite(&mut meta, &chapter_map, &assets, &prefix, &flags)?;
-            stable_json(&meta)?
+            crate::project::Asset::from(stable_json(&meta)?)
         } else {
-            bytes.clone()
+            bytes.detached()?
         };
         let target = &assets[path];
         ensure!(
-            !merged
-                .assets
-                .keys()
-                .any(|key| key.eq_ignore_ascii_case(target)),
+            asset_names.insert(target.to_lowercase()),
             "素材路径冲突：{target}"
         );
         merged.assets.insert(target.clone(), bytes);

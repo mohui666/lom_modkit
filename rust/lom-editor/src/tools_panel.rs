@@ -2201,7 +2201,7 @@ fn copy_content_to_project(
     let record = content_library::get_content(root, id)?;
     for (path, bytes) in &project.assets {
         if path.ends_with("/content.json") {
-            let existing: Value = serde_json::from_slice(bytes)?;
+            let existing = bytes.json()?;
             anyhow::ensure!(
                 existing["id"] != id || existing["type"] == record.content_type,
                 "当前项目已有不同类型的同 ID 内容：{id}"
@@ -2210,23 +2210,29 @@ fn copy_content_to_project(
     }
     let files = lom_core::content::listed_content_files(&record.metadata);
     let prefix = lom_core::content::package_content_dir(&record.content_type, id)?;
-    let mut additions = std::collections::BTreeMap::new();
+    let mut additions = lom_core::project::Assets::new();
     additions.insert(
         format!("{prefix}/content.json"),
         lom_core::stable_json(&record.metadata)?,
     );
     for file in files {
         let path = record.folder.join(&file);
-        lom_core::package::resolve_confined_file(&record.folder, &path)?;
-        additions.insert(format!("{prefix}/{file}"), std::fs::read(path)?);
+        let path = lom_core::package::resolve_confined_file(&record.folder, &path)?;
+        let name = format!("{prefix}/{file}");
+        let asset = lom_core::project::Asset::from_file(&name, &path)?;
+        lom_core::content::check_media_size(&record.content_type, &name, asset.len())?;
+        additions.insert(name, asset);
     }
-    for (name, bytes) in &additions {
-        anyhow::ensure!(
-            project.assets.get(name).is_none_or(|old| old == bytes),
-            "项目已有不同内容：{name}"
-        );
+    let mut merged = project.assets.clone();
+    for (name, asset) in &additions {
+        if let Some(old) = project.assets.get(name) {
+            anyhow::ensure!(old.same_bytes(asset)?, "项目已有不同内容：{name}");
+        } else {
+            merged.insert(name.clone(), asset.detached()?);
+        }
     }
-    project.assets.extend(additions);
+    lom_core::project::check_local_asset_sizes(merged.iter().map(|(name, asset)| (name.as_str(), asset.len())))?;
+    project.assets = merged;
     Ok(json!({"added":id,"type":record.content_type}))
 }
 fn inspect_package(path: &std::path::Path) -> anyhow::Result<Value> {

@@ -885,7 +885,7 @@ impl App {
             .iter()
             .filter(|(path, _)| path.ends_with("/content.json"))
         {
-            let Ok(meta) = serde_json::from_slice::<Value>(bytes) else {
+            let Ok(meta) = bytes.json() else {
                 continue;
             };
             let id = meta["id"].as_str().unwrap_or(path);

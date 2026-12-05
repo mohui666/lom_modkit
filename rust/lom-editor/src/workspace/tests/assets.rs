@@ -7,9 +7,9 @@ fn opening_a_released_portrait_override_repairs_it_and_preserves_explicit_overri
     let original_bytes = std::fs::read(&fixture).unwrap();
     let original = Project::open(&fixture).unwrap();
     let key = "assets/user/character/demo.player_extra/content.json";
-    let meta: Value = serde_json::from_slice(&original.assets[key]).unwrap();
+    let meta: Value = original.assets[key].json().unwrap();
     let mut app = App::from_context(&egui::Context::default(), Some(fixture.clone()), None);
-    let repaired: Value = serde_json::from_slice(&app.project.assets[key]).unwrap();
+    let repaired: Value = app.project.assets[key].json().unwrap();
     assert_eq!(repaired["portraits"], json!({"tired":"tired.png"}));
     assert_eq!(repaired["files"], meta["files"]);
     assert_eq!(
@@ -20,12 +20,12 @@ fn opening_a_released_portrait_override_repairs_it_and_preserves_explicit_overri
     assert!(app.dirty());
 
     app.undo();
-    assert_eq!(app.project.assets, original.assets);
+    assert!(app.project.assets.same_contents(&original.assets).unwrap());
     assert!(!app.dirty());
     app.redo();
     let expected_assets = app.project.assets.clone();
     assert_eq!(
-        expected_assets[key],
+        &*expected_assets[key].read().unwrap(),
         lom_core::stable_json(&repaired).unwrap()
     );
 
@@ -34,11 +34,11 @@ fn opening_a_released_portrait_override_repairs_it_and_preserves_explicit_overri
     let exported = temp.path().join("restored.lommod");
     app.project.save_to(&saved).unwrap();
     app.install(open_project(&saved).unwrap());
-    assert_eq!(app.project.assets, expected_assets);
+    assert!(app.project.assets.same_contents(&expected_assets).unwrap());
     assert!(!app.dirty());
     app.project.export(&exported).unwrap();
     let result = Project::open(&exported).unwrap();
-    let result_meta: Value = serde_json::from_slice(&result.assets[key]).unwrap();
+    let result_meta: Value = result.assets[key].json().unwrap();
     assert_eq!(result_meta["portraits"], repaired["portraits"]);
     assert_eq!(result.stories, original.stories);
     assert_eq!(std::fs::read(&fixture).unwrap(), original_bytes);
@@ -51,7 +51,7 @@ fn opening_a_released_portrait_override_repairs_it_and_preserves_explicit_overri
         .assets
         .insert(key.into(), lom_core::stable_json(&explicit_meta).unwrap());
     app.install(explicit.clone());
-    assert_eq!(app.project.assets, explicit.assets);
+    assert!(app.project.assets.same_contents(&explicit.assets).unwrap());
     assert!(!app.dirty());
 
     // File names from explicit imports (normal.png) predate both slot writes.
@@ -71,7 +71,7 @@ fn opening_a_released_portrait_override_repairs_it_and_preserves_explicit_overri
         .assets
         .insert(key.into(), lom_core::stable_json(&imported_meta).unwrap());
     app.install(named_import.clone());
-    assert_eq!(app.project.assets, named_import.assets);
+    assert!(app.project.assets.same_contents(&named_import.assets).unwrap());
     assert!(!app.dirty());
 }
 
@@ -147,7 +147,7 @@ fn copying_all_project_images_keeps_layout_variants_parallel_groups_and_one_undo
     assert_eq!(app.project.manifest["entry"], entry);
     assert_eq!(app.project.scenario, scenario);
     assert!(
-        app.project.assets == incoming.assets,
+        app.project.assets.same_contents(&incoming.assets).unwrap(),
         "copy preserves exact asset bytes"
     );
     // The released fixture already has one image layout in main; both that
@@ -195,7 +195,7 @@ fn copying_all_project_images_keeps_layout_variants_parallel_groups_and_one_undo
     let reopened = open_project(&saved).unwrap();
     assert_eq!(reopened.stories, app.project.stories);
     assert!(
-        reopened.assets == incoming.assets,
+        reopened.assets.same_contents(&incoming.assets).unwrap(),
         "project save preserves exact asset bytes"
     );
     let output = temp.path().join("copied.lommod");
@@ -214,12 +214,12 @@ fn copying_all_project_images_keeps_layout_variants_parallel_groups_and_one_undo
                 .unwrap()
             };
             assert_eq!(
-                normalized(&exported.assets[path]),
-                normalized(original),
+                normalized(&exported.assets[path].read().unwrap()),
+                normalized(&original.read().unwrap()),
                 "{path}"
             );
         } else {
-            assert!(&exported.assets[path] == original, "{path}");
+            assert!(exported.assets[path].same_bytes(original).unwrap(), "{path}");
         }
     }
     assert_eq!(
@@ -252,7 +252,7 @@ fn image_copy_without_layout_does_not_add_chapters_and_conflicts_leave_everythin
     app.copy_project_images_at(&source);
     assert!(app.error.is_none(), "{:?}", app.error);
     assert_eq!(app.project.stories, stories);
-    assert_eq!(app.project.assets, incoming.assets);
+    assert!(app.project.assets.same_contents(&incoming.assets).unwrap());
     let before = snapshot(&app.project);
     std::fs::write(source.join(image), b"different picture").unwrap();
     app.copy_project_images_at(&source);
@@ -394,7 +394,7 @@ fn old_project_audio_failure_does_not_block_existing_or_new_nodes() {
         assert_eq!(std::fs::read(&legacy).unwrap(), original);
         // Playback must leave all existing nodes and assets intact.
         let after = snapshot(&app.project);
-        assert_eq!(before.assets, after.assets);
+        assert!(before.assets.same_contents(&after.assets).unwrap());
         for node in before.stories["main"].to_value()["nodes"]
             .as_array()
             .unwrap()
@@ -489,7 +489,7 @@ fn undo_and_redo_keep_invalid_content_drafts_and_existing_history() {
     assert!(!app.undo.is_empty());
     assert!(!app.redo.is_empty());
     let mut draft: Value =
-        serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+        app.project.assets[&app.asset_selection].json().unwrap();
     draft["files"]["main"] = json!("../outside.png");
     app.content_panel = crate::content_panel::ContentPanel::pending_fixture(
         &app.project,
@@ -523,7 +523,7 @@ fn character_import_accepts_timestamp_filename_and_independent_display_name() {
         });
         app.commit_asset_import().unwrap();
         let meta: Value =
-            serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+            app.project.assets[&app.asset_selection].json().unwrap();
         assert_eq!(meta["name"], name);
         assert_eq!(meta["portraits"], json!({"normal":"26_04_23_17_53_52.png"}));
         assert_eq!(meta["files"]["main"], "26_04_23_17_53_52.png");
@@ -544,7 +544,7 @@ fn official_character_import_lists_new_expressions_under_the_original_identity()
     let mut app = app();
     app.import_assets_with_target(paths, "demo.xia", "Extra expressions", 1, "special825")
         .unwrap();
-    let meta: Value = serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+    let meta: Value = app.project.assets[&app.asset_selection].json().unwrap();
     assert_eq!(meta["extends"], "special825");
     assert_eq!(
         meta["portraits"],
@@ -601,7 +601,7 @@ fn character_import_appends_selections_and_preserves_same_named_files() {
     let mut app = app();
     app.asset_import_dialog = Some(draft);
     app.commit_asset_import().unwrap();
-    let meta: Value = serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+    let meta: Value = app.project.assets[&app.asset_selection].json().unwrap();
     let prefix = app.asset_selection.strip_suffix("content.json").unwrap();
     assert_eq!(meta["files"]["main"], "normal.png");
     assert_eq!(meta["portraits"]["normal"], "normal.png");
@@ -614,7 +614,7 @@ fn character_import_appends_selections_and_preserves_same_named_files() {
         ("normal_1.png", b"reserved".as_slice()),
         ("NORMAL_3.PNG", b"fourth".as_slice()),
     ] {
-        assert_eq!(app.project.assets[&format!("{prefix}{name}")], bytes);
+        assert_eq!(&*app.project.assets[&format!("{prefix}{name}")].read().unwrap(), bytes);
     }
 }
 #[test]
@@ -640,7 +640,7 @@ fn character_import_keeps_every_image_and_never_overwrites_normal_or_named_portr
         .collect();
     let mut app = app();
     app.import_assets(paths, "test.hero", "角色", 1).unwrap();
-    let meta: Value = serde_json::from_slice(&app.project.assets[&app.asset_selection]).unwrap();
+    let meta: Value = app.project.assets[&app.asset_selection].json().unwrap();
     assert_eq!(meta["portraits"]["normal"], names[0]);
     assert_eq!(meta["portraits"]["portrait_1"], "portrait_1.png");
     assert_eq!(meta["portraits"]["happy"], "happy.png");
@@ -676,7 +676,7 @@ fn gameplay_content_imports_defaults_and_exposes_typed_selectors() {
         app.import_assets(vec![icon.clone()], id, "测试内容", index)
             .unwrap();
         let key = format!("assets/user/{kind}/{id}/content.json");
-        let meta: Value = serde_json::from_slice(&app.project.assets[&key]).unwrap();
+        let meta: Value = app.project.assets[&key].json().unwrap();
         assert_eq!(meta["type"], kind);
         lom_core::content::normalize_content_metadata(&meta).unwrap();
     }
@@ -707,7 +707,7 @@ fn gameplay_content_imports_defaults_and_exposes_typed_selectors() {
         .unwrap();
     app.catalog.sync_assets(&app.project.assets);
     let skill: Value =
-        serde_json::from_slice(&app.project.assets["assets/user/skill/demo.strike/content.json"])
+        app.project.assets["assets/user/skill/demo.strike/content.json"].json()
             .unwrap();
     assert_eq!(skill["animation"]["frames"].as_array().unwrap().len(), 2);
     assert_ne!(
@@ -746,7 +746,7 @@ fn asset_import_is_atomic_and_undo_redo_restores_bytes() {
     assert!(app.project.assets.is_empty());
     assert!(!app.dirty());
     app.redo();
-    assert_eq!(app.project.assets, imported);
+    assert!(app.project.assets.same_contents(&imported).unwrap());
     assert!(app.dirty());
 }
 #[test]

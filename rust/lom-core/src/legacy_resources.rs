@@ -427,7 +427,7 @@ mod tests {
             .iter()
             .find(|(name, _)| name.ends_with(".wav"))
             .unwrap()
-            .1;
+            .1.read().unwrap();
         assert_eq!(&wav[..4], b"RIFF");
         assert_eq!(&wav[8..16], b"WAVEfmt ");
         assert_eq!(u16::from_le_bytes([wav[20], wav[21]]), 1);
@@ -442,11 +442,11 @@ mod tests {
             let restored = reopened.assets.get(path).expect("missing packaged asset");
             if path.ends_with("content.json") {
                 assert_eq!(
-                    serde_json::from_slice::<Value>(restored).unwrap(),
-                    serde_json::from_slice::<Value>(data).unwrap()
+                    restored.json().unwrap(),
+                    data.json().unwrap()
                 );
             } else {
-                assert_eq!(restored, data, "changed packaged asset {path}");
+                assert!(restored.same_bytes(data).unwrap(), "changed packaged asset {path}");
             }
         }
         assert_eq!(

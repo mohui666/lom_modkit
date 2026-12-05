@@ -231,6 +231,40 @@ pub fn operations(values: &[Value]) -> Result<String> {
         .collect::<Result<Vec<_>>>()?
         .join("\n"))
 }
+
+pub(crate) fn duel_has_untracked_writes(operations: &[Value]) -> bool {
+    operations.iter().any(|op| {
+        if op["kind"] != "assign" {
+            return false;
+        }
+        let target = &op["target"];
+        let mut root = target;
+        while matches!(text(root, "kind"), "member" | "index") {
+            root = &root["object"];
+        }
+        if root["kind"] == "local"
+            || (root["kind"] == "name"
+                && matches!(text(root, "name"), "modflags" | "modvars" | "sayoptions"))
+        {
+            return false;
+        }
+        // The standard background selector is rebuilt with the view on return.
+        let args = &root["args"];
+        !(target["kind"] == "member"
+            && target["field"] == "value"
+            && root["kind"] == "call"
+            && root["function"]["kind"] == "name"
+            && root["function"]["name"] == "getvar"
+            && args.as_array().is_some_and(|args| args.len() == 2)
+            && args[0]["kind"] == "member"
+            && args[0]["object"]["kind"] == "name"
+            && args[0]["object"]["name"] == "flowcharts"
+            && args[0]["field"] == "view"
+            && args[1]["kind"] == "literal"
+            && args[1]["value"] == "ViewName")
+    })
+}
+
 fn precedence(op: &str) -> Option<u8> {
     Some(match op {
         "or" => 1,
@@ -904,11 +938,15 @@ pub fn validate(story: &Value, imported: &Imported) -> Result<()> {
             operations(ops)?;
         }
     }
-    for node in ns {
+    if ns.iter().any(|node| node["type"] == "combat") {
         ensure!(
-            !matches!(text(node, "type"), "combat" | "battle"),
-            "原版整章局部状态无法跨战斗场景续接"
+            ns.iter().all(|node| node["type"] != "raw"),
+            "原版整章的决斗续接无法保存任意 Lua 代码的状态。请将原始脚本改为结构化指令后再插入决斗。"
         );
+    }
+    for node in ns {
+        crate::vanilla_import::check_inserted_gameplay(story, text(node, "type"))
+            .with_context(|| format!("节点 \"{}\" ({})", text(node, "id"), text(node, "type")))?;
         if node["type"] == "native_action" {
             operations(
                 node["operations"]

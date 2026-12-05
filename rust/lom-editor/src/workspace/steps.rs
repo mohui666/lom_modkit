@@ -22,8 +22,8 @@ impl App {
             self.error = Some("原版指令与原版条件只用于结构化导入的原版章节。".into());
             return;
         }
-        if self.story().get("vanilla_import").is_some() && matches!(kind, "combat" | "battle") {
-            self.error = Some("新增战斗会切换场景，当前原版整章的局部状态无法跨场景续接。".into());
+        if let Err(error) = lom_core::vanilla_import::check_inserted_gameplay(self.story(), kind) {
+            self.error = Some(crate::error_ui::capture(error));
             return;
         }
         self.flush();
@@ -87,12 +87,10 @@ impl App {
             self.error = Some("原版指令与原版条件只用于结构化导入的原版章节。".into());
             return;
         }
-        if imported
-            && clones
-                .iter()
-                .any(|node| matches!(node["type"].as_str(), Some("combat" | "battle")))
-        {
-            self.error = Some("新增战斗会切换场景，当前原版整章的局部状态无法跨场景续接。".into());
+        if let Err(error) = clones.iter().try_for_each(|node| {
+            lom_core::vanilla_import::check_inserted_gameplay(story, node["type"].as_str().unwrap_or(""))
+        }) {
+            self.error = Some(crate::error_ui::capture(error));
             return;
         }
         let mut used: BTreeSet<String> = story["nodes"]
@@ -320,6 +318,7 @@ pub(super) fn primary_insertion_edge(node: &mut Value) -> Option<&mut Value> {
         return node.get_mut("success");
     }
     match kind.as_str() {
+        "combat" => node.get_mut("win"),
         "choice" => node
             .get_mut("options")?
             .as_array_mut()?

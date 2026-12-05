@@ -11,6 +11,21 @@ impl App {
             Ok(mut project) => {
                 let session = lom_core::load_json(path.join("session.json")).unwrap_or(json!({}));
                 project.source = session["source"].as_str().map(PathBuf::from);
+                let warning = project
+                    .recover_asset_ownership(&session["asset_versions"])
+                    .err()
+                    .map(crate::error_ui::capture);
+                if warning.is_some() {
+                    project.source = None;
+                    project.saved_assets.clear();
+                }
+                match project.assets.detached() {
+                    Ok(assets) => project.assets = assets,
+                    Err(error) => {
+                        self.error = Some(crate::error_ui::capture(error));
+                        return;
+                    }
+                }
                 if let Ok(paths) =
                     serde_json::from_value::<BTreeMap<String, PathBuf>>(session["paths"].clone())
                 {
@@ -28,7 +43,7 @@ impl App {
                     scenario: None,
                     stories: BTreeMap::new(),
                     paths: BTreeMap::new(),
-                    assets: std::sync::Arc::new(BTreeMap::new()),
+                    assets: std::sync::Arc::new(self.project.saved_assets.clone()),
                 };
                 self.document_dirty = true;
                 self.current = session["current"]
@@ -46,6 +61,9 @@ impl App {
                 self.recovery_candidates
                     .retain(|candidate| candidate != path);
                 self.status = "已恢复创作副本，请检查并保存到原项目或新目录".into();
+                if let Some(warning) = warning {
+                    self.status = format!("已恢复创作副本，请另存到新目录。{warning}");
+                }
             }
             Err(error) => self.error = Some(crate::error_ui::capture(error)),
         }
@@ -155,14 +173,14 @@ pub(super) struct RecoveryWrite {
     metadata: background_save::ProjectMetadata,
     directory: PathBuf,
     paths: BTreeMap<String, PathBuf>,
-    assets: BTreeSet<String>,
+    assets: lom_core::project::Assets,
     session: Value,
     pub(super) pending_content: Option<crate::content_panel::PendingContentSnapshot>,
 }
 
 pub(super) struct WrittenRecovery {
     pub(super) paths: BTreeMap<String, PathBuf>,
-    pub(super) assets: BTreeSet<String>,
+    pub(super) assets: lom_core::project::Assets,
     pub(super) result: Result<(), String>,
     pub(super) pending_warning: Option<String>,
 }
@@ -174,14 +192,16 @@ pub(super) fn write_recovery(input: RecoveryWrite) -> WrittenRecovery {
         directory,
         mut paths,
         mut assets,
-        session,
+        mut session,
         pending_content,
     } = input;
     let mut p = background_save::project_from_snapshot(&snapshot, metadata);
+    session["asset_versions"] = p.recovery_asset_versions();
     let pending_warning = pending_content
         .and_then(|pending| pending.apply_to_snapshot(&mut p).err())
         .map(crate::error_ui::capture);
     p.paths = paths.clone();
+    p.saved_assets = assets.clone();
     p.story_subdir = true;
     // Only earlier successful writes establish ownership of recovery files.
     // Never borrow the original project's filenames or trust a preexisting directory.
@@ -195,40 +215,33 @@ pub(super) fn write_recovery(input: RecoveryWrite) -> WrittenRecovery {
         )
     };
     let result = (|| -> anyhow::Result<()> {
-        p.save_to(&directory)?;
-        let previous_paths = paths.clone();
-        let previous_assets = assets.clone();
-        paths.extend(p.paths.clone());
-        assets.extend(p.assets.keys().cloned());
-        // Undoing chapter creation/renaming must not resurrect an obsolete
-        // chapter when recovery reopens the directory. Only remove owned files.
-        for (id, filename) in previous_paths {
-            if !p.paths.values().any(|path| path == &filename) {
-                let file = directory.join("story").join(&filename);
-                if file.exists() {
-                    std::fs::remove_file(file)?;
-                }
-                paths.remove(&id);
+        let mut removals = Vec::new();
+        let next_paths: BTreeSet<_> = p.stories.keys().map(|id| {
+            p.paths.get(id).cloned().unwrap_or_else(|| PathBuf::from(format!("{id}.json")))
+        }).collect();
+        for filename in paths.values() {
+            if !next_paths.contains(filename) {
+                let path = directory.join("story").join(filename);
+                if path.exists() { removals.push(path); }
             }
         }
-        for name in previous_assets {
-            if !p.assets.contains_key(&name) {
-                let file = directory.join(&name);
+        for (name, asset) in &assets {
+            if !p.assets.contains_key(name) {
+                let file = directory.join(name);
                 if file.exists() {
                     let file = lom_core::package::resolve_confined_file(&directory, &file)?;
                     anyhow::ensure!(
                         file == directory.canonicalize()?.join(&name),
                         "恢复素材路径已改变，未移除：{name}"
                     );
-                    std::fs::remove_file(file)?;
+                    anyhow::ensure!(asset.matches_disk(&file)?, "恢复素材已在编辑器外修改：{name}");
+                    removals.push(file);
                 }
-                assets.remove(&name);
             }
         }
-        lom_core::project::atomic_write(
-            &directory.join("session.json"),
-            &lom_core::stable_json(&session)?,
-        )?;
+        p.save_recovery(&directory, &removals, &session)?;
+        paths = p.paths.clone();
+        assets = p.saved_assets.clone();
         Ok(())
     })()
     .map_err(crate::error_ui::capture);

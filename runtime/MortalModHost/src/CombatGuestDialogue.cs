@@ -2,9 +2,11 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using HarmonyLib;
 using Mortal.Combat;
 using Mortal.Core;
+using OBB.Framework.Data;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
@@ -15,7 +17,12 @@ namespace MortalModHost
 {
     internal static class CombatGuestDialogue
     {
+        private static readonly FieldInfo NativeDialogues = AccessTools.Field(typeof(CombatEventActionDialog), "_dialogs");
+        private static readonly FieldInfo NativeSpeaker = AccessTools.Field(typeof(CombatDialogItem), "_character");
+        private static readonly FieldInfo NativeCharacter = AccessTools.Field(typeof(CombatDialogItem), "_characterKey");
+        private static readonly FieldInfo NativeImage = AccessTools.Field(typeof(CombatDialogItem), "_characterImage");
         private static Dictionary<string, object> _characters;
+        private static Dictionary<string, Sprite> _combatPortraits;
         private static AsyncOperationHandle<Sprite> _portraitHandle;
         private static Texture2D _texture;
         private static Sprite _userPortrait;
@@ -48,7 +55,10 @@ namespace MortalModHost
                     string key = "Character/" + character;
                     name = LocalizationManager.Instance.LocaleResolver.GetString(key);
                     if (string.IsNullOrEmpty(name) || name == key) name = character;
-                    string address = PortraitAddress(character);
+                    if (_combatPortraits == null)
+                        _combatPortraits = ReadCombatPortraits();
+                    _combatPortraits.TryGetValue(character, out portrait);
+                    string address = portrait == null ? PortraitAddress(character) : null;
                     if (!string.IsNullOrEmpty(address))
                     {
                         _portraitHandle = Addressables.LoadAssetAsync<Sprite>(address);
@@ -85,7 +95,36 @@ namespace MortalModHost
                     }
                 }
             }
-            finally { Clear(); }
+            finally { ReleaseLineAssets(); }
+        }
+
+        private static Dictionary<string, Sprite> ReadCombatPortraits()
+        {
+            var portraits = new Dictionary<string, Sprite>(StringComparer.Ordinal);
+            if (NativeDialogues == null || NativeSpeaker == null || NativeCharacter == null || NativeImage == null)
+                return portraits;
+
+            foreach (var action in Resources.FindObjectsOfTypeAll<CombatEventActionDialog>())
+            {
+                if (!(NativeDialogues.GetValue(action) is List<CombatDialogItem> lines)) continue;
+                foreach (var line in lines)
+                {
+                    if (line == null) continue;
+                    var speaker = (CombatDialogCharacterType)NativeSpeaker.GetValue(line);
+                    if (speaker != CombatDialogCharacterType.我方第三者 && speaker != CombatDialogCharacterType.敵方第三者)
+                        continue;
+                    var character = NativeCharacter.GetValue(line) as StoryMappingItem;
+                    var sprite = NativeImage.GetValue(line) as Sprite;
+                    if (character == null || string.IsNullOrEmpty(character.Value) || sprite == null) continue;
+                    // Distinct native images may be specific to an event. In
+                    // this case retain the default portrait for authored lines.
+                    if (!portraits.TryGetValue(character.Value, out Sprite previous))
+                        portraits.Add(character.Value, sprite);
+                    else if (previous != sprite)
+                        portraits[character.Value] = null;
+                }
+            }
+            return portraits;
         }
 
         private static string PortraitAddress(string character)
@@ -106,6 +145,12 @@ namespace MortalModHost
         }
 
         internal static void Clear()
+        {
+            _combatPortraits = null;
+            ReleaseLineAssets();
+        }
+
+        private static void ReleaseLineAssets()
         {
             if (_portraitHandle.IsValid()) Addressables.Release(_portraitHandle);
             _portraitHandle = default;

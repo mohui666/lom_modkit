@@ -138,7 +138,7 @@ mod tests {
                 .len(),
             1
         );
-        assert!(project.assets.values().any(|bytes| bytes == &original));
+        assert!(project.assets.values().any(|bytes| bytes.read().unwrap() == original));
         assert_eq!(std::fs::read(&portrait).unwrap(), original);
         assert!(!root.path().join("story").exists());
     }

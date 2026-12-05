@@ -59,7 +59,7 @@ struct Snapshot {
     scenario: Option<Value>,
     stories: BTreeMap<String, std::sync::Arc<history::StorySnapshot>>,
     paths: BTreeMap<String, PathBuf>,
-    assets: std::sync::Arc<BTreeMap<String, Vec<u8>>>,
+    assets: std::sync::Arc<lom_core::project::Assets>,
 }
 #[derive(Clone)]
 enum Pending {
@@ -250,7 +250,7 @@ struct App {
     dialog_ime: bool,
     recovery_dir: PathBuf,
     recovery_paths: BTreeMap<String, PathBuf>,
-    recovery_assets: BTreeSet<String>,
+    recovery_assets: lom_core::project::Assets,
     recovery_candidates: Vec<PathBuf>,
     last_recovery: Instant,
     templates: Value,
@@ -723,7 +723,7 @@ impl App {
             dialog_ime: false,
             recovery_dir,
             recovery_paths: BTreeMap::new(),
-            recovery_assets: BTreeSet::new(),
+            recovery_assets: lom_core::project::Assets::new(),
             recovery_candidates,
             last_recovery: Instant::now(),
             templates,

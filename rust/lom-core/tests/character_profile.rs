@@ -274,7 +274,7 @@ fn original_character_biographies_export_with_their_affinity_source() {
         let reopened = Project::open(&output).unwrap();
         assert_eq!(reopened.manifest["min_host_version"], "1.6.10");
         let meta_path = format!("assets/user/character/{}/content.json", meta["id"].as_str().unwrap());
-        let packed: Value = serde_json::from_slice(&reopened.assets[&meta_path]).unwrap();
+        let packed: Value = reopened.assets[&meta_path].json().unwrap();
         assert_eq!(packed["biography_pages"], meta["biography_pages"]);
     }
 }
@@ -299,7 +299,7 @@ fn released_projects_can_edit_and_export_a_social_thumbnail_without_a_story_refe
         meta["avatar"] = json!("normal.png");
         add_character(&mut project, &meta);
         meta["social_thumbnail"] = json!("thumbnail.png");
-        lom_core::content_edit::update(&mut project, METADATA, &meta, &files).unwrap();
+        lom_core::content_edit::update(&mut project, METADATA, &meta, &files.clone().into_iter().collect()).unwrap();
         let source = dir.path().join(target.unwrap_or("standalone"));
         project.save_to(&source).unwrap();
         let output = source.with_extension("lommod");
@@ -307,11 +307,11 @@ fn released_projects_can_edit_and_export_a_social_thumbnail_without_a_story_refe
         let reopened = Project::open(&output).unwrap();
         assert_eq!(reopened.stories, stories);
         assert_eq!(reopened.manifest["min_host_version"], "1.6.10");
-        let packed: Value = serde_json::from_slice(&reopened.assets[METADATA]).unwrap();
+        let packed: Value = reopened.assets[METADATA].json().unwrap();
         assert_eq!(packed["avatar"], "normal.png");
         assert_eq!(packed["social_thumbnail"], "thumbnail.png");
         assert_eq!(
-            reopened.assets["assets/user/character/profile.person/thumbnail.png"],
+            &*reopened.assets["assets/user/character/profile.person/thumbnail.png"].read().unwrap(),
             thumbnail
         );
     }
@@ -371,7 +371,7 @@ fn released_154_project_opens_adds_pages_and_profile_node_saves_exports_reopens_
     edited.export(&output).unwrap();
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, edited.stories);
-    let reopened_metadata: Value = serde_json::from_slice(&reopened.assets[METADATA]).unwrap();
+    let reopened_metadata: Value = reopened.assets[METADATA].json().unwrap();
     assert_eq!(
         reopened_metadata["biography_pages"],
         meta["biography_pages"]

@@ -141,7 +141,7 @@ fn saved_tabs_restore_selection_then_edit_save_export_and_reopen() {
     assert!(restored.tabs[0].app.view == View::Graph);
     assert_eq!(restored.tabs[1].app.center, Center::Chapter);
     assert_eq!(
-        restored.tabs[1].app.project.assets["assets/kept.bin"],
+        &*restored.tabs[1].app.project.assets["assets/kept.bin"].read().unwrap(),
         b"asset"
     );
     // Opening an already open directory selects it instead of creating another editor.

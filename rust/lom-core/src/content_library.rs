@@ -8,12 +8,11 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     fs,
-    io::{Cursor, Read},
+    io::{self, Read, Seek},
     path::{Path, PathBuf},
 };
-use unicode_casefold::UnicodeCaseFold;
 
-pub const MAX_CONTENT_PACK_BYTES: u64 = 128 * 1024 * 1024;
+pub const MAX_CONTENT_PACK_BYTES: u64 = package::MAX_TOTAL;
 const MANIFEST: &str = "content-pack.json";
 const HASH: &str = "package-content.sha256";
 const SHARE_META: &str = ".lomcontent.json";
@@ -204,11 +203,19 @@ pub fn export_content_pack(
     let dependencies = normalize_dependencies(dependencies, id)?;
     let mut entries = package::Entries::new();
     let mut files = vec![];
+    let mut total = 0;
     for filename in content::listed_content_files(&record.metadata) {
         let source =
             package::resolve_confined_file(&record.folder, &record.folder.join(&filename))?;
-        let bytes = fs::read(source)?;
         let key = format!("files/{filename}");
+        let asset = project::Asset::from_file(&key, &source)?;
+        content::check_media_size(&record.content_type, &key, asset.len())?;
+        total += asset.len();
+        ensure!(
+            total <= MAX_CONTENT_PACK_BYTES,
+            "内容包解压后超过 128 MiB（已统计 {total} 字节）。请缩小该素材的文件后重试。"
+        );
+        let bytes = asset.read()?.into_owned();
         files.push(json!({"path":key,"size":bytes.len(),"sha256":sha(&bytes)}));
         entries.insert(key, bytes);
     }
@@ -230,89 +237,52 @@ pub fn export_content_pack(
     info.missing_dependencies.clear();
     Ok(info)
 }
-fn archive_entries(path: &Path) -> Result<(Vec<u8>, package::Entries)> {
-    let mut file = fs::File::open(path)?;
+fn check_content_package_size(size: u64) -> Result<()> {
     ensure!(
-        file.metadata()?.len() <= MAX_CONTENT_PACK_BYTES,
-        "内容包超过 128 MiB 上限"
+        size <= MAX_CONTENT_PACK_BYTES,
+        "内容包文件超过 128 MiB（{size} 字节）。请减小素材后重新导出。"
     );
-    let mut bytes = vec![];
-    file.by_ref()
-        .take(MAX_CONTENT_PACK_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= MAX_CONTENT_PACK_BYTES,
-        "内容包超过 128 MiB 上限"
-    );
-    let mut archive = zip::ZipArchive::new(Cursor::new(&bytes))?;
-    // zip 2.x deduplicates its directory map: count raw central headers before trusting it.
-    let mut offset = archive.central_directory_start() as usize;
-    let mut count = 0;
-    while bytes.get(offset..offset + 4) == Some(b"PK\x01\x02") {
-        let header = bytes
-            .get(offset..offset + 46)
-            .context("内容包中央目录截断")?;
-        let u16_at = |i| u16::from_le_bytes([header[i], header[i + 1]]) as usize;
-        offset = offset
-            .checked_add(46 + u16_at(28) + u16_at(30) + u16_at(32))
-            .context("中央目录长度越界")?;
-        ensure!(offset <= bytes.len(), "内容包中央目录长度越界");
-        count += 1;
-        ensure!(count <= 2048, "内容包条目过多（最多 2048）");
-    }
-    ensure!(count == archive.len(), "内容包存在重复路径或无效中央目录");
-    let mut entries = package::Entries::new();
-    let mut folded = BTreeSet::new();
-    let mut all_paths = vec![];
-    let mut total = 0u64;
-    for index in 0..archive.len() {
-        let entry = archive.by_index(index)?;
-        let name = package::canonical_archive_name(entry.name())?;
-        ensure!(!entry.is_symlink(), "内容包不允许符号链接");
-        let key: String = name.case_fold().collect();
-        ensure!(
-            folded.insert(key.clone()),
-            "内容包重复或大小写冲突路径：{name}"
-        );
-        let size = entry.size();
-        total = total.checked_add(size).context("内容包长度越界")?;
-        ensure!(
-            size <= content::MAX_AUDIO_BYTES && total <= MAX_CONTENT_PACK_BYTES,
-            "内容包解压大小超限"
-        );
-        all_paths.push((key, entry.is_dir()));
-        let mut data = vec![];
-        entry.take(size + 1).read_to_end(&mut data)?;
-        ensure!(data.len() as u64 == size, "内容包条目大小不一致：{name}");
-        if !name.ends_with('/') {
-            entries.insert(name, data);
-        }
-    }
-    let files: BTreeSet<_> = all_paths
-        .iter()
-        .filter(|(_, dir)| !*dir)
-        .map(|(name, _)| name.as_str())
-        .collect();
-    for (name, dir) in &all_paths {
-        ensure!(
-            !*dir || !files.contains(name.trim_end_matches('/')),
-            "内容包路径同时是文件和目录"
-        );
-        let parts: Vec<_> = name.trim_end_matches('/').split('/').collect();
-        for n in 1..parts.len() {
-            ensure!(
-                !files.contains(parts[..n].join("/").as_str()),
-                "内容包路径同时是文件和目录"
-            );
-        }
-    }
-    drop(archive);
-    Ok((bytes, entries))
+    Ok(())
+}
+
+#[cfg(windows)]
+fn immutable_content_input(path: &Path) -> Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    Ok(fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(path)
+        .with_context(|| format!("无法锁定内容包 {}。请等待其他程序写入完成。", path.display()))?)
+}
+
+#[cfg(not(windows))]
+fn immutable_content_input(path: &Path) -> Result<fs::File> {
+    let file = fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    check_content_package_size(size)?;
+    // A private disk snapshot keeps hashing and decoding bound to the same
+    // bytes on systems where another process can still modify an open file.
+    let mut snapshot = tempfile::tempfile()?;
+    let copied = io::copy(&mut file.take(size + 1), &mut snapshot)?;
+    ensure!(copied == size, "内容包在读取期间发生变化。请重新选择完整的内容包。");
+    snapshot.rewind()?;
+    Ok(snapshot)
+}
+
+fn archive_entries(path: &Path) -> Result<(String, package::Entries)> {
+    let mut snapshot = immutable_content_input(path)?;
+    let size = snapshot.metadata()?.len();
+    check_content_package_size(size)?;
+    let mut hash = Sha256::new();
+    io::copy(&mut (&mut snapshot).take(size + 1), &mut hash)?;
+    snapshot.rewind()?;
+    let entries = package::read_archive_with_limits(
+        &mut snapshot, MAX_CONTENT_PACK_BYTES, content::MAX_AUDIO_BYTES,
+    )?;
+    Ok((format!("{:X}", hash.finalize()), entries))
 }
 fn inspect_loaded(
     root: &Path,
     path: &Path,
-    raw: &[u8],
+    package_sha256: String,
     entries: &package::Entries,
 ) -> Result<(ContentPackInfo, Value)> {
     let bytes = entries
@@ -369,14 +339,7 @@ fn inspect_loaded(
             .to_uppercase();
         let data = entries.get(path).context("内容包缺少已声明文件")?;
         ensure!(data.len() as u64 == size, "{path} 的实际大小与声明不一致");
-        ensure!(
-            size <= if kind == "audio" {
-                content::MAX_AUDIO_BYTES
-            } else {
-                content::MAX_IMAGE_BYTES
-            },
-            "{path} 大小超限"
-        );
+        content::check_media_size(kind, path, size)?;
         ensure!(sha(data) == hash, "{path} 的 SHA-256 与声明不一致");
         normalized.push(json!({"path":path,"size":size,"sha256":hash}));
         allowed.insert(path.into());
@@ -418,7 +381,7 @@ fn inspect_loaded(
             license,
             name,
             files: normalized,
-            package_sha256: sha(raw),
+            package_sha256,
             logical_content_hash: logical,
             dependencies,
             missing_dependencies,
@@ -428,13 +391,13 @@ fn inspect_loaded(
     ))
 }
 pub fn inspect_content_pack(root: &Path, path: &Path) -> Result<ContentPackInfo> {
-    let (raw, entries) = archive_entries(path)?;
-    Ok(inspect_loaded(root, path, &raw, &entries)?.0)
+    let (sha256, entries) = archive_entries(path)?;
+    Ok(inspect_loaded(root, path, sha256, &entries)?.0)
 }
 pub fn import_content_pack(root: &Path, path: &Path) -> Result<ContentPackInfo> {
     // One immutable snapshot is both validated and installed; later path changes cannot alter it.
-    let (raw, entries) = archive_entries(path)?;
-    let (mut info, metadata) = inspect_loaded(root, path, &raw, &entries)?;
+    let (sha256, entries) = archive_entries(path)?;
+    let (mut info, metadata) = inspect_loaded(root, path, sha256, &entries)?;
     ensure!(
         info.collision_type.is_none(),
         "内容 ID user:{} 已存在；不会覆盖旧版本或跨类型条目",

@@ -1,6 +1,6 @@
 use lom_core::{codegen, content, content_edit, package, project::Project, release};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 fn definition() -> Value {
     json!({"content_schema":1,"id":"demo.awakening","type":"talent","name":"万木逢春","description":"独立天赋。\n当前没有效果。","files":{"main":""}})
@@ -51,7 +51,7 @@ fn released_package_accepts_independent_talent_edit_export_reopen_and_rejects_su
     );
     nodes.insert(2, json!({"id":"check_awaken","type":"talent_check","talent":"user:demo.awakening","op":">=","value":1,"success":"remove_awaken","failure":"remove_awaken"}));
     nodes.insert(3, json!({"id":"remove_awaken","type":"talent","talent":"user:demo.awakening","level":-1,"show_message":false}));
-    content_edit::update(&mut project, key, &definition(), &BTreeMap::new()).unwrap();
+    content_edit::update(&mut project, key, &definition(), &Default::default()).unwrap();
     assert!(content_edit::remove(&mut project, key).is_err());
     let source = root.path().join("project");
     project.save_to(&source).unwrap();
@@ -61,7 +61,7 @@ fn released_package_accepts_independent_talent_edit_export_reopen_and_rejects_su
     let reopened = Project::open(&output).unwrap();
     assert_eq!(reopened.stories, edited.stories);
     assert_eq!(reopened.manifest["min_host_version"], "1.5.8");
-    assert_eq!(reopened.assets[key], edited.assets[key]);
+    assert!(reopened.assets[key].same_bytes(&edited.assets[key]).unwrap());
     assert_eq!(original, std::fs::read(&fixture).unwrap());
     let lua = codegen::compile_story(&edited.stories["main"], None, None, None).unwrap();
     assert!(lua.contains("mod_talent(\"user:demo.awakening\", 1)"));

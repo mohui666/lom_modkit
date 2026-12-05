@@ -238,7 +238,7 @@ impl Catalog {
             .map(|(id, story)| (id.clone(), story["title"].as_str().unwrap_or(id).to_owned()))
             .collect();
     }
-    pub fn sync_assets(&mut self, assets: &std::collections::BTreeMap<String, Vec<u8>>) {
+    pub fn sync_assets(&mut self, assets: &lom_core::project::Assets) {
         self.character_options.get_mut().clear();
         self.data = lom_core::validate::catalog_with_assets(assets)
             .unwrap_or_else(|_| lom_core::validate::editor_data().clone());
@@ -253,7 +253,7 @@ impl Catalog {
             if !path.ends_with("/content.json") {
                 continue;
             }
-            let Ok(meta) = serde_json::from_slice::<Value>(bytes) else {
+            let Ok(meta) = bytes.json() else {
                 continue;
             };
             let Some(id) = meta["id"].as_str() else {
@@ -3336,7 +3336,7 @@ mod tests {
         let mut catalog = Catalog::new();
         let mut assets = std::collections::BTreeMap::new();
         assets.insert("assets/user/image/demo.big/content.json".into(), serde_json::to_vec(&json!({"content_schema":1,"id":"demo.big","type":"image","name":"自定义大图","files":{"main":"image.png"}})).unwrap());
-        catalog.sync_assets(&assets);
+        catalog.sync_assets(&assets.into_iter().collect());
         let node = json!({"type":"cg","kind":"big","action":"show"});
         assert!(catalog
             .options("big_picture", &node, &[], &[])
@@ -3898,7 +3898,7 @@ mod tests {
                 "schema":1,"id":id,"type":kind,"name":format!("测试{id}"),"files":{"main":"icon.png"}
             })).unwrap());
         }
-        catalog.sync_assets(&assets);
+        catalog.sync_assets(&assets.into_iter().collect());
         for (node_type, field, selector, picture_kind) in [
             ("effect", "name", "effect", ""),
             ("scene", "view", "view", ""),
@@ -5550,7 +5550,7 @@ mod tests {
                 serde_json::to_vec(&meta).unwrap(),
             );
         }
-        catalog.sync_assets(&assets);
+        catalog.sync_assets(&assets.into_iter().collect());
         assert_eq!(catalog.data["user_voices"].as_array().unwrap().len(), 5);
         let all: std::collections::BTreeSet<_> = [
             "user:ambient",
@@ -6413,7 +6413,7 @@ mod catalog_parity_tests {
     #[test]
     fn character_numbers_agree_across_selectors_and_preserve_user_names() {
         let mut catalog = Catalog::new();
-        catalog.sync_assets(&std::collections::BTreeMap::from([
+        catalog.sync_assets(&[
             (
                 "assets/user/character/example.first/content.json".into(),
                 serde_json::to_vec(
@@ -6428,7 +6428,7 @@ mod catalog_parity_tests {
                 )
                 .unwrap(),
             ),
-        ]));
+        ].into_iter().collect());
         let full = catalog.options("character", &Value::Null, &[], &[]);
         assert_eq!(
             full.iter()

@@ -44,7 +44,18 @@ namespace MortalModHost
             string scriptName = __instance.ScriptName;
             VanillaBookmarkCapture.Begin(scriptName);
             string replacementName;
-            if (ModRegistry.TryGetVanillaOverride(scriptName, ModPlayModeSession.Allows, out replacementName))
+            ImportedDuelContinuation duel = ImportedDuelContinuation.Pending;
+            if (duel != null)
+            {
+                if (!duel.MatchesEntry(scriptName) || !GameplaySession.HasRecordedResult)
+                {
+                    AbortActivePlayback("原版整章的决斗续接没有匹配的章节、存档槽或胜负，已阻止重跑",
+                        __instance, null, "imported_duel_resume", null, scriptName);
+                    return false;
+                }
+                scriptName = duel.RegisteredName;
+            }
+            else if (ModRegistry.TryGetVanillaOverride(scriptName, ModPlayModeSession.Allows, out replacementName))
                 scriptName = replacementName;
             string lua;
             if (!ModRegistry.TryGetLuaByRegisteredName(scriptName, out lua))
@@ -106,6 +117,8 @@ namespace MortalModHost
                     throw new InvalidOperationException("注册表命中了 Lua，但找不到对应的 mod 包身份");
                 if (!ModPlayModeSession.Allows(package))
                     throw new InvalidOperationException("当前玩法未启用此 MOD");
+                if (duel != null && !GameplaySession.BelongsTo(package))
+                    throw new InvalidOperationException("原版整章的决斗续接已换包，拒绝恢复");
                 // 只有原版 Combat/Battle 已记录结果后，Story 才能重新进入并消费续接点。
                 // 若场景异常返回而没有结果，绝不能从剧情开头再跑一遍并二次 Prepare。
                 if (GameplaySession.HasPending && !GameplaySession.HasRecordedResult)
@@ -161,7 +174,7 @@ namespace MortalModHost
 
                 // 契约 §6.9/§6.10：编译后、执行前把 mod 全局函数注册进共享 MoonSharp 环境。
                 failureCategory = "lua_globals";
-                RegisterModGlobals(env, __instance);
+                RegisterModGlobals(env, __instance, scriptName);
                 // 契约 §6.11 兜底：LeanLocalization 切语言/OnEnable 会清空 CurrentTranslations，每次演出前重注册一遍
                 try
                 {
@@ -532,7 +545,7 @@ namespace MortalModHost
         /// GameOver 画面官方同款布局显示）；单参调用按旧契约当 desc、title 留空（标题栏保持官方清空态）。
         /// mod_set_ending_text(title, desc)：结局卡片覆盖（ModOverlay，End 画面显示）。
         /// </summary>
-        private static void RegisterModGlobals(LuaEnvironment env, LuaManager manager)
+        private static void RegisterModGlobals(LuaEnvironment env, LuaManager manager, string registeredName)
         {
             try
             {
@@ -573,6 +586,30 @@ namespace MortalModHost
                     ModDisclosure.SetOriginalContent(importedSource.ContinueOriginal());
                     return DynValue.Nil;
                 }, "mod_vanilla_source_continue");
+                script.Globals["mod_original_duel_character"] = new CallbackFunction((ctx, args) =>
+                    DynValue.NewString(ImportedDuelContinuation.CharacterKey(args[0])), "mod_original_duel_character");
+                script.Globals["mod_original_duel_dialog"] = new CallbackFunction((ctx, args) =>
+                    DynValue.NewString(ImportedDuelContinuation.DialogKey(args[0], args[1])), "mod_original_duel_dialog");
+                script.Globals["mod_original_duel_suspend"] = new CallbackFunction((ctx, args) =>
+                {
+                    if (importedSource == null) throw new InvalidOperationException("决斗要求先进入结构化原版章节");
+                    ImportedDuelContinuation.Suspend(ModOverlay.CurrentPackage, ArgString(args, 0),
+                        ArgString(args, 1), registeredName, importedSource.Target, args[2], manager);
+                    return DynValue.Nil;
+                }, "mod_original_duel_suspend");
+                script.Globals["mod_original_duel_resume"] = new CallbackFunction((ctx, args) =>
+                {
+                    ImportedDuelContinuation duel = ImportedDuelContinuation.Pending;
+                    return duel == null ? DynValue.Nil : duel.Resume(
+                        script, ModOverlay.CurrentPackage, ArgString(args, 0), manager);
+                }, "mod_original_duel_resume");
+                script.Globals["mod_original_duel_finish"] = new CallbackFunction((ctx, args) =>
+                {
+                    ImportedDuelContinuation duel = ImportedDuelContinuation.Pending;
+                    if (duel == null) throw new InvalidOperationException("原版整章的决斗续接状态已失效");
+                    duel.Finish(ModOverlay.CurrentPackage, ArgString(args, 0), ArgString(args, 1), manager);
+                    return DynValue.Nil;
+                }, "mod_original_duel_finish");
                 script.Globals["mod_without_system_messages"] = (Func<DynValue,DynValue>)(change =>
                 {
                     if (change == null || change.Type != DataType.Function)

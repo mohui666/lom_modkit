@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) const DUEL_CONTINUATION_MIN_HOST: &str = "1.6.21";
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Origin {
@@ -72,6 +74,28 @@ pub fn origin_index(node: &Value) -> Option<usize> {
     node["_editor"]["vanilla_origin"]
         .as_u64()
         .and_then(|index| usize::try_from(index).ok())
+}
+
+pub fn check_inserted_gameplay(story: &Value, kind: &str) -> Result<()> {
+    if story.get("vanilla_import").is_none() || !matches!(kind, "combat" | "battle") {
+        return Ok(());
+    }
+    ensure!(
+        kind == "combat"
+            && story["vanilla_import"]["schema"] == 2
+            && story["vanilla_import"]["external"] != true,
+        "原版整章的决斗续接仅支持从游戏导入的结构化原版章节。旧式逻辑块和外部 Lua 需重新导入为结构化章节，战役请放在普通章节。"
+    );
+    Ok(())
+}
+
+pub(crate) fn uses_duel_continuation(story: &Value) -> bool {
+    story["vanilla_import"]["schema"] == 2
+        && story["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|node| node["type"] == "combat")
 }
 
 pub fn resume_index(story: &Value, from: usize) -> Option<usize> {
