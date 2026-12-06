@@ -50,7 +50,7 @@ pub fn iter_localizable_texts(story: &Value) -> BTreeMap<String, String> {
             "say" => &["text", "speaker_name"],
             "choice" => &["menu_title"],
             "character_title" => &["title", "name"],
-            "message" => &["text"],
+            "message" | "legend_text" => &["text"],
             "cg" if node["kind"] == "event" => &["event_title", "event_text"],
             "intro" => &["title", "name", "text"],
             "goto_scene" => &["title", "desc"],

@@ -99,15 +99,14 @@ namespace MortalModHost
             EndingImagePath = null;
             DestroyEndingTexture();
             if (string.IsNullOrEmpty(imagePath)) return;
-            // 契约 §3.1：image 按"当前演出 mod"的包内 assets 解析（正斜杠统一）
-            string key = imagePath.Replace('\\', '/');
             if (CurrentPackage == null)
             {
-                Log?.LogWarning("mod_set_ending_text 收到 image 参数，但当前没有演出中的 mod 包（忽略图片）：" + key);
+                Log?.LogWarning("mod_set_ending_text 收到 image 参数，但当前没有演出中的 mod 包（忽略图片）：" + imagePath);
                 return;
             }
-            byte[] bytes;
-            if (!CurrentPackage.Assets.TryGetValue(key, out bytes))
+            string key = imagePath.Replace('\\', '/');
+            byte[] bytes = ResolveEndingImage(CurrentPackage, key);
+            if (bytes == null)
             {
                 Log?.LogWarning("mod " + CurrentPackage.Id + " 的包内找不到结局卡图片 " + key + "（忽略图片，纯文字卡）");
                 return;
@@ -132,6 +131,21 @@ namespace MortalModHost
             }
         }
 
+        private static byte[] ResolveEndingImage(ModPackage package, string reference)
+        {
+            if (ContentRef.IsUserRef(reference))
+            {
+                ContentRef parsed;
+                string error;
+                UserContent content;
+                return ContentRef.TryParse(reference, out parsed, out error)
+                    && package.TryGetUserContent(parsed.ContentId, out content)
+                    && content.Type == "image" ? content.Bytes : null;
+            }
+            byte[] bytes;
+            return package.Assets.TryGetValue(reference, out bytes) ? bytes : null;
+        }
+
         internal static void Clear()
         {
             OfficialPortraitRuntime.Clear();
@@ -145,6 +159,7 @@ namespace MortalModHost
         /// <summary>只清理本次结局卡，EndGamePanel 关闭后调用；不影响仍在运行的 mod 包上下文。</summary>
         internal static void ClearEnding()
         {
+            LegendTextRuntime.EndSavePanel();
             EndingTitle = null;
             EndingDesc = null;
             EndingImagePath = null;
@@ -360,9 +375,10 @@ namespace MortalModHost
     internal static class EndGamePanelOverlayPatch
     {
         internal static ManualLogSource Log;
-        private const string PlaceholderEndingKey = "20047";
+        internal const string PlaceholderEndingKey = "20047";
+        private const string ModEndingKey = "__MORTAL_MOD_END__";
 
-        private static void Postfix(EndGamePanel __instance, ref IEnumerator __result)
+        private static void Postfix(EndGamePanel __instance, string key, ref IEnumerator __result)
         {
             if (ModDisclosure.Active && ModDisclosurePolicy.VisibleWatermarks)
             {
@@ -375,7 +391,7 @@ namespace MortalModHost
             try
             {
                 IEnumerator original = __result;
-                __result = ApplyAfterOfficial(__instance, original);
+                __result = ApplyAfterOfficial(__instance, original, key == ModEndingKey);
             }
             catch (Exception ex)
             {
@@ -395,10 +411,11 @@ namespace MortalModHost
             return panel.transform;
         }
 
-        private static IEnumerator ApplyAfterOfficial(EndGamePanel panel, IEnumerator original)
+        private static IEnumerator ApplyAfterOfficial(EndGamePanel panel, IEnumerator original, bool customKey)
         {
             bool restoreSaveLibrary = false;
             bool saveLibrary = false;
+            bool savingLegend = false;
             try
             {
                 // Open 首次 MoveNext 前会清空文字、查 LibrarySystem、设置交互，
@@ -408,10 +425,19 @@ namespace MortalModHost
                 {
                     var traverse = Traverse.Create(panel);
                     saveLibrary = traverse.Field("_saveLibrary").GetValue<bool>();
-                    if (saveLibrary)
+                    // With the custom key the first step cannot award a stock ending.
+                    // Enable its native slot panel only when this run recorded MOD prose.
+                    savingLegend = customKey && LegendTextRuntime.HasRecordedText;
+                    if (savingLegend)
                     {
-                        // mod key 不在 LibrarySystem，禁止打开无法解析条目的存档槽面板。
-                        traverse.Field("_saveLibrary").SetValue(false);
+                        string title = ModOverlay.EndingTitle ?? ModOverlay.CurrentPackage?.Name;
+                        traverse.Field("_currentEndKey").SetValue(LegendText.EndingKey(
+                            string.IsNullOrWhiteSpace(title) ? "MOD" : title));
+                        LegendTextRuntime.SavingCustomEnding = true;
+                    }
+                    if (saveLibrary != savingLegend)
+                    {
+                        traverse.Field("_saveLibrary").SetValue(savingLegend);
                         restoreSaveLibrary = true;
                     }
                     ApplyEnding(panel);

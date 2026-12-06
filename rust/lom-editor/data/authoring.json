@@ -28,6 +28,7 @@
     "cg": "图片/标题显示",
     "dim": "压暗",
     "message": "系统提示",
+    "legend_text": "记录传奇文本",
     "rotate": "旋转",
     "character_title": "修改姓名与称号",
     "character_profile": "人物资料解锁",
@@ -159,6 +160,7 @@
       [
         "branch",
         "dice",
+        "legend_text",
         "goto_scene",
         "panel",
         "wait",
@@ -1999,6 +2001,10 @@
           false
         ]
       ]
+    },
+    "legend_text": {
+      "label": "记录传奇文本",
+      "fields": [["text", "正文", "multiline", false]]
     },
     "character_title": {
       "label": "修改姓名与称号",
@@ -3881,6 +3887,9 @@
       "mode": "until_dialogue"
     },
     "message": {
+      "text": ""
+    },
+    "legend_text": {
       "text": ""
     },
     "character_title": {"character":"player","action":"keep","name_action":"keep","name":"新姓名","title":"新称号"},

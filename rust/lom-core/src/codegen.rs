@@ -1295,6 +1295,10 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
             }
         }
         "message" => out.push(call("mainui.DisplayMessageText", &[q(node, "text")])),
+        "legend_text" => out.push(call(
+            "mod_record_legend_text",
+            &[lua_str(ctx.script_id), q(node, "id"), q(node, "text")],
+        )),
         "dayenv" => out.push(call(
             "luamanager.SetGameDayEnvironment",
             &[n(node, "day_type", json!(1))],

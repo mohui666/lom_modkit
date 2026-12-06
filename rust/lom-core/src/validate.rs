@@ -1484,6 +1484,15 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             }
         }
         "message" => ensure!(nonblank(&n["text"]), "字段 \"text\" 不能为空"),
+        "legend_text" => {
+            ensure!(nonblank(&n["text"]), "传奇正文不能为空");
+            let body = s(n, "text");
+            ensure!(!body.contains('\0'), "传奇正文含有空字符");
+            ensure!(
+                body.encode_utf16().count() <= 5000,
+                "单条传奇正文最多 5000 个 UTF-16 字符单位，可拆为多个步骤"
+            );
+        }
         "rotate" => {
             ensure!(
                 integer(&n["angle"]),
@@ -1670,7 +1679,12 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             }
             if has(n, "image") {
                 ensure!(scene == "End", "字段 \"image\" 仅 scene=\"End\" 支持");
-                asset_image(&n["image"], true)?;
+                if user(&n["image"]) {
+                    user_ref(&n["image"], "结局左图 image")?;
+                } else {
+                    asset_image(&n["image"], true)?;
+                    crate::package::canonical_archive_name(s(n, "image"))?;
+                }
             }
         }
         "block" => {

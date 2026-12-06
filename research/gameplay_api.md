@@ -587,3 +587,11 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 本机 `Lua/fungus` 的 `M.say` 将 `sayoptions.waitforinput` 和 `fadewhendone` 传给 `SayDialog.DoSay`，用 `M.runwait` 等协程结束。仅在勾选的句子将两项设为 false。`Writer.Write` 因而省略最后追加的输入停顿，`ProcessTokens` 在原文字播放结束后完成协程。Host 只在这一次 Writer 开始时跳过自定义配音的自动等候，作用完成后恢复上一组 `sayoptions`。
 
 `Fungus.Writer.ProcessTokens` 在文字分段处理完后执行尾部的 `TokenType.Wait`，由 `DoWait` 使用原版计时与输入逻辑。勾选自动接续且填写停留时，Host 在本句尾部加入这个 token。普通对白的自动播放仍走 `Writer.DoWaitForInput` 和 `DialogInput.SetNextLineFlag`，在 `Writer.HasWordsRemaining` 为 false 的输入等待中使用指定秒数，保留语音结束条件。
+
+## 2026-12-06 传奇记录与汗青书左图
+
+本机 `Mortal.Story.StatModifyManager.AddStory(string)` 将未出现的键追加到 `Mortal.Core.PlayerStatManagerData.StoryKeyList`。`PlayerStatManagerData.StorySave(LegendSave)` 按列表顺序复制到 `LegendSave.Story`。普通存档也保存并加载这些 `StorySave.Key`。
+
+`LegendInfoPanel.OnPanelOpen()` 读取本局的剧情键。`LegendStoryPanel.Open(LegendSave)` 和 `LibraryPanel.PrintLegendStory()` 读取选中档位的剧情键。三者都用 `LeanLocalizationResolver.GetString("LegendInfo/" + key)` 取正文。Host 只在这个解析入口识别带 MOD 前缀的正文快照。
+
+`EndGamePanel.Open(string)` 先按结局键查原版收藏条目，再显示 `_picImage`、标题和描述。确认后，`_saveLibrary` 控制原版保存传奇界面。MOD 自定义结局沿用独立结局键，已有自定义传奇正文时启用保存槽流程。`SaveSystem.SaveLegendData(int, string)` 写入传奇档位。Host 保护原版档位，并通过 `LibraryPanel.OnLegendSlotClickHandler(int)` 补上自定义结局快照的标题供玩家选择。

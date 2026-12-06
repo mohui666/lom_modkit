@@ -18,9 +18,10 @@ fn bulk_edit_keeps_code_and_identifiers() {
 fn all_catalog_node_forms_have_defaults() {
     let c = Catalog::new();
     let schemas = c.schema["NODE_SCHEMAS"].as_object().unwrap();
-    assert_eq!(schemas.len(), 73);
-    assert!(schemas.contains_key("render_priority"));
-    for kind in schemas.keys() {
+    let core = lom_core::validate::node_schema()["nodes"].as_object().unwrap();
+    assert_eq!(schemas.len(), core.len());
+    for kind in core.keys() {
+        assert!(schemas.contains_key(kind), "missing editor form for {kind}");
         let node = c.new_node(kind, "n1".into());
         assert_eq!(node["type"], kind.as_str());
         assert_eq!(node["id"], "n1");

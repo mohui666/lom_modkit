@@ -61,6 +61,7 @@ namespace MortalModHost
 
         private static int Run(bool requireNative)
         {
+            LegendTextTests.Run();
             NativeIntegrityTests.Run(requireNative);
             NativeSha256Tests.Run(requireNative);
             NativePackageIntegrityTests.Run(requireNative);

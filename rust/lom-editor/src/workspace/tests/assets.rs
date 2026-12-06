@@ -1,6 +1,46 @@
 use super::*;
 
 #[test]
+fn ending_uses_a_registered_image_after_save_and_package_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("cover.png");
+    image::RgbaImage::new(4, 6).save(&image).unwrap();
+    let mut app = app();
+    app.import_assets(vec![image], "test.cover", "结局插图", 0)
+        .unwrap();
+    app.catalog.sync_assets(&app.project.assets);
+    let ending = json!({
+        "id":"finish","type":"goto_scene","scene":"End",
+        "title":"结局","image":"user:test.cover"
+    });
+    assert!(app
+        .catalog
+        .options("ending_image", &ending, &[], &[])
+        .iter()
+        .any(|(id, _)| id == "user:test.cover"));
+    let story = json!({
+        "story_schema":2,"id":"main","title":"结局测试","start":"record",
+        "nodes":[{"id":"record","type":"legend_text","text":"第一行\n第二行"}, ending]
+    });
+    app.project.stories.insert("main".into(), story.clone());
+    let path = dir.path().join("saved");
+    app.project.save_to(&path).unwrap();
+    let mut saved = open_project(&path).unwrap();
+    let package = dir.path().join("ending.lommod");
+    saved.export(&package).unwrap();
+    let reopened = open_project(&package).unwrap();
+    assert_eq!(reopened.stories["main"], story);
+    assert_eq!(reopened.manifest["min_host_version"], "1.6.22");
+    assert!(reopened.assets.same_contents(&saved.assets).unwrap());
+    assert!(reopened
+        .assets
+        .contains_key("assets/user/image/test.cover/content.json"));
+
+    saved.assets.remove("assets/user/image/test.cover/content.json");
+    assert!(saved.export(&dir.path().join("unregistered.lommod")).is_err());
+}
+
+#[test]
 fn opening_a_released_portrait_override_repairs_it_and_preserves_explicit_overrides() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../lom-core/tests/fixtures/released-1.6.4-portrait-override.lommod");

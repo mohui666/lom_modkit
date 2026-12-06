@@ -177,7 +177,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - `choice` / `branch` / `dice` 的分支必须用 `goto` 指到目标节点 id。
 - 多个前驱汇入同一节点（汇合点）合法。
 
-### 3.1 节点类型（全量 73 种）
+### 3.1 节点类型（全量 74 种）
 
 此表是当前全部合法节点。`combat` / `battle` 使用稳定的运行时内部基线，不向作者暴露场景预设；战斗能力只调用已反编译核验的原版接口，`mod_quest` 则是明确不接触原版 Mission ID 的宿主状态机。
 
@@ -277,7 +277,8 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `branch` | `cases`(≥1)；可选 `source`("mod"默认/"game"/"stat"/"flag_value"/"condition")。键字段：source=stat 时用 `stat`（属性 id，editor_data stats 清单），其余来源用 `flag`（非空） | 条件分支，五来源：mod=按 modflags 是否已设；game=官方检查点 `checkpointmanager.Switch(flag)`；stat=主角属性 `luamanager.GetStatData(stat, 1)`；flag_value=官方任务旗标 `tonumber(luamanager.GetFlagData(flag))`；condition=官方条件检查点 `checkpointmanager.Condition(flag)`（bool）。case 结构按来源：mod/condition 用 `[{"value","goto"}]`（value 仅 1/2：mod=已设/未设，condition=真/假）；game 用 `[{"value","goto"}]`（任意整数）；stat/flag_value 用 `[{"op","value","goto"}]`（op 缺省 ">="，允许 >=/>/<=/</==）。未命中一律 else 落顺序下一节点（末节点且未覆盖全部取值 → LomcError；mod/condition 两 case 齐则覆盖） |
 | `branch`（多条件） | `source:"multiple"`、`conditions`（至少一条）、`success`、`failure`，可选 `match:"all"`（默认）或 `"any"` | 每条条件可从同样的五种来源选择。`mod`／`condition` 条件填 `flag`，用 `invert:true` 检查不成立。`game`／`flag_value` 条件填 `flag`，`stat` 条件填 `stat`，这三种还需填整数 `value`，可选 `op`（`game` 默认 `==`，其余默认 `>=`）。按列表顺序判定，得到结果就跳往成立或不成立节点。 |
 | `dice` | 必填 `max`(1～9999)、`header`、`bands`(2～4 条)；可选 `bonus`、`bonus_name`、`bonus_status`。除最后一档外每档必填递增的 `upper`，且须位于 bonus～max+bonus-1 的可达总点数内；每档必填 `text`,`goto` | 不再选择 `CH_*` 官方检查点。Host 生成 0～max 的随机点数并加固定 bonus，按从低到高的 upper 匹配结果；最后一档接收剩余点数。界面继续复用原版 `DiceMenuDialog`，各档文字和跳转均由作者直接设置 |
-| `goto_scene` | `scene`("Free"/"Title"/"Combat"/"Battle"/"GameOver"/"End"/"Story"/"DemoEnd")；可选 `key`(Combat=战斗id/Battle=战役id/GameOver=死亡画面id/End=结局标识), `next`, `title`, `desc`(均为 str，仅 End/GameOver 用), `image`(str，**仅 End 用**：包内图片相对路径，如 `assets/ending.png`) | 普通场景仍为 `luamanager.ChangeScene(scene,key,next)`。**End 特例按原版汗青书流程**：缓存自定义标题/正文/插图 → `runwait(endgamepanel.Open("__MORTAL_MOD_END__"))` → 玩家确认 → 黑幕 → Title；运行时 patch 真正的 `EndGamePanel`，完整复用官方版式；`image` 写入左页 `_picImage`，留空时借原版结局 20047 的 Picture 占位；图片缺失/损坏只警告并回退占位。End/GameOver 的 next 无效（原版按钮固定为读档/标题），旧值忽略并警告（旧兼容值 Story 按 Title 处理、不警告）。只有不带自定义内容且给官方 key 时才直接打开官方结局条目（按原版解锁/记录并给警告）。mod 专属 End key 若无 title/desc/image、mod 专属 GameOver key 若无 title/desc，直接校验失败，避免空白卡 |
+| `legend_text` | `text`（非空、多行，每步最多 5000 个 UTF-16 字符单位） | 执行时将正文记入本局传奇。以 MOD、章节、步骤去重，保留首次记录的正文和解锁顺序。结局保存传奇后，在讲经堂的传奇档位阅读或导出。导出含此节点的作品要求 Host 1.6.22。 |
+| `goto_scene` | `scene`("Free"/"Title"/"Combat"/"Battle"/"GameOver"/"End"/"Story"/"DemoEnd")；可选 `key`(Combat=战斗id/Battle=战役id/GameOver=死亡画面id/End=结局标识), `next`, `title`, `desc`(均为 str，仅 End/GameOver 用), `image`(str，**仅 End 用**：`user:命名空间.图片ID` 或 `assets/ending.png` 这样的旧版包内路径) | 普通场景仍为 `luamanager.ChangeScene(scene,key,next)`。**End 特例按原版汗青书流程**：缓存自定义标题/正文/插图 → `runwait(endgamepanel.Open("__MORTAL_MOD_END__"))` → 玩家确认 → 黑幕 → Title；运行时 patch 真正的 `EndGamePanel`，完整复用官方版式；`image` 写入左页 `_picImage`，留空时借原版结局 20047 的 Picture 占位；图片缺失/损坏只警告并回退占位。End/GameOver 的 next 无效（原版按钮固定为读档/标题），旧值忽略并警告（旧兼容值 Story 按 Title 处理、不警告）。只有不带自定义内容且给官方 key 时才直接打开官方结局条目（按原版解锁/记录并给警告）。mod 专属 End key 若无 title/desc/image、mod 专属 GameOver key 若无 title/desc，直接校验失败，避免空白卡 |
 | `panel` | `panel`("martial"/"weapon"/"poison"/"cg"/"cgvideo"/"shop"/"newshop"/"credit"/"endgame")；可选 `key`(cg/cgvideo/endgame 的 id), `discount`(shop 用, 默认0), `mode`(martial 用, 默认0) | 打开系统面板，除 newshop 外均 `runwait`：`martialpanel.Open(mode)`/`weaponupgradepanel.Open()`/`poisonupgradepanel.Open()`/`cgpanel.Open(key)`/`cgvideopanel.Open(key,0)`/`shoppanel.Open(discount)`/`shoppanel.NewShop()`/`creditpanel.Open()`/`endgamepanel.Open(key)` |
 | `wait` | `seconds` | `wait(seconds)` |
 | `end` | 可选 `next_script` | 有：`SetNextScript("MOD_<modid>_<id>")`+`Init()` 链到同包脚本；无：`ChangeScene("Free","","")` 回自由模式 |
@@ -345,7 +346,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - 节点 id 字符集 `[a-zA-Z0-9_]+`（脚本 id 允许 `-`）。
 - story 顶层 `title` 可选。
 - **已读 key 规则**：所有 say（character/think/narrative/center）节点的文本一律发射 `say(luamanager.GetStoryText(key))`，key = `MOD_<modid>_<scriptid>_<nodeid>`；modid 来自 manifest（打包时），独立 build/编辑器预览缺省时用 "MOD" 兜底。**death 文本不走已读 key**：发射 `mod_set_death_text(<标题字面量>, <文本字面量>)`（标题缺省/空串用「勝敗乃兵家常事」），文本不进 texts.json。
-- **结局/死亡卡片规则**：goto_scene scene=End 且带 title/desc/image 时先发射 `mod_set_ending_text(...)`，再按原版汗青书流程显示；image 是左页插图，不是全屏背景。scene=GameOver 带 title/desc 时改走 `mod_set_death_text(<title>, <desc>)`。death 节点同样发射 `mod_set_death_text(<title>, <text>)`（两参；单参旧包兼容仍由运行时支持）。两个全局调用由运行时插件注册（§6）。
+- **结局与死亡卡片**。使用 `scene=End` 并填写 title、desc 或 image 时，编译器先生成 `mod_set_ending_text(...)`，再走原版汗青书流程。image 指定左页插图，`user:` 图片要求 Host 1.6.22。`scene=GameOver` 带 title 或 desc 时生成 `mod_set_death_text(<title>, <desc>)`，death 节点生成 `mod_set_death_text(<title>, <text>)`。Host 继续支持旧包的单参调用。
 - **mood 规则**：story.mood=false 时另在 show 节点末尾（Focus 后）与 say 节点 say(...) 前后各发射一次 `mod_hide_mood()`；true 时不发射。
 - **death 发射**：见 §3.1 death 行（runblock out → ViewName="black" → runblock view → `mod_set_death_text(title, text)` → ChangeScene("GameOver", death_id, next)）。
 - 最后一个节点不是 `end`/`death`/`goto_scene`/`raw` 且无 goto → 校验错误。
@@ -549,7 +550,8 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 12. **人物介绍卡**：官方人物保持原始 `CharacterIntroPanel.Show(key)` 行为；自定义人物在特殊 key 上由 Harmony 接管，复用官方面板版式，写入自定义称号/姓名/正文。可选 `image` 从当前 `.lommod` 的 `assets/` 解码放入独立安全布局：默认中心屏幕 `(31%,50%)`，最大宽/高屏幕 `(30%,62%)`，保持比例；`image_scale` 在自动适配尺寸上缩放，`image_x/image_y` 按屏幕百分比微调。关闭时销毁临时纹理并完整恢复原版控件；无图时隐藏头像区域，不修改官方本地化表或关系数据。
 13. **结局/死亡卡片绘制**：注册两个全局 Lua 函数（见 §3.1/§4）：
     - `mod_set_death_text(title, desc)`：缓存死亡标题/描述；Harmony postfix `GameOverController` 把两段文本写入官方 `_titleText`/`_descTextPrefab` 控制器，官方布局显示在死亡画面中央。单参调用按旧契约当 desc、标题留空（旧包兼容）。
-    - `mod_set_ending_text(title, desc[, image])`：缓存结局标题/描述与可选包内图片；Harmony postfix 包装 `EndGamePanel.Open`，在官方第一次画布 fade 前写入 `_titleText/_descText` 与左页 `_picImage`；未给图片时借用官方结局 20047 的 Picture 占位。官方渐显、等待确认与淡出全保留；显示期间临时关闭 `_saveLibrary` 避免 mod key 进入传奇存档槽，结束后恢复。
+    - `mod_set_ending_text(title, desc[, image])` 缓存结局标题、描述与插图。图片解析到当前作品内的图片素材或旧版包内路径。Harmony 包装 `EndGamePanel.Open`，在首次渐显前写入 `_titleText/_descText` 和左页 `_picImage`。缺省图片使用结局 20047 的 Picture 占位。本局已有自定义传奇条目时，自定义结局会启用原版保存传奇界面，其中玩家可选空档位或已有的 MOD 传奇档位。
+    - `mod_record_legend_text(chapter, node, text)` 把正文快照写入本局剧情键列表。原版 `StorySave` 存储这些键，讲经堂通过 `LeanLocalizationResolver.GetString` 读取正文并按原顺序导出。保存后的正文也可在作品更新后按原样阅读。
     - 新编译器的自定义 End 不再进入简化 `EndGameController` 场景；旧包仍保留原 End 场景覆盖兼容。GameOver 自造 id 无文字与 End 自造 id 无内容均在编译期阻止。
 14. **编辑器单次试玩协议**：编辑器生成固定临时包 `__lom_modkit_preview.lommod`（manifest id `lom_modkit_preview`），再原子发布插件目录的 `preview-request.json`。Host 每 0.35 秒检查，在标题、自由场景或现有开发演出可安全进入时消费请求；固定临时包以外的正式作品不参与自动清理。普通 F5、视频和旧事件请求继续使用 format=1，新的跟踪事件用 format=2，二者不是 `.lommod` 包格式。可选 request_id 关联真实状态，普通 F5 会清除上一请求的跟踪关联，不能把后续任意 Lua／节点串成旧请求成功。具体字段和确认边界见 §6.1。
 15. **mod 新战役发放 2 点命运**：官方新游戏初始带命运点，mod 隔离存档初始为 0，骰子「逆天」流程（`DiceMenuDialog.CheckRevolution` 要求 命运>0）在 mod 战役中不可用；NewGameData postfix 在替换首脚本后给 mod 战役 `GameStatType.命運` 加 2 点。官方新游戏不受影响。
