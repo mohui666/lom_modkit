@@ -1,18 +1,27 @@
 {
   "story_schema": 2,
   "id": "finale",
-  "title": "3.0 终章：死亡画面或安全返回",
+  "title": "3.0 终章：汗青书、死亡或安全返回",
   "mood": false,
   "nodes": [
     {
       "id": "message1",
       "type": "message",
-      "text": "【3.0/5】全部节点均已抵达。请选择死亡卡测试或安全返回 Free。"
+      "text": "【3.0/5】请选择汗青书结局、死亡卡测试或安全返回 Free。"
+    },
+    {
+      "id": "remember_journey",
+      "type": "legend_text",
+      "text": "山路已尽，行囊中还留着一封未寄的信。\n风过驿站，灯影落在石阶上。"
     },
     {
       "id": "choice1",
       "type": "choice",
       "options": [
+        {
+          "text": "测试汗青书结局与传奇存档",
+          "goto": "ending_card"
+        },
         {
           "text": "测试死亡画面（回标题）",
           "goto": "death1"
@@ -36,6 +45,14 @@
       "id": "goto_scene1",
       "type": "goto_scene",
       "scene": "Free"
+    },
+    {
+      "id": "ending_card",
+      "type": "goto_scene",
+      "scene": "End",
+      "title": "山路灯影",
+      "desc": "一别江湖，且寄此页。",
+      "image": "user:showcase.departure_cg"
     },
     {
       "id": "free_trigger1",

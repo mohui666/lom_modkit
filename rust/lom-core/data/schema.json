@@ -314,6 +314,12 @@
       },
       "optional": {}
     },
+    "legend_text": {
+      "required": {
+        "text": "str"
+      },
+      "optional": {}
+    },
     "character_title": {
       "required": {"character": "str", "action": "character_title_action"},
       "optional": {"title": "str", "name_action": "character_name_action", "name": "str", "wait_after": "num"}

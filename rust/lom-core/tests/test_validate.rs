@@ -112,9 +112,30 @@ fn story(nodes: Value) -> Value {
 #[test]
 fn schema_exposes_legacy_nodes_and_parallel_group() {
     let nodes = node_schema()["nodes"].as_object().unwrap();
-    assert_eq!(nodes.len(), 73);
+    assert_eq!(nodes.len(), 74);
+    assert!(nodes.contains_key("legend_text"));
     assert!(nodes.contains_key("render_priority"));
 }
+#[test]
+fn ending_accepts_only_safe_package_paths_and_image_ids() {
+    for (image, valid) in [
+        ("assets/ending.png", true),
+        ("user:xm.big_girl_event_001", true),
+        ("assets/../ending.png", false),
+        ("assets/./ending.png", false),
+        ("assets/CON.png", false),
+        ("assets//ending.png", false),
+        ("C:/ending.png", false),
+        ("user:xm/ending.png", false),
+        ("user:xm.ending#normal", false),
+    ] {
+        let input = story(json!([
+            {"id":"n1","type":"goto_scene","scene":"End","image":image}
+        ]));
+        assert_eq!(validate_story(&input).is_ok(), valid, "{image}");
+    }
+}
+
 #[test]
 fn say_text_is_required_in_every_display_mode() {
     for mode in ["narrative", "center", "character", "think"] {

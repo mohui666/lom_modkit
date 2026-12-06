@@ -1,6 +1,6 @@
 # 繁體中文文件入口
 
-目前版本為 **1.6.21**。支援匯入 GIF 動圖、錄製指定劇情片段，以及設定人物傳記和人際頁縮圖。 [更新內容](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.21)
+目前版本為 **1.6.22**。支援在講經堂閱讀及匯出 MOD 傳奇文本。 [更新內容](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.22)
 
 編輯器介面支援繁體中文。操作、格式與 API 文件統一維護最新版簡體中文，避免舊翻譯的選單與參數誤導。
 

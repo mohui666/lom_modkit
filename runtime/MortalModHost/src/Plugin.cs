@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.6.21";
+        public const string VERSION = "1.6.22";
 
         internal static Plugin Instance { get; private set; }
 
@@ -312,6 +312,7 @@ namespace MortalModHost
             ReadTextPatch.Log = Logger;
             GameOverOverlayPatch.Log = Logger;
             EndGamePanelOverlayPatch.Log = Logger;
+            LegendTextRuntime.Log = Logger;
             EndGameOverlayPatch.Log = Logger;
             ModOverlay.Log = Logger;
             NewGamePlusPatch.Log = Logger;

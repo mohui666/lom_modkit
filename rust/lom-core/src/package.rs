@@ -1404,6 +1404,23 @@ fn pack_documents(
         }
         validate::validate_manifest(&manifest)?;
     }
+    if stories.values().any(|story| {
+        crate::parallel::story_actions(story).any(|(_, node)| {
+            node["type"] == "legend_text"
+                || node["type"] == "goto_scene"
+                    && node["scene"] == "End"
+                    && node["image"].as_str().is_some_and(|image| image.starts_with("user:"))
+        })
+    }) {
+        let required = "1.6.22";
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        validate::validate_manifest(&manifest)?;
+    }
     let mut entries = Entries::new();
     if let Some(config) = &scenario {
         entries.insert("scenario.json".into(), stable_json(&config)?);

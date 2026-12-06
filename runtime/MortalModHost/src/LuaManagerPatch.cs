@@ -840,7 +840,14 @@ namespace MortalModHost
                     }
                     return DynValue.Nil;
                 }, "mod_set_death_text");
-                // 契约 §6.13/§3.1：结局卡片（2/3 参：标题 + 描述 [+ 包内图片路径]，End 画面显示）；参数转换异常吞掉
+                // Record the prose in the playthrough's native StoryKeyList.
+                script.Globals["mod_record_legend_text"] = new CallbackFunction((ctx, args) =>
+                {
+                    LegendTextRuntime.Record(ModOverlay.CurrentPackage, ArgString(args, 0),
+                        ArgString(args, 1), ArgString(args, 2));
+                    return DynValue.Nil;
+                }, "mod_record_legend_text");
+                // 契约 §6.13/§3.1：结局卡片（2/3 参：标题 + 描述 [+ 图片引用]，End 画面显示）；参数转换异常吞掉
                 script.Globals["mod_set_ending_text"] = new CallbackFunction((ctx, args) =>
                 {
                     try
