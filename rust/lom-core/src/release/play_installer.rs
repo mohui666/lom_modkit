@@ -1,4 +1,4 @@
-//! The prebuilt Windows launcher carries a bounded, self-contained player archive.
+//! The prebuilt Windows launcher carries a self-contained player archive.
 use crate::{game_tools, package, workdir};
 use anyhow::{ensure, Context, Result};
 use std::{
@@ -9,7 +9,8 @@ use std::{
 
 const MAGIC: &[u8; 16] = b"LOMMOD-INSTALL-1";
 const FOOTER_SIZE: u64 = (MAGIC.len() + 8) as u64;
-const MAX_PAYLOAD: u64 = package::MAX_PACKAGE_BYTES + 4 * package::MAX_ENTRY_BYTES;
+const MAX_INSTALLER_METADATA_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_RUNTIME_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
 
 pub(super) fn append_payload(launcher: &Path, archive: &Path, target: &Path) -> Result<()> {
     let mut launcher =
@@ -20,7 +21,6 @@ pub(super) fn append_payload(launcher: &Path, archive: &Path, target: &Path) -> 
     launcher.rewind()?;
     let mut archive = File::open(archive)?;
     let size = archive.metadata()?.len();
-    ensure!(size <= MAX_PAYLOAD, "一键安装包过大");
     let mut target = File::create(target)?;
     let launcher_size = io::copy(&mut launcher, &mut target)?;
     // Authenticode starts its certificate table on an 8-byte boundary.
@@ -55,7 +55,6 @@ pub fn unpack_play_installer(path: &Path) -> Result<tempfile::TempDir> {
     );
     archive.rewind()?;
     let mut zip = zip::ZipArchive::new(archive).context("无法读取安装包中的作品数据")?;
-    let mut total = 0_u64;
     for index in 0..zip.len() {
         let mut entry = zip.by_index(index)?;
         let name = package::canonical_archive_name(entry.name())?;
@@ -63,34 +62,33 @@ pub fn unpack_play_installer(path: &Path) -> Result<tempfile::TempDir> {
             "play_bundle.json"
             | "LICENSE.txt"
             | "THIRD_PARTY_NOTICES.md"
-            | "LICENSE.UnityDoorstop" => package::MAX_TEXT_BYTES,
-            "loaders/x86.zip" | "loaders/x64.zip" => package::MAX_ENTRY_BYTES,
+            | "LICENSE.UnityDoorstop" => Some(MAX_INSTALLER_METADATA_BYTES),
+            "loaders/x86.zip" | "loaders/x64.zip" => Some(MAX_RUNTIME_COMPONENT_BYTES),
             path if path
                 .strip_prefix("runtime/")
                 .is_some_and(|n| game_tools::HOST_FILES.contains(&n)) =>
             {
-                package::MAX_ENTRY_BYTES
+                Some(MAX_RUNTIME_COMPONENT_BYTES)
             }
             path if path
                 .strip_prefix("mods/")
                 .is_some_and(|n| !n.contains('/') && n.ends_with(".lommod")) =>
             {
-                package::MAX_PACKAGE_BYTES
+                None
             }
             _ => anyhow::bail!("安装包含有意外条目：{name}"),
         };
         let expected = entry.size();
         ensure!(
-            entry.is_file() && expected <= limit,
+            entry.is_file() && limit.is_none_or(|limit| expected <= limit),
             "安装包条目无效：{name}"
         );
-        total += expected;
-        ensure!(total <= MAX_PAYLOAD, "安装包解压后过大");
         let target = workspace.path().join(&name);
         fs::create_dir_all(target.parent().unwrap())?;
         let mut target = File::create_new(target)?;
         ensure!(
-            io::copy(&mut entry.by_ref().take(limit + 1), &mut target)? == expected,
+            io::copy(&mut entry.by_ref().take(expected), &mut target)? == expected
+                && entry.read(&mut [0_u8])? == 0,
             "安装包条目长度不符：{name}"
         );
     }
@@ -109,7 +107,7 @@ fn payload_range(source: &mut File, end: u64) -> Result<Option<(u64, u64)>> {
     }
     let size = u64::from_le_bytes(size);
     ensure!(
-        size > 0 && size < footer && size <= MAX_PAYLOAD,
+        size > 0 && size < footer,
         "安装包数据长度无效"
     );
     Ok(Some((footer - size, size)))

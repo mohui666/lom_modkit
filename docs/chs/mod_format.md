@@ -36,12 +36,11 @@ assets/                # 可选，自定义资源
 - `<id>` 规则：`[a-zA-Z0-9_\-]{1,64}`，包内唯一，即"剧情脚本 id"。
 - 导出（打包）时必须重新编译：story/*.json → lua/*.lua，二者同名。
 - `story-lua.sha256` 使用 `lom-story-lua-sha256-v1`：每行以 TAB 记录 Story 路径/原始字节 SHA-256 与对应默认或 locale Lua 路径/原始字节 SHA-256。Runtime 对 v3 包强制逐项核对；v1/v2 包缺少稳定战役身份，1.0.1 不再导入或加载，必须明确设置 `campaign_id` 后重新导出。
-- 运行时执行 `lua/`，同时读取清单、文本、可选本地化与素材，并校验 Story／Lua 配对完整性记录。Story 也用于原版来源分类缓存。编辑器回读、再编辑时由 Rust 复编译检查源码与 Lua 的一致性。PNG、JPEG、GIF 图片单张最多 8 MB。GIF 解码后所有 RGBA 帧合计最多 256 MiB，包中保留 GIF 原文件并要求 Host 1.6.11。导出的 `.lommod` 自包含，玩家机器不需要编辑器仓库。
+- 运行时执行 `lua/`，同时读取清单、文本、可选本地化与素材，并校验 Story／Lua 配对完整性记录。Story 也用于原版来源分类缓存。编辑器回读、再编辑时由 Rust 复编译检查源码与 Lua 的一致性。GIF 解码后所有 RGBA 帧合计最多 256 MiB，包中保留 GIF 原文件并要求 Host 1.6.11。导出的 `.lommod` 自包含，玩家机器不需要编辑器仓库。
 - texts.json 由打包时自动生成：收集每个 story 的全部 **say** 节点文本，key 与 lua 里 `GetStoryText` 的 key 一一对应；运行时注册进 LeanLocalization（见 §4/§6）。**death 文本不进 texts.json**：由 codegen 发射 `mod_set_death_text(<标题>, <文本>)` 两参 lua_str 字面量（见 §3.1/§6）。
-- 运行时先拒绝物理文件超过 160 MiB 的包，再从读取该包的同一个文件句柄计算最终 `.lommod` **全部原始字节**的 SHA-256，保存完整 64 个十六进制字符。1.6.0 不在画面显示或隐藏嵌入该身份信息；包指纹与会话校验仍执行。重新压缩、修改任一字节都会改变指纹；改文件名或逐字节复制不会改变。该指纹用于核对具体包，不是作者签名或官方认证。编辑器安装器同样以 160 MiB / 4 MiB 分别限制包文件与 `manifest.json`。
-- 解压后单条目上限为 32 MiB，文本条目通常为 4 MiB。Host 1.4.11 起，严格匹配 `story/<id>.json` 的章节源文件使用 32 MiB 上限，以容纳整章结构化指令。包内解压总量仍以 128 MiB 为上限。
-- 素材交换包 `.lomcontent` 的包文件和解压总量都最多 128 MiB，素材仍依类型应用单文件上限。校验和安装使用同一份输入，避免在内存保留压缩和解压两份内容。
-- 本地可编辑工程按需读取素材。一个目录最多 16,384 个素材文件，通用单文件上限为 32 MiB。用户素材的 `content.json` 上限为 4 MiB，注册的音频、图片分别受 20 MiB、8 MiB 的限制。另存和首次恢复副本逐个复制素材，普通保存和后续恢复副本复用未改文件。`lomc project` 校验并保存本地工程。导出 `.lommod` 时只纳入作品引用或格式要求的素材，并应用包内独立限制。
+- 运行时从读取包的同一个文件句柄计算 `.lommod` **全部原始字节**的 SHA-256。重新压缩或修改字节会改变包指纹，改文件名或逐字节复制会保留包指纹。
+- 编辑器和 Host 按 ZIP 声明长度逐块读取并校验条目。工程、作品包和素材可使用机器内存、磁盘及文件格式容纳的大小。
+- 本地可编辑工程按需读取素材。另存时逐个复制素材，普通保存和后续恢复副本复用未改文件。导出只纳入作品引用或格式要求的素材。
 - 打包器按包内规范路径排序条目，JSON 使用稳定键顺序，Lua 编译顺序固定，并把 ZIP 时间戳固定为 1980-01-01、权限固定为普通只读元数据；同一 lom_modkit/Rust/ZIP 工具链下，相同项目连续导出的 `.lommod` 应逐字节一致。不同 Rust 或 ZIP 实现的压缩字节可能不同，因此**不宣称跨工具链 reproducible build**。
 
 - 读取已发布的 v3 包时，源码／Lua 校验识别当前及明确支持的历史生成结果，包括旧压暗／大图调用、大图隐藏淡出、震动等待、并行震动和旧 `stat_set.update` 输出。每条历史路径仍按包内结构化源码复编译、逐字节比较，不改写 `raw` 或放行任意 Lua；只重算完整性摘要不能使无关脚本合法。重新导出统一使用当前生成器，原工程与原包保持可编辑。
@@ -204,11 +203,11 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `hide_all` | 可选 `fadeDuration`、`wait_after`（非负秒数，均默认0） | 所有官方和自定义人物同时退场，立即清除人物气泡。零时长调用 `mod_char_hide_all()`，兼容 Host ≥1.4.11；正时长调用 `mod_char_hide_all(fadeDuration)` 并等待淡出，需 Host ≥1.4.15，再执行动作后停留 |
 | `focus` | `character` | `characters.Focus` |
 | `offset` | `character`, `x`, `y`, `duration`；可选 `absolute`(bool，默认false)、`scale`(正数百分比) | 人物偏移与等比缩放。x/y 为 1920×1080 舞台单位，右/上为正，支持小数；absolute=true 从当前站位锚点定位，否则累加当前位置。scale=100 为素材默认体型，省略则保留当前缩放。填写 absolute 或 scale 时走 `mod_character_layout` 并等待 duration，需 Host ≥1.4.4；显式重新登场恢复默认体型。未填新字段时，官方角色仍走 `runwait(characters.MoveOffsetCoroutine(id,x,y,t))`，用户角色仍走 `mod_char_offset` |
-| `say` | `text`；可选 `character`, `portrait`(默认normal), `mode`("character"默认/"think"/"narrative"/"center")，可选 `mood_icon`, `mood_character`, `voice`，`font_size`(0~200整数，默认0)，`text_align`（`default`/`left`） | `mood_icon` 仅作用于本句，结束后恢复此前气泡及偏移，需 Host ≥1.4.10。省略时沿用现有气泡，取值同单人 `mood.icon`，另有 `hide` 临时隐藏。`mood_character` 默认使用发言人，旁白或沿用原版发言人时可显式指定已登场人物。本句 `auto` 跟随人物表情。字号调节只影响本句正文，0使用游戏默认，原文与已读 key 保留。`text_align=left` 仅对 narrative/center 的本句正文靠左对齐并保留 5% 左右留白，保留原垂直对齐，在下句开始前或清舞台时恢复原布局；其他模式忽略。默认沿用游戏布局。需 Host ≥1.3.6。对话/内心独白(带os_mask)/旁白/居中旁白。narrative 与 center 忽略 character。**已读机制**：文本不裸进 Lua，发射 `say(luamanager.GetStoryText("MOD_<modid>_<scriptid>_<nodeid>"))`（无 modid 时兜底 "MOD"），文本本体进 texts.json 由运行时注册。**`voice`**（可选）：用户音频引用，如 `user:mohui.line_01`；进入本句前 `mod_play_voice`（先停上一句），`say()` 返回后 `mod_stop_voice`。语音走独立通道，`sound` / `StopMusic` 不停它。禁止绝对路径与官方音效名 |
+| `say` | `text`；可选 `character`, `portrait`, `mode`("character"默认/"think"/"narrative"/"center")，可选 `mood_icon`, `mood_character`, `voice`，`font_size`(0~200整数，默认0)，`text_align`（`default`/`left`） | `mood_icon` 仅作用于本句，结束后恢复此前气泡及偏移，需 Host ≥1.4.10。省略时沿用现有气泡，取值同单人 `mood.icon`，另有 `hide` 临时隐藏。`mood_character` 默认使用发言人，旁白或沿用原版发言人时可显式指定已登场人物。本句 `auto` 跟随人物表情。字号调节只影响本句正文，0使用游戏默认，原文与已读 key 保留。`text_align=left` 仅对 narrative/center 的本句正文靠左对齐并保留 5% 左右留白，保留原垂直对齐，在下句开始前或清舞台时恢复原布局；其他模式忽略。默认沿用游戏布局。需 Host ≥1.3.6。对话/内心独白(带os_mask)/旁白/居中旁白。**已读机制**：文本不裸进 Lua，发射 `say(luamanager.GetStoryText("MOD_<modid>_<scriptid>_<nodeid>"))`（无 modid 时兜底 "MOD"），文本本体进 texts.json 由运行时注册。**`voice`**（可选）：用户音频引用，如 `user:mohui.line_01`；进入本句前 `mod_play_voice`（先停上一句），`say()` 返回后 `mod_stop_voice`。语音走独立通道，`sound` / `StopMusic` 不停它。禁止绝对路径与官方音效名 |
 | `choice` | `options`: `[{"text","goto"}]`（2~4 项）；可选 `dialog`(默认"Options"，皮肤见 §3.3) | 选项菜单 `choose()` |
 | `shock` | `character`；可选 `duration`(默认0.5) | 人物震动并等待该时长。单独的官方角色步骤沿用 common `shock`，同时执行组内使用 Host 独立人物震动；`user:` 角色也走独立立绘，结束后恢复位置。1.5.20 起支持同组不同原版人物分别震动。 |
-| `mask` | `show`(bool) | 独白遮罩 `os_mask.Show` |
-| `intro` | 可选 `intro_source`(`official` 默认/`custom`)。official 必填 `character`；custom 必填 `name`,`text`，可选 `title`,`image`（包内 `assets/` PNG/JPG，≤8MB）、`image_scale`(正数百分比，默认100)、`image_x`/`image_y`(-30~30，默认0) | official 调用原版 `runwait(intropanel.Show(character))`；custom 调用 `mod_prepare_character_intro(title,name,text,image,scale,x,y)`。1.4.3 起 image_scale 无 40～160 限制；x 正数向右、y 正数向上，无图时隐藏头像区域 |
+| `mask` | `show`(bool) | 手动控制独白遮罩 `os_mask.Show`。同一章节内，独白结束后仍保留手动开启的遮罩，直到执行关闭遮罩的步骤。 |
+| `intro` | 可选 `intro_source`(`official` 默认/`custom`)。official 必填 `character`；custom 必填 `name`,`text`，可选 `title`,`image`（包内 `assets/` PNG/JPG）、`image_scale`(正数百分比，默认100)、`image_x`/`image_y`(-30~30，默认0) | official 调用原版 `runwait(intropanel.Show(character))`；custom 调用 `mod_prepare_character_intro(title,name,text,image,scale,x,y)`。1.4.3 起 image_scale 无 40～160 限制；x 正数向右、y 正数向上，无图时隐藏头像区域 |
 | `effect` | `name`；可选 `x/y`、横纵倍数 `a/b`(默认1)、实例 `c`(1复用，其他值叠加)、`play`(bool默认true)；1.4.5 新增 `space`(`world`/`screen`)、`rotation`(默认0度)、`speed`(默认1，≥0)、`stop_after`(≥0秒)、`clear/restart`(bool默认false)、`tag`(字符串) | 详见下方特效控制。新建步骤默认为 screen、50/50；缺省 space 的旧数据保持 world、0/0。位置／缩放／角度支持有限小数，a/b 允许负数与0；所有数值须可表示为 Unity float。后台停止不等待，`wait_after` 控制步骤停留。新字段需 Host ≥1.4.5 |
 | `transition` | `phase`("in"/"out")；可选 `dir`(默认"lr"，lr/rl/tb/bt) | 黑场转场 `runwait(transitionblack.TransitionIn/Out(dir))`。**必须成对使用**：TransitionIn 隐藏剧情 UI 并盖满黑幕，TransitionOut 才恢复；有 in 无 out 时编译器警告（画面会一直黑屏） |
 | `camera` | `name`, `active`(bool)，可选 `duration`、`exclude_characters` | 镜头滤镜，如 stage-memory/stage-dream/stage-fire/stage-blurdim；`stage-gray-100` 是游戏自带的黑白（全灰度）滤镜。`duration` 为非负渐入／渐出秒数，0 或省略为立即切换；`exclude_characters` 是「滤镜后渲染的人物（保持原彩）」ID 数组，支持原版与 `user:` 人物。所选人物及气泡在场景后处理之后、对白和黑幕之前绘制，其他舞台人物继续在滤镜前渲染；对应滤镜淡出结束后恢复原顺序。扩展字段需要 Host 1.5.10 |
@@ -391,7 +390,7 @@ characters.Focus("player")
 mod_hide_mood()
 say(luamanager.GetStoryText("MOD_showcase3_main_n7"))
 mod_hide_mood()
--- say (think)：setsaydialog(saydialogs.think)，say 前 os_mask.SetLastPosition(); os_mask.Show(true)，后 os_mask.Show(false)
+-- say (think) 使用 setsaydialog(saydialogs.think)，在 say 前调用 os_mask.SetLastPosition() 和 os_mask.Show(true)。连续独白换句、等待和条件跳转期间保持遮罩。进入其他演出或结束章节时关闭自动遮罩。
 -- say (narrative/center)：setsaydialog(saydialogs.narrative|saydialogs.center); sayoptions 两行同上; setcharacter(narrative); say(GetStoryText(...))（任何 say 前都设 sayoptions）
 -- choice（含皮肤）
 setmenudialog(menudialogs.Options)
@@ -556,7 +555,7 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 14. **编辑器单次试玩协议**：编辑器生成固定临时包 `__lom_modkit_preview.lommod`（manifest id `lom_modkit_preview`），再原子发布插件目录的 `preview-request.json`。Host 每 0.35 秒检查，在标题、自由场景或现有开发演出可安全进入时消费请求；固定临时包以外的正式作品不参与自动清理。普通 F5、视频和旧事件请求继续使用 format=1，新的跟踪事件用 format=2，二者不是 `.lommod` 包格式。可选 request_id 关联真实状态，普通 F5 会清除上一请求的跟踪关联，不能把后续任意 Lua／节点串成旧请求成功。具体字段和确认边界见 §6.1。
 15. **mod 新战役发放 2 点命运**：官方新游戏初始带命运点，mod 隔离存档初始为 0，骰子「逆天」流程（`DiceMenuDialog.CheckRevolution` 要求 命运>0）在 mod 战役中不可用；NewGameData postfix 在替换首脚本后给 mod 战役 `GameStatType.命運` 加 2 点。官方新游戏不受影响。
 16. **mod 剧情放开骰子范围修改**：官方「修改范围」按钮要求二周目且持有成就 30016；mod 剧情中（`CurrentStoryScript` 以 `MOD_` 开头）`get_NewGamePlus` prefix 返 true，且 `CheckRevolution` 原返 true 时直接激活 `_rangeButton`（不在 mod 里解锁官方成就 30016，避免污染官方存档）。官方剧情完全不受影响。
-17. **用户音频**：`LuaManager.PlayMusic/PlaySound/PlayEnvSound` 参数以 `user:` 开头时由插件接管，从**当前演出 Mod 包**的 `UserContents` 解析（`assets/user/audio/<id>/content.json` + 主文件），普通播放解码后使用 Windows `waveOut`；官方名字放行给原版 Wwise。原生视频期间，作品音频改送同一视频帧时钟的离线混音，不另建 waveOut 播放线程，再与捕获的原生 Wwise 音轨合成。运行时不读取编辑器共享 repository，两包仅解析各自内容。格式为 `.ogg`／`.wav`，单条 ≤20MB。自定义 fadeout 淡出输出音量并保留节点等待；切到自定义音乐会先停官方 Wwise 音乐。
+17. **用户音频**：`LuaManager.PlayMusic/PlaySound/PlayEnvSound` 参数以 `user:` 开头时由插件接管，从**当前演出 Mod 包**的 `UserContents` 解析（`assets/user/audio/<id>/content.json` + 主文件），普通播放解码后使用 Windows `waveOut`；官方名字放行给原版 Wwise。原生视频期间，作品音频改送同一视频帧时钟的离线混音，不另建 waveOut 播放线程，再与捕获的原生 Wwise 音轨合成。运行时不读取编辑器共享 repository，两包仅解析各自内容。格式为 `.ogg`／`.wav`。自定义 fadeout 淡出输出音量并保留节点等待；切到自定义音乐会先停官方 Wwise 音乐。
 18. **对白语音**：注册 `mod_play_voice(ref)` / `mod_stop_voice()`。`mod_play_voice` 先停当前语音再播（不循环，走独立 `_voice` 通道）。`sound` 节点、自定义音效、`StopMusic` 都不碰这条通道。剧情中断、切官方脚本、重载 Mod 时 `StopEverything()` 会停语音。无 `voice` 的旧 Lua 不会调用这两个函数，行为不变。
 19. **离场清台**：脚本开头、`end` / `goto_scene` / `death` 发射 `mod_hide_all()`，立刻隐藏官方台上人物并清掉自定义立绘。换背景 `scene` 不自动退场。切到下一章（`end.next_script`）时下一章开场也会再清一次，避免上一幕角色带到下一章。
 20. **自定义角色立绘朝向与体型**：原版立绘朝左。默认 `art_facing=left`，节点 `facing=left` 不翻、`right` 水平翻转。原图朝右时标为 `right`。`scale` 默认 100；1.4.3 起为任意可表示的正数百分比，支持小数，按完整站位矩形等比适配并从舞台锚点缩放（不代表可见脚底）。
@@ -640,7 +639,7 @@ Host 1.6.10 起，带 `extends` 的原版人物扩展也可使用 `biography` �
 - `audio_kind`：`music` / `sound` / `env`。
 - `character`（仅音频、可选）：用户角色引用或官方人物 id；省略表示旁白/系统/未关联。
 - 内容 ID：`[a-z][a-z0-9_]{0,31}.[a-z0-9][a-z0-9_]{0,47}`，禁止 `..`、`/`、`\`、`:`。
-- 缺失、类型不匹配、metadata 损坏、文件不存在、扩展名不支持、音频超过 20MB 或图片超过 8MB：pack 直接失败，不得 silently skip。
+- 缺失、类型不匹配、metadata 损坏、文件不存在或扩展名不支持：pack 直接失败，不得 silently skip。
 - Rust 侧唯一解析入口：`rust/lom-core/src/content.rs`。C# 侧契约实现：`ContentRef.cs` + `ModLoader`。
 
 使用说明见 `user_content.md`。
@@ -690,6 +689,8 @@ Host 1.5.15 支持在人物 `show` 和 `cg` 的 picture/item/event/big 显示步
 ### 无立绘画外音（Host 1.5.1）
 
 `say` 的 `mode: "offscreen"` 使用对话框显示声音，不加载、聚焦或复用人物立绘。`speaker_name` 可填写显示姓名，省略或空白时显示“？？？”。支持普通对白已有的字号、语音和明确指定人物的本句气泡；下一句对白恢复自己的姓名。
+
+对话和独白省略 `portrait` 或填空字符串时，沿用该人物当前立绘。明确保存 `portrait: "normal"` 会切换到该人物的普通表情。旁白和中央文本可同时指定 `character` 和 `portrait`，在保留旁白对白框的同时切换指定的舞台人物表情。旧工程保存的 `portrait` 照原值读取。
 
 角色目录中的“？？？”仍指对应的具体原版人物；无立绘声音请使用画外音模式。
 

@@ -1,6 +1,6 @@
 # lom_modkit 文档
 
-当前版本为 **1.6.22**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.22/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.22)
+当前版本为 **1.6.23**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.23/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.23)
 
 本版可新建和修改议题面板，并更换背景与人物。升级后请同步游戏 Host。
 

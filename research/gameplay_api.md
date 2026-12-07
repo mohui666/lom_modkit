@@ -561,7 +561,9 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 
 ## 2026-11-28 决斗回合对白与结算
 
-本机 `Mortal.Combat.CombatManager.StartAction` 完成动作、死亡判定和双方回合结束效果后，依次调用 `CombatRound.NextRound()`、`StartRound()`。Host 在这两调用前读取 `CurrentRounds`，使用 `CombatActionController.Say(string)` 播放该回合的对白。它用原版 `CombatDialogUI.Say`、`WaitNextInput()` 和 `Hide()`。双方存活且到达结束回合时走 `GameOver(true)`。初始化回合、普通胜负和未配置回合对白的决斗沿用原版入口。
+旧版在 `Mortal.Combat.CombatManager.StartAction(CombatActionResult)` 协程内完成死亡判定和回合结束效果，再调用 `CombatRound.NextRound()` 和 `StartRound()`。Host 在递增前读取 `CurrentRounds`，使用 `CombatActionController.Say(string)` 播放该回合的对白。该入口调用原版 `CombatDialogUI.Say`、`WaitNextInput()` 和 `Hide()`。双方存活且到达设定的结束回合时走 `GameOver(true)`。初始化回合、普通胜负和未配置回合对白的决斗沿用原版入口。
+
+Steam Build 27203622 的 `CombatManager.StartAction(CombatActionResult)` 和 `IdleRound()` 都调用 `ResolveRoundEnd(int, float)`。本机该协程的 `MoveNext` 在死亡分支和回合结束效果之后，依次读取 `_round`、调用 `CombatRound.NextRound()`、调用 `CombatManager.StartRound()`。Host 按这段 IL 选择一个回合结束协程。新版使用 `ResolveRoundEnd`，旧版回退到包含同一序列的 `StartAction`。
 ## 议题面板
 
 安装游戏的 `Fungus.MenuDialog.AddOption` 与 `Mortal.Core.CustomMenuDialog.AddOption/UpdateOptions` 管理选项和回调。`BreakOptionButton.UpdateContent` 读取四段议题值，并按行动次数、个人贡献度决定能否选择。Host 通过原版 `choose` 等待选择，保留原版分支编号。自定义议题选中后使用 `PlayerStatManagerData.Stats.Add` 扣点。
@@ -595,3 +597,13 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 `LegendInfoPanel.OnPanelOpen()` 读取本局的剧情键。`LegendStoryPanel.Open(LegendSave)` 和 `LibraryPanel.PrintLegendStory()` 读取选中档位的剧情键。三者都用 `LeanLocalizationResolver.GetString("LegendInfo/" + key)` 取正文。Host 只在这个解析入口识别带 MOD 前缀的正文快照。
 
 `EndGamePanel.Open(string)` 先按结局键查原版收藏条目，再显示 `_picImage`、标题和描述。确认后，`_saveLibrary` 控制原版保存传奇界面。MOD 自定义结局沿用独立结局键，已有自定义传奇正文时启用保存槽流程。`SaveSystem.SaveLegendData(int, string)` 写入传奇档位。Host 保护原版档位，并通过 `LibraryPanel.OnLegendSlotClickHandler(int)` 补上自定义结局快照的标题供玩家选择。
+
+Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSlotPager.OpenAtFirstEmptySlot()` 刷新存档页。`LegendSlotPager.SetPage(int, bool)` 复用存档按钮，`SaveLegendSlotPanel.SetSlot(int)` 更换绝对档位后调用 `Setup()`。Host 在刷新前还原按钮可用状态，刷新后按当前档位重新保护原版存档。使用旧版 `_saveSlots` 的面板仍在打开时刷新。
+
+## 2026-12-07 对白与旁白的立绘表情
+
+本机 `Fungus.PortraitState.portrait` 读取当前人物的 `portraitImage.sprite`，`PortraitController.ShowPortrait(Character, string)` 接收 Sprite 名称并使用人物当前站位。留空对白直接由当前 Sprite 组织 `setcharacter` 的参数；首次发言未登场时使用 `StoryCharacterController.Setup` 已加载的首张 Sprite，通过原版 `ShowPortrait` 登场。旁白指定表情时复用 Host 的 `CharacterPresentation.PortraitTransition`，经 `CharacterPlaceholder.LoadCharacterPortrait`、`GetPortrait` 和 `PortraitState.SetPortraitImageBySprite` 更新当前舞台实例。自定义人物沿用 Host 已有的立绘状态与发言入口。
+
+## 2026-12-07 连续独白遮罩
+
+本机 `Mortal.Story.StoryThinkMask.Show(bool)` 直接将 `CanvasGroup.alpha` 设为 1 或 0，`SetLastPosition()` 将遮罩置为最后的同级元素。`Mortal.Story.SayDialogPlaceholder.think` 单独选取独白对白框。生成的 Lua 沿用这两个遮罩入口，跨独白保留自动遮罩，并由手动遮罩步骤接管显隐。

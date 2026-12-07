@@ -129,8 +129,6 @@ pub(super) fn portrait_override(
     }
 }
 
-pub(super) const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
-
 #[derive(Debug, PartialEq)]
 pub(super) enum AssetSource<'a> {
     Project(&'a Asset),
@@ -141,14 +139,7 @@ impl<'a> AssetSource<'a> {
     pub(super) fn bytes(self) -> anyhow::Result<Cow<'a, [u8]>> {
         match self {
             Self::Project(bytes) => bytes.read(),
-            Self::Library(path) => {
-                use std::io::Read;
-                let file = std::fs::File::open(path)?;
-                let mut bytes = Vec::new();
-                file.take((MAX_IMAGE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-                anyhow::ensure!(bytes.len() <= MAX_IMAGE_BYTES, "预览素材单文件超过 32 MiB");
-                Ok(Cow::Owned(bytes))
-            }
+            Self::Library(path) => Ok(Cow::Owned(std::fs::read(path)?)),
         }
     }
 }
@@ -162,9 +153,6 @@ pub(super) struct Pixels {
 
 pub(super) fn decode(source: AssetSource<'_>, max_side: u32) -> Option<Pixels> {
     let bytes = source.bytes().ok()?;
-    if bytes.len() > MAX_IMAGE_BYTES {
-        return None;
-    }
     if lom_core::gif_image::is_gif(&bytes) {
         let decoded = lom_core::gif_image::decode(&bytes, Some(max_side.min(800))).ok()?;
         let source_size = [decoded.width as usize, decoded.height as usize];

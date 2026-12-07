@@ -384,11 +384,7 @@ fn audit_content(project: &Project) -> Vec<PreflightIssue> {
                     ));
                 } else if r.kind == "image" {
                     match project.assets.get(r.raw) {
-                        Some(asset) if asset.validate_source().is_ok() => {
-                            if let Err(error) = crate::content::check_media_size("image", r.raw, asset.len()) {
-                                out.push(PreflightIssue::new("error", "large_image", sid, nid, error.to_string()));
-                            }
-                        }
+                        Some(asset) if asset.validate_source().is_ok() => {}
                         _ => out.push(PreflightIssue::new(
                             "error", "missing_image", sid, nid, format!("图片不存在或已变化：{}", r.raw),
                         )),

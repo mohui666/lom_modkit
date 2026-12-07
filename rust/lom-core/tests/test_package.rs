@@ -287,13 +287,8 @@ fn stopped_user_audio_still_requires_referenced_content() {
 }
 
 #[test]
-fn writer_rejects_text_size_and_entry_count_limits() {
+fn writer_rejects_too_many_entries_and_explicit_directory_records() {
     let dir = tempfile::tempdir().unwrap();
-    let oversize = Entries::from([(
-        "too-big.json".into(),
-        vec![b' '; package::MAX_TEXT_BYTES as usize + 1],
-    )]);
-    assert!(package::write_package(oversize, &dir.path().join("text.lommod")).is_err());
     let many: Entries = (0..2048).map(|i| (format!("{i}.bin"), vec![])).collect();
     assert!(package::write_package(many, &dir.path().join("many.lommod")).is_err());
     assert!(package::write_package(
@@ -301,6 +296,36 @@ fn writer_rejects_text_size_and_entry_count_limits() {
         &dir.path().join("folder.lommod")
     )
     .is_err());
+}
+
+#[test]
+fn large_entries_and_physical_archives_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let baseline = dir.path().join("baseline.lommod");
+    lom_core::project::Project::new().export(&baseline).unwrap();
+    let mut entries = package::read_package(&baseline).unwrap();
+    entries.remove("package-content.sha256");
+    let asset = "assets/large.bin";
+    let size = 161 * 1024 * 1024;
+    entries.insert(asset.into(), vec![0xA5; size]);
+    let exported = dir.path().join("exported.lommod");
+    package::write_package(entries, &exported).unwrap();
+    let entries = package::read_package(&exported).unwrap();
+    assert_eq!(entries[asset].len(), size);
+
+    let stored = dir.path().join("stored.lommod");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&stored).unwrap());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, bytes) in entries {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(&bytes).unwrap();
+    }
+    zip.finish().unwrap();
+    assert!(fs::metadata(&stored).unwrap().len() > 160 * 1024 * 1024);
+    let reopened = lom_core::project::Project::open(&stored).unwrap();
+    assert_eq!(reopened.assets[asset].len(), size as u64);
+    assert_eq!(reopened.assets[asset].read().unwrap()[size - 1], 0xA5);
 }
 #[test]
 fn incomplete_free_trigger_does_not_weaken_month_condition() {
@@ -642,6 +667,91 @@ fn previous_visual_calls_can_be_imported_and_reexported_without_rewriting_raw_co
     let tampered_path = dir.path().join("raw-substitution.lommod");
     rewritten_hashes(tampered, &tampered_path);
     assert!(package::read_package(&tampered_path).is_err());
+}
+
+#[test]
+fn released_dialogue_portraits_remain_editable_and_reexport_with_current_behavior() {
+    let directory = tempfile::tempdir().unwrap();
+    let released = directory.path().join("released.lommod");
+    let bytes = include_bytes!("fixtures/released-1.6.22-dialogue-portraits.lommod");
+    fs::write(&released, bytes).unwrap();
+    let entries = package::read_package(&released).unwrap();
+    let mut project = lom_core::project::Project::open(&released).unwrap();
+    let nodes = project.stories.get_mut("main").unwrap()["nodes"]
+        .as_array_mut()
+        .unwrap();
+    assert_eq!(nodes[10]["portrait"], "normal");
+    assert_eq!(nodes[7]["portrait"], "shy");
+    assert!(nodes[4].get("portrait").is_none());
+    nodes[4]["text"] = json!("编辑后仍沿用表情。");
+
+    let saved = directory.path().join("edited-project");
+    project.save_to(&saved).unwrap();
+    let saved = lom_core::project::Project::open(&saved).unwrap();
+    let exported = directory.path().join("exported.lommod");
+    saved.export(&exported).unwrap();
+    assert_eq!(
+        lom_core::project::Project::open(&exported).unwrap().stories,
+        saved.stories
+    );
+    let generated = package::read_package(&exported).unwrap();
+    let lua = std::str::from_utf8(&generated["lua/main.lua"]).unwrap();
+    assert!(lua.contains("setcharacter(actor, current and current.name)"));
+    assert!(lua.contains("mod_char_portrait_transition(\"player\", \"shy\", 0, true)"));
+    assert!(lua.contains("characters.GetPortrait(\"player\", \"normal\")"));
+    assert_eq!(fs::read(&released).unwrap(), bytes);
+
+    let mut substituted = entries;
+    substituted
+        .get_mut("lua/main.lua")
+        .unwrap()
+        .extend_from_slice(b"\nreturn false\n");
+    let invalid = directory.path().join("substituted.lommod");
+    rewritten_hashes(substituted, &invalid);
+    let (report, opened) = package::inspect_package_with_project(&invalid).unwrap();
+    assert_eq!(report["integrity_verified"], true);
+    assert_eq!(report["source_lua_match"], false);
+    assert!(opened.is_none());
+}
+
+#[test]
+fn released_per_line_think_masks_open_and_reexport_as_continuous() {
+    let directory = tempfile::tempdir().unwrap();
+    let released = directory.path().join("released.lommod");
+    let bytes = include_bytes!("fixtures/released-1.6.22-think-mask.lommod");
+    fs::write(&released, bytes).unwrap();
+    let mut entries = package::read_package(&released).unwrap();
+    let lua = std::str::from_utf8(&entries["lua/main.lua"]).unwrap();
+    assert_eq!(lua.matches("os_mask.Show(false)").count(), 2);
+
+    let mut project = lom_core::project::Project::open(&released).unwrap();
+    project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!("编辑第一句");
+    let saved = directory.path().join("saved");
+    project.save_to(&saved).unwrap();
+    let saved = lom_core::project::Project::open(&saved).unwrap();
+    assert_eq!(saved.stories, project.stories);
+    let exported = directory.path().join("exported.lommod");
+    saved.export(&exported).unwrap();
+    assert_eq!(
+        lom_core::project::Project::open(&exported).unwrap().stories,
+        saved.stories
+    );
+    let generated = package::read_package(&exported).unwrap();
+    let lua = std::str::from_utf8(&generated["lua/main.lua"]).unwrap();
+    assert_eq!(lua.matches("\t__lom_begin_think_mask()\n").count(), 2);
+    assert_eq!(lua.matches("os_mask.Show(false)").count(), 1);
+    assert_eq!(fs::read(&released).unwrap(), bytes);
+
+    entries
+        .get_mut("lua/main.lua")
+        .unwrap()
+        .extend_from_slice(b"\n-- substituted\n");
+    let substituted = directory.path().join("substituted.lommod");
+    rewritten_hashes(entries, &substituted);
+    let (report, project) = package::inspect_package_with_project(&substituted).unwrap();
+    assert_eq!(report["integrity_verified"], true);
+    assert_eq!(report["source_lua_match"], false);
+    assert!(project.is_none());
 }
 
 #[test]

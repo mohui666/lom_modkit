@@ -65,6 +65,14 @@ def main():
     (output / "story.json").write_text(json.dumps(fixture["story"],ensure_ascii=False),encoding="utf-8")
     subprocess.run([str(args.lomc.resolve()),"compile",str(output/"story.json"),"-o",str(output/"compiled.lua")],check=True,cwd=root)
     subprocess.run([str(args.lomc.resolve()),"compile",str(root/"rust/lom-core/tests/fixtures/message-controls.json"),"-o",str(output/"message-controls.lua")],check=True,cwd=root)
+    think_terminal = output / "think-mask-terminal.json"
+    think_terminal.write_text(json.dumps({"id": "main", "story_schema": 2, "start": "last", "nodes": [
+        {"id": "last", "type": "say", "mode": "think", "character": "player", "text": "最后一句"},
+        {"id": "done", "type": "end"},
+    ]}, ensure_ascii=False), encoding="utf-8")
+    for path in [root / "rust/lom-core/tests/fixtures/think-mask.json", think_terminal]:
+        subprocess.run([str(args.lomc.resolve()), "compile", str(path), "-o", str(output / (path.stem + ".lua"))],
+                       check=True, cwd=root)
     environment = dict(os.environ, DOTNET_ROOT=str(args.dotnet.resolve().parent))
     subprocess.run([str(args.dotnet.resolve()),"build",str(root/"tools/tests/vanilla_patch_lua/VanillaPatchLua.csproj"),
                     "-p:FungusAssembly="+str(args.fungus.resolve()),

@@ -38,20 +38,15 @@ fn a_large_structured_chapter_exports_and_reopens_with_its_parsed_metadata() {
     project.stories.insert("main".into(), story);
     let json_bytes = lom_core::stable_json(&project.stories["main"]).unwrap();
     assert!(
-        json_bytes.len() as u64 > package::MAX_TEXT_BYTES,
-        "The regression needs a structured chapter over the ordinary text bound: {}",
+        json_bytes.len() > 4 * 1024 * 1024,
+        "The regression needs a structured chapter over the former text bound: {}",
         json_bytes.len()
     );
-    assert!((json_bytes.len() as u64) < package::MAX_ENTRY_BYTES);
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("large-chapter.lommod");
     project.export(&path).unwrap();
     let reopened = Project::open(&path).unwrap();
     assert_eq!(reopened.stories, project.stories);
-    assert!(
-        package::read_package(&path).unwrap()["lua/main.lua"].len() as u64
-            <= package::MAX_TEXT_BYTES
-    );
 }
 #[test]
 fn cross_platform_archive_paths_and_unicode_collisions_are_rejected() {

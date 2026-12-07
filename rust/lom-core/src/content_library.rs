@@ -12,7 +12,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const MAX_CONTENT_PACK_BYTES: u64 = package::MAX_TOTAL;
 const MANIFEST: &str = "content-pack.json";
 const HASH: &str = "package-content.sha256";
 const SHARE_META: &str = ".lomcontent.json";
@@ -203,18 +202,12 @@ pub fn export_content_pack(
     let dependencies = normalize_dependencies(dependencies, id)?;
     let mut entries = package::Entries::new();
     let mut files = vec![];
-    let mut total = 0;
     for filename in content::listed_content_files(&record.metadata) {
         let source =
             package::resolve_confined_file(&record.folder, &record.folder.join(&filename))?;
         let key = format!("files/{filename}");
         let asset = project::Asset::from_file(&key, &source)?;
-        content::check_media_size(&record.content_type, &key, asset.len())?;
-        total += asset.len();
-        ensure!(
-            total <= MAX_CONTENT_PACK_BYTES,
-            "内容包解压后超过 128 MiB（已统计 {total} 字节）。请缩小该素材的文件后重试。"
-        );
+        ensure!(!asset.is_empty(), "素材文件为空：{key}");
         let bytes = asset.read()?.into_owned();
         files.push(json!({"path":key,"size":bytes.len(),"sha256":sha(&bytes)}));
         entries.insert(key, bytes);
@@ -237,14 +230,6 @@ pub fn export_content_pack(
     info.missing_dependencies.clear();
     Ok(info)
 }
-fn check_content_package_size(size: u64) -> Result<()> {
-    ensure!(
-        size <= MAX_CONTENT_PACK_BYTES,
-        "内容包文件超过 128 MiB（{size} 字节）。请减小素材后重新导出。"
-    );
-    Ok(())
-}
-
 #[cfg(windows)]
 fn immutable_content_input(path: &Path) -> Result<fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -257,11 +242,10 @@ fn immutable_content_input(path: &Path) -> Result<fs::File> {
 fn immutable_content_input(path: &Path) -> Result<fs::File> {
     let file = fs::File::open(path)?;
     let size = file.metadata()?.len();
-    check_content_package_size(size)?;
     // A private disk snapshot keeps hashing and decoding bound to the same
     // bytes on systems where another process can still modify an open file.
     let mut snapshot = tempfile::tempfile()?;
-    let copied = io::copy(&mut file.take(size + 1), &mut snapshot)?;
+    let copied = io::copy(&mut file.take(size.saturating_add(1)), &mut snapshot)?;
     ensure!(copied == size, "内容包在读取期间发生变化。请重新选择完整的内容包。");
     snapshot.rewind()?;
     Ok(snapshot)
@@ -270,13 +254,10 @@ fn immutable_content_input(path: &Path) -> Result<fs::File> {
 fn archive_entries(path: &Path) -> Result<(String, package::Entries)> {
     let mut snapshot = immutable_content_input(path)?;
     let size = snapshot.metadata()?.len();
-    check_content_package_size(size)?;
     let mut hash = Sha256::new();
-    io::copy(&mut (&mut snapshot).take(size + 1), &mut hash)?;
+    io::copy(&mut (&mut snapshot).take(size.saturating_add(1)), &mut hash)?;
     snapshot.rewind()?;
-    let entries = package::read_archive_with_limits(
-        &mut snapshot, MAX_CONTENT_PACK_BYTES, content::MAX_AUDIO_BYTES,
-    )?;
+    let entries = package::read_archive(&mut snapshot)?;
     Ok((format!("{:X}", hash.finalize()), entries))
 }
 fn inspect_loaded(
@@ -288,10 +269,6 @@ fn inspect_loaded(
     let bytes = entries
         .get(MANIFEST)
         .context("内容包缺少 content-pack.json")?;
-    ensure!(
-        bytes.len() <= 4 * 1024 * 1024,
-        "content-pack.json 超过 4 MiB 上限"
-    );
     let manifest: Value =
         serde_json::from_str(std::str::from_utf8(bytes)?.trim_start_matches('\u{feff}'))?;
     for key in ["content_pack_format", "content_schema"] {
@@ -339,7 +316,6 @@ fn inspect_loaded(
             .to_uppercase();
         let data = entries.get(path).context("内容包缺少已声明文件")?;
         ensure!(data.len() as u64 == size, "{path} 的实际大小与声明不一致");
-        content::check_media_size(kind, path, size)?;
         ensure!(sha(data) == hash, "{path} 的 SHA-256 与声明不一致");
         normalized.push(json!({"path":path,"size":size,"sha256":hash}));
         allowed.insert(path.into());

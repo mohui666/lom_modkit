@@ -516,6 +516,9 @@ pub fn build_playtest_prelude(story: &Value, target: &str) -> Vec<Value> {
         }
         nodes.push(picture);
     }
+    if state["manual_think_mask"] == true {
+        nodes.push(json!({"type":"mask","show":true}));
+    }
     // Start the currently active looping tracks after preparing the visual
     // state. Music comes first: a custom music start stops official ambience.
     // One-shot effects before the selected step must not be played again.
@@ -674,6 +677,7 @@ fn apply(s: &mut Value, n: &Value) {
             }
             s["raw_preview"] = json!(report);
         }
+        "mask" => s["manual_think_mask"] = json!(n["show"] == true),
         "parallel" => {
             let actions = lom_core::parallel::actions(n);
             if actions
@@ -909,22 +913,27 @@ fn apply(s: &mut Value, n: &Value) {
             }
         }
         "say" => {
-            if apply_narration_highlight(s, n) {
-                return;
-            }
-            if !cid.is_empty()
-                && matches!(
-                    n["mode"].as_str().unwrap_or("character"),
-                    "character" | "think"
-                )
-                && s["actors"].get(cid).is_none()
-            {
+            let mode = n["mode"].as_str().unwrap_or("character");
+            let inherited = n["inherit_dialog"] == true;
+            let onstage_speaker = !cid.is_empty() && matches!(mode, "character" | "think");
+            if !inherited && onstage_speaker && s["actors"].get(cid).is_none() {
                 let actor = s["hidden_actors"].get(cid).cloned().unwrap_or_else(|| json!({
                     "position":"M","portrait":"normal","facing":"right","offset_x":0.0,"offset_y":0.0,"rotation":0.0,"dimmed":false
                 }));
                 s["actors"][cid] = actor;
             }
-            s["speaker"] = json!(cid);
+            if !inherited
+                && (onstage_speaker || matches!(mode, "narrative" | "center"))
+                && !text(n, "portrait").is_empty()
+                && s["actors"].get(cid).is_some()
+            {
+                s["actors"][cid]["portrait"] = n["portrait"].clone();
+            }
+            if !inherited && apply_narration_highlight(s, n) {
+                return;
+            }
+            let speaker = if onstage_speaker { cid } else { "" };
+            s["speaker"] = json!(speaker);
             let ids: Vec<String> = s["dimming_modes"]
                 .as_object()
                 .unwrap()
@@ -939,22 +948,22 @@ fn apply(s: &mut Value, n: &Value) {
                     s["dimming_modes"][&id] = json!("auto");
                     s["dimming"].as_object_mut().unwrap().remove(&id);
                     if s["actors"].get(&id).is_some() {
-                        s["actors"][&id]["dimmed"] = json!(id != cid);
+                        s["actors"][&id]["dimmed"] = json!(id != speaker);
                     }
                 }
             }
-            let onstage_speaker = !cid.is_empty()
-                && matches!(n["mode"].as_str().unwrap_or("character"), "character" | "think");
             let cast: Vec<String> = s["actors"]
                 .as_object()
                 .unwrap()
                 .keys()
-                .filter(|id| onstage_speaker || !id.starts_with("user:") && !cid.starts_with("user:"))
+                .filter(|id| {
+                    onstage_speaker || !id.starts_with("user:") && !speaker.starts_with("user:")
+                })
                 .cloned()
                 .collect();
             for id in cast {
-                if n["inherit_dialog"] != true && s["dimming"].get(&id).is_none() {
-                    s["actors"][&id]["dimmed"] = json!(id != cid);
+                if !inherited && s["dimming"].get(&id).is_none() {
+                    s["actors"][&id]["dimmed"] = json!(id != speaker);
                 }
             }
             if !text(n, "mood_icon").is_empty() {
@@ -963,10 +972,6 @@ fn apply(s: &mut Value, n: &Value) {
                     .filter(|id| !id.is_empty())
                     .unwrap_or(cid);
                 s["dialogue_mood"] = json!({"character":target, "icon":n["mood_icon"]});
-            }
-            if s["actors"].get(cid).is_some() {
-                s["actors"][cid]["portrait"] =
-                    n.get("portrait").cloned().unwrap_or(json!("normal"));
             }
             s["dialog"] = n.clone();
         }
@@ -2120,9 +2125,6 @@ impl Preview {
                 }
                 AssetSource::Library(file) => {
                     let metadata = std::fs::metadata(file).ok()?;
-                    if metadata.len() > assets::MAX_IMAGE_BYTES as u64 {
-                        return None;
-                    }
                     format!(
                         "library:{}:{path}:{}:{:?}",
                         self.library_revision,
@@ -5963,6 +5965,56 @@ end
         assert_eq!(playback_duration(&story["nodes"][1]), 3.0);
         assert_eq!(simulate(&story, "line")["actors"]["a"]["position"], "R1");
         assert_eq!(story, original);
+    }
+
+    #[test]
+    fn dialogue_keeps_portraits_and_highlighted_narration_changes_only_its_target() {
+        let story = json!({"start":"a","nodes":[
+            {"id":"a","type":"show","character":"player","portrait":"angry1"},
+            {"id":"b","type":"show","character":"brother1","portrait":"nervous1"},
+            {"id":"keep","type":"say","character":"player","text":"沿用"},
+            {"id":"empty","type":"say","character":"player","portrait":"","text":"留空"},
+            {"id":"narration","type":"say","mode":"narrative","character":"player",
+             "portrait":"shy","text":"旁白","highlight_characters":["player","brother1"]},
+            {"id":"think","type":"say","mode":"think","character":"player","text":"独白"},
+            {"id":"normal","type":"say","character":"player","portrait":"normal","text":"普通"}
+        ]});
+        for (node, portrait) in [
+            ("keep", "angry1"),
+            ("empty", "angry1"),
+            ("narration", "shy"),
+            ("think", "shy"),
+            ("normal", "normal"),
+        ] {
+            let state = simulate(&story, node);
+            assert_eq!(state["actors"]["player"]["portrait"], portrait);
+            assert_eq!(state["actors"]["brother1"]["portrait"], "nervous1");
+        }
+        let prelude = build_playtest_prelude(&story, "think");
+        assert!(prelude.iter().any(|node| node["type"] == "show"
+            && node["character"] == "player"
+            && node["portrait"] == "shy"));
+    }
+
+    #[test]
+    fn playtest_prelude_restores_manually_shown_think_mask() {
+        let story = json!({"start":"automatic","nodes":[
+            {"id":"automatic","type":"say","mode":"think","character":"player","text":"独白"},
+            {"id":"show","type":"mask","show":true},
+            {"id":"first","type":"say","mode":"think","character":"player","text":"首句"},
+            {"id":"target","type":"say","mode":"think","character":"player","text":"次句"},
+            {"id":"hide","type":"parallel","actions":[{"type":"wait","seconds":0.2},{"type":"mask","show":false}]},
+            {"id":"after","type":"say","character":"player","text":"普通对白"}
+        ]});
+        assert!(!build_playtest_prelude(&story, "show")
+            .iter()
+            .any(|node| node["type"] == "mask"));
+        assert!(build_playtest_prelude(&story, "target")
+            .iter()
+            .any(|node| node["type"] == "mask" && node["show"] == true));
+        assert!(!build_playtest_prelude(&story, "after")
+            .iter()
+            .any(|node| node["type"] == "mask"));
     }
 
     #[test]

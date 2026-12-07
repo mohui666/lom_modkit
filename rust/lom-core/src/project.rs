@@ -11,7 +11,7 @@ use std::{
 mod stories;
 pub use stories::Stories;
 mod assets;
-pub use assets::{check_local_asset_file, check_local_asset_sizes, Asset, Assets, MAX_LOCAL_ASSET_FILES, MAX_LOCAL_ASSET_FILE_BYTES};
+pub use assets::{check_local_asset_count, Asset, Assets, MAX_LOCAL_ASSET_FILES};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
@@ -345,9 +345,7 @@ impl Project {
     }
 
     fn save_documents(&mut self, target: &Path, removals: &[PathBuf], recovery: Option<&Value>) -> Result<()> {
-        check_local_asset_sizes(
-            self.assets.iter().map(|(name, data)| (name.as_str(), data.len())),
-        )?;
+        check_local_asset_count(self.assets.len())?;
         if target.extension().and_then(|s| s.to_str()) == Some("lommod") {
             ensure!(removals.is_empty(), "导出作品包不能删除工程文件");
             self.export(target)?;
@@ -493,7 +491,7 @@ impl Project {
             writes.push((dest, FileContents::Asset(asset)));
         }
         // Unowned files already in the destination will be visible on reopen.
-        // Include them in the same path, count and single-file checks.
+        // Include them in the same path and file count checks.
         if let Some(canonical) = &canonical {
             for name in existing.keys() {
                 let path = canonical.join(name);
@@ -671,6 +669,10 @@ fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
+    atomic_write_from(path, bytes)
+}
+
+pub(crate) fn atomic_write_from(path: &Path, mut source: impl std::io::Read) -> Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -688,7 +690,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
             parent.display()
         )
     })?;
-    temp.write_all(bytes)
+    std::io::copy(&mut source, &mut temp)
         .with_context(|| format!("无法写入目标文件：{}", path.display()))?;
     temp.as_file()
         .sync_all()
@@ -745,20 +747,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_asset_budget_is_independent_of_archive_and_single_file_limits() {
-        let entry = MAX_LOCAL_ASSET_FILE_BYTES;
-        for files in [3, 4, 5, 12, MAX_LOCAL_ASSET_FILES] {
-            assert!(check_local_asset_sizes((0..files).map(|_| ("audio.wav", entry))).is_ok());
-        }
-        assert!(check_local_asset_sizes((0..=MAX_LOCAL_ASSET_FILES).map(|_| ("audio.wav", 0)))
-            .unwrap_err()
-            .to_string()
-            .contains(&MAX_LOCAL_ASSET_FILES.to_string()));
-        assert!(check_local_asset_sizes([("audio.wav", entry - 1)]).is_ok());
-        assert!(check_local_asset_sizes([("large.wav", entry + 1)])
-            .unwrap_err()
-            .to_string()
-            .contains("32 MiB"));
+    fn local_asset_budget_still_limits_file_count() {
+        assert!(check_local_asset_count(MAX_LOCAL_ASSET_FILES).is_ok());
+        assert!(check_local_asset_count(MAX_LOCAL_ASSET_FILES + 1).is_err());
     }
 
     #[test]
@@ -771,12 +762,12 @@ mod tests {
         for index in 0..9 {
             let mut asset = fs::File::create(assets.join(format!("{index}.bin"))).unwrap();
             asset.write_all(&[index]).unwrap();
-            asset.set_len(MAX_LOCAL_ASSET_FILE_BYTES).unwrap();
+            asset.set_len(33 * 1024 * 1024).unwrap();
         }
         let path = assets.join("8.bin");
         let modified = path.metadata().unwrap().modified().unwrap();
         let mut project = Project::open(&source).unwrap();
-        assert_eq!(project.assets.values().map(Asset::len).sum::<u64>(), 288 * 1024 * 1024);
+        assert_eq!(project.assets.values().map(Asset::len).sum::<u64>(), 297 * 1024 * 1024);
         assert!(project.assets.values().all(|asset| asset.resident().is_none()));
         project.stories.get_mut("main").unwrap()["title"] = json!("大工程已编辑");
         project.save_to(&source.canonicalize().unwrap()).unwrap();
@@ -791,7 +782,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_assets_and_foreign_save_as_target_fail_before_writing() {
+    fn foreign_save_as_target_is_preserved() {
         let root = tempfile::tempdir().unwrap();
         let original = root.path().join("original");
         let mut project = Project::new();
@@ -800,15 +791,12 @@ mod tests {
         let chapter = original.join("story/main.json");
         let bytes = fs::read(&chapter).unwrap();
         project.stories.get_mut("main").unwrap()["title"] = json!("未保存");
-        project.assets.insert("assets/large.bin".into(), vec![0; MAX_LOCAL_ASSET_FILE_BYTES as usize + 1]);
-        assert!(project.save_to(&original).is_err());
-        assert_eq!(fs::read(&chapter).unwrap(), bytes);
-        project.assets.clear();
 
         let destination = root.path().join("foreign");
         fs::create_dir_all(destination.join("assets")).unwrap();
+        project.assets.insert("assets/huge".into(), vec![1]);
         fs::File::create(destination.join("assets/huge")).unwrap()
-            .set_len(MAX_LOCAL_ASSET_FILE_BYTES + 1).unwrap();
+            .set_len(33 * 1024 * 1024).unwrap();
         assert!(project.save_to(&destination).is_err());
         assert!(!destination.join("manifest.json").exists());
         assert!(!destination.join("story/main.json").exists());

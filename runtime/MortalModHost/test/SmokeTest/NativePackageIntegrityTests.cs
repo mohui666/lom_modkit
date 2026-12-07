@@ -14,7 +14,7 @@ namespace MortalModHost
         {
             if (requireNative && !NativeSha256.IsAvailable) throw new Exception("package integrity requires actual native SHA");
             PairedDigests();
-            ZipTextSizing();
+            ZipEntrySizing();
             string folder = Path.Combine(Path.GetTempPath(), "lom-package-pair-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             try
@@ -106,24 +106,25 @@ namespace MortalModHost
                 Check(Same(first.Finish(), Digest(new byte[0])), "rejected pair must not update first digest");
             }
         }
-        private static void ZipTextSizing()
+        private static void ZipEntrySizing()
         {
-            MethodInfo exact = typeof(ModLoader).GetMethod("ReadZipTextBytes", BindingFlags.NonPublic | BindingFlags.Static);
-            MethodInfo old = typeof(ModLoader).GetMethod("ReadBoundedBytes", BindingFlags.NonPublic | BindingFlags.Static);
+            MethodInfo read = typeof(ModLoader).GetMethod("ReadZipEntryBytes", BindingFlags.NonPublic | BindingFlags.Static);
             foreach (int actual in new[] { 0, 1, 7, 81921 })
             foreach (int declared in new[] { 0, 1, 7, 81921 })
-            foreach (int maximum in new[] { 7, 100000 })
             {
-                if (declared > maximum) continue; // Caller enforces the entry size limit first.
                 var input = new byte[actual]; new Random(actual).NextBytes(input);
-                byte[] expected = null, result = null; string expectedError = null, error = null;
                 using (var stream = new ShortReads(input))
-                    try { expected = (byte[])old.Invoke(null, new object[] { stream, (long)maximum, "fixture" }); }
-                    catch (TargetInvocationException failure) { expectedError = failure.InnerException.GetType().Name + ":" + failure.InnerException.Message; }
-                using (var stream = new ShortReads(input))
-                    try { result = (byte[])exact.Invoke(null, new object[] { stream, (long)declared, (long)maximum, "fixture" }); }
-                    catch (TargetInvocationException failure) { error = failure.InnerException.GetType().Name + ":" + failure.InnerException.Message; }
-                Check(error == expectedError && (error != null || Same(result, expected)), "ZIP text sizing/short-read/actual-limit equivalence");
+                {
+                    try
+                    {
+                        byte[] result = (byte[])read.Invoke(null, new object[] { stream, (long)declared, "fixture" });
+                        Check(actual == declared && Same(result, input), "ZIP entry accepts only its declared size");
+                    }
+                    catch (TargetInvocationException failure)
+                    {
+                        Check(actual != declared && failure.InnerException is FormatException, "ZIP entry rejects size mismatch");
+                    }
+                }
             }
         }
         private sealed class ShortReads : MemoryStream

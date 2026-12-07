@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using BepInEx.Logging;
 using HarmonyLib;
 using Mortal.Core;
@@ -33,6 +34,13 @@ namespace MortalModHost
             if (button == null || ProtectedSlots.ContainsKey(button)) return;
             ProtectedSlots.Add(button, button.interactable);
             button.interactable = false;
+        }
+
+        internal static void RestoreSlot(Button button)
+        {
+            if (button == null || !ProtectedSlots.TryGetValue(button, out bool interactable)) return;
+            button.interactable = interactable;
+            ProtectedSlots.Remove(button);
         }
 
         internal static void EndSavePanel()
@@ -72,17 +80,25 @@ namespace MortalModHost
     [HarmonyPatch(typeof(EndGamePanel), nameof(EndGamePanel.OnSaveLegendPanelOpen))]
     internal static class CustomLegendSavePanelPatch
     {
-        private static void Prefix(SaveLegendSlotPanel[] ____saveSlots)
+        private static readonly FieldInfo LegacySlots = typeof(EndGamePanel).GetField(
+            "_saveSlots", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        private static void Prefix(EndGamePanel __instance)
         {
-            if (!LegendTextRuntime.SavingCustomEnding) return;
-            foreach (SaveLegendSlotPanel slot in ____saveSlots)
-                slot.Setup();
+            // Newer builds refresh each page through LegendSlotPager.SetPage.
+            if (!LegendTextRuntime.SavingCustomEnding ||
+                !(LegacySlots?.GetValue(__instance) is SaveLegendSlotPanel[] slots)) return;
+            foreach (SaveLegendSlotPanel slot in slots)
+                slot?.Setup();
         }
     }
 
     [HarmonyPatch(typeof(SaveLegendSlotPanel), nameof(SaveLegendSlotPanel.Setup))]
     internal static class ProtectOfficialLegendSlotPatch
     {
+        // The pager can reuse the same button for a different absolute slot.
+        private static void Prefix(Button ____button) => LegendTextRuntime.RestoreSlot(____button);
+
         private static void Postfix(LegendSave ____currentData, Button ____button)
         {
             if (LegendTextRuntime.SavingCustomEnding && LegendTextRuntime.IsOfficialSlot(____currentData))

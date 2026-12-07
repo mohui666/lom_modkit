@@ -423,7 +423,8 @@ impl App {
                 },
                 "素材类型与文件格式不符"
             );
-            let bytes = lom_core::content::read_media_asset(kind, path)?;
+            let bytes = std::fs::read(path)?;
+            anyhow::ensure!(!bytes.is_empty(), "素材文件为空");
             if ext == "gif" {
                 lom_core::gif_image::first_frame(&bytes)
                     .with_context(|| format!("GIF 无法解码：{}", path.display()))?;
@@ -501,12 +502,8 @@ impl App {
         meta = lom_core::content::content_metadata_payload(&checked);
         let key = format!("{prefix}/content.json");
         payload.insert(key.clone(), lom_core::project::Asset::from(lom_core::stable_json(&meta)?));
-        lom_core::project::check_local_asset_sizes(
-            self.project.assets.iter()
-                .filter(|(name, _)| !payload.contains_key(*name))
-                .chain(&payload)
-                .map(|(name, data)| (name.as_str(), data.len())),
-        )?;
+        let additions = payload.keys().filter(|name| !self.project.assets.contains_key(*name)).count();
+        lom_core::project::check_local_asset_count(self.project.assets.len() + additions)?;
         self.project.assets.extend(payload);
         self.asset_selection = key;
         self.asset_dirty = true;

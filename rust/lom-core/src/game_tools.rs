@@ -178,25 +178,12 @@ pub fn install_mod(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf>
     );
     // Validate the captured bytes, then install exactly that immutable snapshot.
     // Reopening the caller's path after validation could copy a replaced package.
-    let mut source_file = fs::File::open(source)?;
-    ensure!(
-        source_file.metadata()?.len() <= package::MAX_PACKAGE_BYTES,
-        "Mod 包超过 160 MiB 上限"
-    );
-    let mut bytes = vec![];
-    source_file
-        .by_ref()
-        .take(package::MAX_PACKAGE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 <= package::MAX_PACKAGE_BYTES,
-        "Mod 包超过 160 MiB 上限"
-    );
     let workspace = crate::workdir::create()?;
     let mut snapshot = tempfile::NamedTempFile::new_in(workspace.path())?;
-    std::io::Write::write_all(&mut snapshot, &bytes)?;
+    std::io::copy(&mut fs::File::open(source)?, &mut snapshot)?;
     let entries = package::read_package(snapshot.path())?;
     let manifest: Value = serde_json::from_slice(&entries["manifest.json"])?;
+    drop(entries);
     let installed = matching_installed_mod(root, &manifest)?;
     let (name, enabled) = if let Some(row) = &installed {
         (
@@ -241,7 +228,7 @@ pub fn install_mod(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf>
         );
         ensure_same_mod_identity(&manifest, &previous, &target)?;
     }
-    atomic_write(&target, &bytes)?;
+    crate::project::atomic_write_from(&target, snapshot.reopen()?)?;
     Ok(target)
 }
 
@@ -300,16 +287,9 @@ pub fn check_export_mod_ids(target: &Path, manifest: &Value) -> Result<()> {
         }
         let previous = (|| -> Result<Value> {
             let file = fs::File::open(&path)?;
-            ensure!(
-                file.metadata()?.len() <= package::MAX_PACKAGE_BYTES,
-                "包过大"
-            );
             let mut archive = zip::ZipArchive::new(file)?;
-            let manifest = archive.by_name("manifest.json")?;
-            ensure!(manifest.size() <= package::MAX_TEXT_BYTES, "作品设置过大");
-            Ok(serde_json::from_reader(
-                manifest.take(package::MAX_TEXT_BYTES + 1),
-            )?)
+            let mut manifest = archive.by_name("manifest.json")?;
+            Ok(serde_json::from_slice(&package::read_entry_bytes(&mut manifest)?)?)
         })();
         if let Ok(previous) = previous {
             ensure_same_mod_identity(manifest, &previous, &path)?;
@@ -1415,23 +1395,11 @@ pub fn remove_preview_packages(root: &Path) -> Result<Vec<PathBuf>> {
                 continue;
             }
             // Historical preview packs can predate current Lua integrity records.
-            // Read only their bounded identity manifest; never import or execute them.
-            if fs::metadata(&path)?.len() > package::MAX_PACKAGE_BYTES {
-                continue;
-            }
+            // Read only their identity manifest; never import or execute them.
             let manifest = (|| -> Result<Value> {
                 let mut archive = zip::ZipArchive::new(fs::File::open(&path)?)?;
-                let entry = archive.by_name("manifest.json")?;
-                ensure!(entry.size() <= package::MAX_TEXT_BYTES, "manifest 过大");
-                let mut bytes = vec![];
-                entry
-                    .take(package::MAX_TEXT_BYTES + 1)
-                    .read_to_end(&mut bytes)?;
-                ensure!(
-                    bytes.len() as u64 <= package::MAX_TEXT_BYTES,
-                    "manifest 过大"
-                );
-                Ok(serde_json::from_slice(&bytes)?)
+                let mut entry = archive.by_name("manifest.json")?;
+                Ok(serde_json::from_slice(&package::read_entry_bytes(&mut entry)?)?)
             })();
             if let Ok(manifest) = manifest {
                 if manifest["id"] == PREVIEW_ID || manifest["campaign_id"] == PREVIEW_ID {

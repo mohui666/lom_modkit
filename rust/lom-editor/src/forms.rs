@@ -1190,6 +1190,10 @@ impl Catalog {
         if let Some(portrait) = node["portrait"].as_str().filter(|s| !s.is_empty()) {
             let options = self.options("portrait", node, &[], &[]);
             if !options.iter().any(|(id, _)| id == portrait) {
+                if node["type"] == "say" {
+                    node.as_object_mut().unwrap().remove("portrait");
+                    return;
+                }
                 let fallback = if options.iter().any(|(id, _)| id == "normal") {
                     "normal"
                 } else {
@@ -1950,8 +1954,8 @@ impl Catalog {
                                 }
                             } else {
                                 let absent_label = absent_label(node, key, kind);
-                                let empty_optional_choice = optional
-                                    && kind.starts_with("enum:") && s.is_empty();
+                                let empty_optional_choice = optional && s.is_empty()
+                                    && (kind.starts_with("enum:") || node["type"] == "say" && key == "portrait");
                                 let display = if !present || empty_optional_choice {
                                     absent_label.clone()
                                 } else if let Some((_, name)) =
@@ -2633,6 +2637,9 @@ fn is_selector(kind: &str) -> bool {
         )
 }
 fn absent_label(node: &Value, key: &str, kind: &str) -> String {
+    if node["type"] == "say" && key == "portrait" {
+        return crate::i18n::key("editor.form.current_portrait");
+    }
     if node["type"] == "character_title" && key == "name_action" {
         return tr("保持不变");
     }
@@ -2857,6 +2864,23 @@ fn event_fade_field_is_only_visible_for_showing_a_book_event() {
         .get("fade_in")
         .is_some_and(|v| v.as_f64().is_some_and(|v| v > 0.0)));
 }
+#[test]
+fn dialogue_character_and_optional_portrait_precede_text() {
+    let catalog = Catalog::new();
+    let fields = catalog.schema["NODE_SCHEMAS"]["say"]["fields"]
+        .as_array()
+        .unwrap();
+    let index = |key| fields.iter().position(|field| field[0] == key).unwrap();
+    assert!(index("character") < index("portrait"));
+    assert!(index("portrait") < index("text"));
+    let mut line = catalog.new_node("say", "line".into());
+    assert!(line.get("portrait").is_none());
+    line["character"] = json!("player");
+    line["portrait"] = json!("angry1");
+    catalog.select_appearance(&mut line, "chicken1");
+    assert!(line.get("portrait").is_none());
+}
+
 #[test]
 fn portrait_and_narration_controls_follow_the_selected_mode() {
     let node = json!({"type":"portrait"});

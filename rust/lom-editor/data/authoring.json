@@ -1492,6 +1492,18 @@
           true
         ],
         [
+          "character",
+          "人物",
+          "character",
+          true
+        ],
+        [
+          "portrait",
+          "表情",
+          "portrait",
+          true
+        ],
+        [
           "text",
           "文本",
           "multiline",
@@ -1513,18 +1525,6 @@
           "auto_wait_seconds",
           "播完停留（秒）",
           "float",
-          true
-        ],
-        [
-          "character",
-          "人物",
-          "character",
-          true
-        ],
-        [
-          "portrait",
-          "表情",
-          "portrait",
           true
         ],
         [
@@ -3819,7 +3819,6 @@
     "say": {
       "text": "",
       "character": "",
-      "portrait": "normal",
       "mode": "character",
       "text_align": "default"
     },

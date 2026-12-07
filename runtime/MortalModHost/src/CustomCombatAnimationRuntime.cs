@@ -25,7 +25,7 @@ namespace MortalModHost
             {
                 byte[] bytes;
                 if (content.Files == null || !content.Files.TryGetValue(file, out bytes) || bytes == null || bytes.Length < 24
-                    || bytes.Length > 8 * 1024 * 1024 || bytes[0] != 137 || bytes[1] != 80 || bytes[2] != 78 || bytes[3] != 71)
+                    || bytes[0] != 137 || bytes[1] != 80 || bytes[2] != 78 || bytes[3] != 71)
                     throw new InvalidOperationException("招式动画缺少有效PNG帧：" + content.Id + "/" + file);
             }
         }

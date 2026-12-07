@@ -213,7 +213,7 @@ impl Player {
         let destination = workspace
             .path()
             .join(Path::new(file).file_name().context("音频文件名无效")?);
-        lom_core::content::check_media_size("audio", file, data.len())?;
+        anyhow::ensure!(!data.is_empty(), "音频素材为空：{file}");
         data.copy_to(&mut std::fs::File::create(&destination)?)?;
         self.play(&destination)?;
         self.workspace = Some(workspace);
