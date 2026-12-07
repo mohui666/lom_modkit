@@ -174,15 +174,6 @@ impl Resources {
         bytes: Vec<u8>,
         name: &str,
     ) -> Result<()> {
-        ensure!(
-            bytes.len()
-                <= if kind == "image" {
-                    8 * 1024 * 1024
-                } else {
-                    20 * 1024 * 1024
-                },
-            "转换后的旧素材 {name} 超过包内素材大小限制"
-        );
         let mut metadata = json!({"schema":1,"content_schema":1,"id":id,"type":kind,"name":name,"files":{"main":file}});
         if kind == "audio" {
             metadata["audio_kind"] = json!("sound");
@@ -288,8 +279,8 @@ fn decode_mp3(bytes: Vec<u8>) -> Result<Vec<u8>> {
             pcm.extend_from_slice(&sample.to_le_bytes());
         }
         ensure!(
-            pcm.len() <= 20 * 1024 * 1024 - 44,
-            "转换后的 WAV 超过 20 MB"
+            pcm.len() as u64 <= u64::from(u32::MAX) - 36,
+            "转换后的 WAV 数据长度超出 RIFF 格式"
         );
     }
     let spec = specification.context("MP3 没有音频帧")?;

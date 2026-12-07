@@ -12,38 +12,11 @@ use std::{
 use unicode_casefold::UnicodeCaseFold;
 use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
-pub const MAX_PACKAGE_BYTES: u64 = 160 * 1024 * 1024;
-pub const MAX_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
-pub const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
-pub(crate) const MAX_TOTAL: u64 = 128 * 1024 * 1024;
+const INSPECTION_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 const CONTENT_HASH: &str = "package-content.sha256";
 const STORY_HASH: &str = "story-lua.sha256";
 pub type Entries = BTreeMap<String, Vec<u8>>;
 
-#[cfg(test)]
-mod chapter_size_tests {
-    use super::*;
-
-    #[test]
-    fn only_direct_story_json_uses_the_existing_entry_limit() {
-        assert!(check_names([("story/main.json", MAX_ENTRY_BYTES)]).is_ok());
-        assert!(check_names([("story/main.json", MAX_ENTRY_BYTES + 1)]).is_err());
-        for path in [
-            "manifest.json",
-            "lua/main.lua",
-            "texts/chs.json",
-            "story/nested/main.json",
-            "story/.json",
-            "Story/main.json",
-        ] {
-            assert!(check_names([(path, MAX_TEXT_BYTES + 1)]).is_err(), "{path}");
-        }
-        let entries: Vec<_> = (0..5)
-            .map(|index| (format!("assets/{index}.bin"), MAX_ENTRY_BYTES))
-            .collect();
-        assert!(check_names(entries.iter().map(|(name, size)| (name.as_str(), *size))).is_err());
-    }
-}
 pub fn canonical_archive_name(name: &str) -> Result<String> {
     ensure!(
         !name.is_empty() && !name.contains(['\0', '\\']) && !name.starts_with('/'),
@@ -86,43 +59,13 @@ pub fn resolve_confined_file(root: &Path, path: &Path) -> Result<PathBuf> {
 pub(crate) fn folded(name: &str) -> String {
     name.case_fold().collect()
 }
-fn check_archive_total(total: u64) -> Result<()> {
-    ensure!(
-        total <= MAX_TOTAL,
-        "包解压后超过 128 MiB（已统计 {total} 字节）。请移除未使用的素材、压缩文件或拆分作品后重试。"
-    );
-    Ok(())
-}
-
-fn check_names<'a>(names: impl IntoIterator<Item = (&'a str, u64)>) -> Result<()> {
+fn check_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut files = BTreeSet::new();
     let mut dirs = BTreeSet::new();
-    let mut total = 0;
-    for (name, size) in names {
+    for name in names {
         canonical_archive_name(name)?;
-        ensure!(
-            seen.len() < 2048,
-            "包内条目超过 2048 个（已统计 {} 个）。请减少素材或拆分作品。", seen.len() + 1
-        );
-        ensure!(
-            size <= MAX_ENTRY_BYTES,
-            "包内条目超过 32 MiB：{name}（{size} 字节）。请缩小该文件后重试。"
-        );
-        let lower = name.to_lowercase();
-        let story_source = name.strip_prefix("story/").is_some_and(|rest| {
-            rest.len() > ".json".len() && rest.ends_with(".json") && !rest.contains('/')
-        });
-        ensure!(
-            ![".json", ".lua", ".sha256", ".txt"]
-                .iter()
-                .any(|ext| lower.ends_with(ext))
-                || story_source
-                || size <= MAX_TEXT_BYTES,
-            "文本条目超过 4 MiB：{name}（{size} 字节）。请缩减该文件后重试。"
-        );
-        total += size;
-        check_archive_total(total)?;
+        ensure!(seen.len() < 2048, "包内条目超过 2048 个");
         let fold = folded(name);
         ensure!(
             seen.insert(fold.clone()),
@@ -246,16 +189,7 @@ fn validate_raw_directory(file: &mut File, start: u64, unique_count: usize) -> R
     );
     Ok(())
 }
-fn read_archive(file: &mut File) -> Result<Entries> {
-    read_archive_with_limits(file, MAX_PACKAGE_BYTES, MAX_ENTRY_BYTES)
-}
-
-pub(crate) fn read_archive_with_limits(file: &mut File, physical: u64, entry_limit: u64) -> Result<Entries> {
-    let size = file.metadata()?.len();
-    ensure!(
-        size <= physical,
-        "包文件超过 {} MiB（{size} 字节）。请减小素材或拆分后重新导出。", physical / (1024 * 1024)
-    );
+pub(crate) fn read_archive(file: &mut File) -> Result<Entries> {
     let mut raw_directory = file.try_clone()?;
     let mut archive = ZipArchive::new(file)?;
     validate_raw_directory(
@@ -271,25 +205,40 @@ pub(crate) fn read_archive_with_limits(file: &mut File, physical: u64, entry_lim
     for i in 0..archive.len() {
         let entry = archive.by_index(i)?;
         ensure!(!entry.is_symlink(), "包内不允许符号链接: {}", entry.name());
-        ensure!(
-            entry.size() <= entry_limit,
-            "包内条目超过 {} MiB：{}（{} 字节）。请缩小该文件后重试。",
-            entry_limit / (1024 * 1024), entry.name(), entry.size()
-        );
-        listing.push((entry.name().to_owned(), entry.size()));
+        listing.push(entry.name().to_owned());
     }
-    check_names(listing.iter().map(|(n, s)| (n.as_str(), *s)))?;
+    check_names(listing.iter().map(String::as_str))?;
     let mut entries = Entries::new();
-    for (i, (name, size)) in listing.into_iter().enumerate() {
-        let entry = archive.by_index(i)?;
-        let mut bytes = Vec::new();
-        entry.take(size + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 == size, "包内条目大小不符: {name}");
+    for (i, name) in listing.into_iter().enumerate() {
+        let mut entry = archive.by_index(i)?;
+        let bytes = read_entry_bytes(&mut entry)?;
         if !name.ends_with('/') {
             entries.insert(name, bytes);
         }
     }
     Ok(entries)
+}
+
+pub(crate) fn read_entry_bytes(entry: &mut zip::read::ZipFile<'_>) -> Result<Vec<u8>> {
+    let mut remaining = usize::try_from(entry.size()).context("条目超出当前系统的地址空间")?;
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 64 * 1024];
+    while remaining > 0 {
+        let chunk = remaining.min(buffer.len());
+        let count = entry.read(&mut buffer[..chunk])?;
+        ensure!(count > 0, "包内条目大小不符: {}", entry.name());
+        bytes
+            .try_reserve(count)
+            .with_context(|| format!("内存不足，无法读取 {}", entry.name()))?;
+        bytes.extend_from_slice(&buffer[..count]);
+        remaining -= count;
+    }
+    ensure!(
+        entry.read(&mut buffer[..1])? == 0,
+        "包内条目大小不符: {}",
+        entry.name()
+    );
+    Ok(bytes)
 }
 pub fn read_package(path: &Path) -> Result<Entries> {
     let entries = read_archive(&mut File::open(path)?)?;
@@ -375,17 +324,13 @@ fn inspect(path: &Path, load_project: bool) -> Result<(Value, Option<crate::proj
     let error = documents.as_ref().err().map(|e| format!("{e:#}"));
     let rows=entries.iter().map(|(name,bytes)|{
         let is_text=["json","lua","txt","sha256","md"].contains(&Path::new(name).extension().and_then(|s|s.to_str()).unwrap_or(""));
-        let count=bytes.len().min(MAX_TEXT_BYTES as usize);
+        let count=bytes.len().min(INSPECTION_PREVIEW_BYTES);
         let preview=if is_text{Some(String::from_utf8_lossy(&bytes[..count]).trim_start_matches('\u{feff}').to_owned())}else{None};
         json!({"path":name,"size":bytes.len(),"sha256":sha(bytes),"preview":preview,"preview_truncated":is_text&&bytes.len()>count})
     }).collect::<Vec<_>>();
     file.seek(SeekFrom::Start(0))?;
     let mut package_hash = Sha256::new();
-    ensure!(
-        std::io::copy(&mut file.take(MAX_PACKAGE_BYTES + 1), &mut package_hash)?
-            <= MAX_PACKAGE_BYTES,
-        "包文件超过 160 MiB"
-    );
+    std::io::copy(&mut file, &mut package_hash)?;
     let report = json!({
         "ok": error.is_none(),
         "validation_error": error,
@@ -490,6 +435,20 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         });
         let matches_compiled = |lua: &str| crate::codegen::matches_compiled_lua(story, lua, packaged);
         let matches = generated.as_ref().is_ok_and(|lua| matches_compiled(lua))
+            || crate::codegen::compile_story_previous_think_mask(
+                story,
+                Some(manifest),
+                Some(&source),
+                resources,
+            )
+            .is_ok_and(|lua| matches_compiled(&lua))
+            || crate::codegen::compile_story_previous_dialogue_portraits(
+                story,
+                Some(manifest),
+                Some(&source),
+                resources,
+            )
+            .is_ok_and(|lua| matches_compiled(&lua))
             || crate::codegen::compile_story_previous_parallel_shock(
                 story,
                 Some(manifest),
@@ -549,8 +508,7 @@ pub fn write_package(mut entries: Entries, output: &Path) -> Result<PathBuf> {
         "package-content.sha256 由打包器保留"
     );
     const HASH_PREFIX: &str = "algorithm=lom-entry-sha256-v1\nsha256=";
-    check_names(entries.iter().map(|(n, b)| (n.as_str(), b.len() as u64))
-        .chain(std::iter::once((CONTENT_HASH, (HASH_PREFIX.len() + 64 + 1) as u64))))?;
+    check_names(entries.keys().map(String::as_str).chain(std::iter::once(CONTENT_HASH)))?;
     entries.insert(
         CONTENT_HASH.into(),
         format!("{HASH_PREFIX}{}\n", content_hash(&entries))
@@ -570,15 +528,14 @@ pub fn write_package(mut entries: Entries, output: &Path) -> Result<PathBuf> {
             .last_modified_time(DateTime::default())
             .unix_permissions(0o644);
         for (name, bytes) in entries {
-            archive.start_file(name, options)?;
+            archive.start_file(
+                name,
+                options.large_file(bytes.len() as u64 >= u64::from(u32::MAX)),
+            )?;
             archive.write_all(&bytes)?;
         }
         archive.finish()?;
     }
-    ensure!(
-        temp.as_file().metadata()?.len() <= MAX_PACKAGE_BYTES,
-        "输出包超过 160 MiB"
-    );
     temp.as_file().sync_all()?;
     temp.persist(output)?;
     Ok(output.to_path_buf())
@@ -707,7 +664,7 @@ impl PackSource<'_> {
         Ok(compiled.into_bytes())
     }
 
-    fn add_file(self, entries: &mut Entries, name: &str, kind: &str) -> Result<()> {
+    fn add_file(self, entries: &mut Entries, name: &str) -> Result<()> {
         if entries.contains_key(name) {
             return Ok(());
         }
@@ -715,9 +672,7 @@ impl PackSource<'_> {
             Self::Directory(root) => crate::project::Asset::from_file(name, &resolve_confined_file(root, &root.join(name))?)?,
             Self::Project(assets) => assets.get(name).with_context(|| format!("找不到作品素材：{name}"))?.clone(),
         };
-        content::check_media_size(kind, name, asset.len())?;
-        let total = entries.values().map(|data| data.len() as u64).sum::<u64>() + asset.len();
-        check_archive_total(total)?;
+        ensure!(!asset.is_empty(), "素材文件为空：{name}");
         ensure!(entries.len() < 2048, "包内条目超过 2048 个。请减少打包素材或拆分作品。");
         entries.insert(name.into(), asset.read()?.into_owned());
         Ok(())
@@ -972,7 +927,7 @@ fn add_user_content(
                 );
                 for file in content::listed_content_files(meta) {
                     canonical_archive_name(&file)?;
-                    source.add_file(entries, &format!("{dir}/{file}"), ctype)?;
+                    source.add_file(entries, &format!("{dir}/{file}"))?;
                 }
             }
         }
@@ -1019,7 +974,7 @@ fn add_user_content(
         );
         for file in content::listed_content_files(&metadata) {
             canonical_archive_name(&file)?;
-            source.add_file(entries, &format!("{directory}/{file}"), kind)?;
+            source.add_file(entries, &format!("{directory}/{file}"))?;
         }
         referenced.insert(id.into(), kind.into());
     }
@@ -1085,9 +1040,7 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
 pub(crate) fn pack_project(project: &crate::project::Project, output: &Path) -> Result<PathBuf> {
     let manifest = project.manifest.clone();
     validate::validate_manifest(&manifest)?;
-    crate::project::check_local_asset_sizes(
-        project.assets.iter().map(|(name, asset)| (name.as_str(), asset.len())),
-    )?;
+    crate::project::check_local_asset_count(project.assets.len())?;
     for name in project.assets.keys() {
         canonical_archive_name(name)?;
         ensure!(name.starts_with("assets/"), "项目资源路径必须在 assets/ 下：{name}");
@@ -1481,7 +1434,7 @@ fn pack_documents(
                         [".png", ".jpg", ".jpeg", ".gif"].iter().any(|e| lower.ends_with(e)),
                         "image 必须 PNG/JPEG/GIF"
                     );
-                    assets.add_file(&mut entries, image, "image")?;
+                    assets.add_file(&mut entries, image)?;
                 }
             }
         }
@@ -1791,8 +1744,8 @@ fn pack_documents(
         if path.starts_with("assets/")
             && (path.to_ascii_lowercase().ends_with(".gif") || crate::gif_image::is_gif(bytes))
         {
-            ensure!(bytes.len() as u64 <= content::MAX_IMAGE_BYTES, "GIF 超过 8 MiB：{path}");
-            crate::gif_image::validate(bytes).with_context(|| format!("无法导出 GIF 素材：{path}"))?;
+            crate::gif_image::validate(bytes)
+                .with_context(|| format!("无法导出 GIF 素材：{path}"))?;
             gif_images = true;
         }
     }

@@ -124,10 +124,6 @@ fn write_bundle(
     )?;
     let package_name = format!("{}.lommod", text(&project.manifest, "id"));
     files.insert(
-        format!("mods/{package_name}"),
-        fs::read(&built.package_path)?,
-    );
-    files.insert(
         "play_bundle.json".into(),
         stable_json(
             &json!({"format":1,"package":package_name,"runtime_version":runtime_version,
@@ -148,6 +144,10 @@ fn write_bundle(
         zip.start_file(name, options)?;
         zip.write_all(&bytes)?;
     }
+    let mut work = fs::File::open(&built.package_path)?;
+    let entry = package::canonical_archive_name(&format!("mods/{package_name}"))?;
+    zip.start_file(entry, options.large_file(work.metadata()?.len() >= u64::from(u32::MAX)))?;
+    std::io::copy(&mut work, &mut zip)?;
     zip.finish()?.sync_all()?;
     let message = if let Some(launcher) = launcher {
         let executable = staging.path().join("install.exe");
@@ -192,10 +192,6 @@ pub fn install_play_bundle(bundle: &Path, game: &Path) -> Result<Value> {
     let source = package::resolve_confined_file(bundle, &bundle.join("mods").join(name))?;
     let staging = crate::workdir::create()?;
     let snapshot = staging.path().join("source.lommod");
-    ensure!(
-        fs::metadata(&source)?.len() <= package::MAX_PACKAGE_BYTES,
-        "Mod 包超过 160 MiB 上限"
-    );
     fs::copy(&source, &snapshot)?;
     let entries = package::read_package(&snapshot)?;
     let manifest: Value = serde_json::from_slice(&entries["manifest.json"])?;

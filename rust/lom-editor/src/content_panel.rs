@@ -78,7 +78,8 @@ impl ContentPanel {
             else { lom_core::content::IMAGE_EXTENSIONS.contains(&ext.as_str()) },
             "素材类型与文件格式不符"
         );
-        let bytes = lom_core::content::read_media_asset(if audio { "audio" } else { "image" }, path)?;
+        let bytes = std::fs::read(path)?;
+        anyhow::ensure!(!bytes.is_empty(), "素材文件为空");
         if ext == "gif" && !audio {
             lom_core::gif_image::first_frame(&bytes)?;
         } else if !audio {
@@ -135,7 +136,7 @@ impl ContentPanel {
                 lom_core::content::IMAGE_EXTENSIONS.contains(&ext.as_str()),
                 "立绘需要 PNG/JPEG/GIF 图片"
             );
-            let bytes = lom_core::content::read_media_asset("image", path)?;
+            let bytes = std::fs::read(path)?;
             if ext == "gif" {
                 lom_core::gif_image::first_frame(&bytes)?;
             } else {
@@ -754,7 +755,8 @@ impl ContentPanel {
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("png")),
                 "动画帧必须是PNG"
             );
-            let bytes = lom_core::content::read_media_asset("image", path)?;
+            let bytes = std::fs::read(path)?;
+            anyhow::ensure!(!bytes.is_empty(), "动画帧文件为空");
             anyhow::ensure!(
                 image::guess_format(&bytes)? == image::ImageFormat::Png,
                 "动画帧必须是PNG编码"

@@ -203,7 +203,7 @@ fn large_directory_autosave_and_recovery_keep_unchanged_assets() {
     std::fs::create_dir(&assets).unwrap();
     for index in 0..5 {
         std::fs::File::create(assets.join(format!("room-{index}.bin"))).unwrap()
-            .set_len(lom_core::project::MAX_LOCAL_ASSET_FILE_BYTES).unwrap();
+            .set_len(33 * 1024 * 1024).unwrap();
     }
     let image = "assets/room-0.bin";
     let stamp = |path: &Path| std::fs::metadata(path.join(image)).unwrap().modified().unwrap();

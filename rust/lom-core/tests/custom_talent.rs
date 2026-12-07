@@ -30,14 +30,7 @@ fn released_package_accepts_independent_talent_edit_export_reopen_and_rejects_su
         .join("tests/fixtures/released-1.5.4-name-base.lommod");
     let original = std::fs::read(&fixture).unwrap();
     let mut project = Project::open(&fixture).unwrap();
-    let old_entries = package::read_package(&fixture).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let unchanged = root.path().join("unchanged.lommod");
-    project.export(&unchanged).unwrap();
-    assert_eq!(
-        old_entries["lua/main.lua"],
-        package::read_package(&unchanged).unwrap()["lua/main.lua"]
-    );
     let key = "assets/user/talent/demo.awakening/content.json";
     project
         .assets

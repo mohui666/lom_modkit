@@ -40,8 +40,7 @@ pub fn update(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let kind = normalized["type"].as_str().context("缺少内容类型")?;
-        content::check_media_size(kind, name, bytes.len())?;
+        ensure!(!bytes.is_empty(), "素材文件为空");
         ensure!(
             ["wav", "ogg"].contains(&ext.as_str()) || content::IMAGE_EXTENSIONS.contains(&ext.as_str()),
             "不支持的素材格式"
@@ -58,7 +57,7 @@ pub fn update(
         key.into(),
         stable_json(&content::content_metadata_payload(&normalized))?,
     );
-    project::check_local_asset_sizes(assets.iter().map(|(name, asset)| (name.as_str(), asset.len())))?;
+    project::check_local_asset_count(assets.len())?;
     content::character_extensions(&assets)?;
     project.assets = assets;
     Ok(())

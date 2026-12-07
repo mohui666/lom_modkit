@@ -151,8 +151,8 @@ namespace MortalModHost
                 var badTexts = mods.First(m => m.Id == "badtexts");
                 Assert(badTexts.Texts.Count == 0, "坏 texts.json 应被忽略，实际 " + badTexts.Texts.Count);
                 // 契约 §3.1：assets/ 下图片读入内存（键=包内正斜杠路径、字节逐位对比）；
-                // 非图片条目不读；超 8MB 图片警告跳过（本包含 1 张有效 png + 1 张 9MB png + 1 个 ogg）
-                Assert(mod.Assets.Count == 1, "assets 应只读入 1 张图片，实际 " + mod.Assets.Count);
+                // 非图片条目不进入图片资源表。
+                Assert(mod.Assets.Count == 2, "assets 应读入 2 项图片资源，实际 " + mod.Assets.Count);
                 byte[] endingPng;
                 byte[] expectedPng = Convert.FromBase64String(PngBase64);
                 Assert(mod.Assets.TryGetValue("assets/ending.png", out endingPng)
@@ -160,8 +160,8 @@ namespace MortalModHost
                     && endingPng.SequenceEqual(expectedPng),
                     "assets/ending.png 未读入或字节不一致（长度 " + (endingPng == null ? -1 : endingPng.Length) + "）");
                 Assert(!mod.Assets.ContainsKey("assets/bgm.ogg"), "非图片条目不应读入内存");
-                Assert(!mod.Assets.ContainsKey("assets/huge.png"), "超 8MB 图片应被跳过");
-                Assert(warnings.Count == 7, "应有 7 条坏包警告（含版本拒绝、texts.json 容错 + 超限图片跳过），实际 " + warnings.Count + "：" + string.Join(" | ", warnings));
+                Assert(mod.Assets["assets/huge.png"].Length == 9 * 1024 * 1024, "图片资源应完整读入");
+                Assert(warnings.Count == 6, "应有 6 条坏包警告，实际 " + warnings.Count + "：" + string.Join(" | ", warnings));
 
                 // ModRegistry：注册名命中/未命中/冲突时保留先加载者
                 var dup = new ModPackage { Id = "demo_mod", Entry = "main" }; // 与好包同 id，制造注册名冲突
@@ -181,7 +181,7 @@ namespace MortalModHost
                 Assert(!ModRegistry.TryGetPackageByRegisteredName("MOD_demo_mod_nope", out byName), "不存在的脚本不应查到包");
                 Assert(!ModRegistry.TryGetPackageByRegisteredName(null, out byName), "null 不应查到包");
                 Assert(ModRegistry.Count == 2, "注册表应含 2 个脚本，实际 " + ModRegistry.Count);
-                Assert(warnings.Count == 8, "注册名冲突应新增 1 条警告，实际共 " + warnings.Count + "：" + string.Join(" | ", warnings));
+                Assert(warnings.Count == 7, "注册名冲突应新增 1 条警告，实际共 " + warnings.Count + "：" + string.Join(" | ", warnings));
 
                 // 分隔符碰撞也必须按整包拒绝：a_b/c 与 a/b_c 都会生成 MOD_a_b_c。
                 var left = new ModPackage { Id = "a_b", Entry = "c" };
@@ -260,7 +260,7 @@ namespace MortalModHost
 
                 Console.WriteLine("--- 扫描信息 ---");
                 infos.ForEach(Console.WriteLine);
-                Console.WriteLine("--- 坏包/容错警告（预期 7 条，另 1 条注册冲突） ---");
+                Console.WriteLine("--- 坏包/容错警告（含 1 条注册冲突） ---");
                 warnings.ForEach(Console.WriteLine);
                 Console.WriteLine("PASS: Runtime 离线测试全部通过（ZIP 安全、Story/Lua 完整性、版本兼容、注册隔离、一次性热键迁移、campaign、披露与生命周期状态）。");
                 return 0;
@@ -733,19 +733,11 @@ namespace MortalModHost
                 }
 
                 string hugeText = Path.Combine(modsDir, "huge_text.lommod");
-                using (var stream = File.Create(hugeText))
-                using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
-                {
-                    var manifest = zip.CreateEntry("manifest.json");
-                    using (var writer = new StreamWriter(manifest.Open(), new UTF8Encoding(false)))
-                        writer.Write("{\"format\":1,\"id\":\"huge\",\"entry\":\"main\"}");
-                    var lua = zip.CreateEntry("lua/main.lua", CompressionLevel.Optimal);
-                    using (var output = lua.Open())
-                    {
-                        byte[] block = new byte[8192];
-                        for (int i = 0; i < 513; i++) output.Write(block, 0, block.Length);
-                    }
-                }
+                string largeLua = "return nil --" + new string(' ', 4 * 1024 * 1024);
+                WriteZip(hugeText,
+                    ("manifest.json", "{\"format\":3,\"package_format\":3,\"story_schema\":2,\"content_schema\":1,\"id\":\"huge\",\"campaign_id\":\"huge\",\"entry\":\"main\",\"campaign\":{\"new_game\":true}}"),
+                    ("story/main.json", "{\"id\":\"main\"}"), ("lua/main.lua", largeLua));
+                RefreshV3Integrity(hugeText);
 
                 string deepJson = Path.Combine(modsDir, "deep_json.lommod");
                 string nested = new string('[', 129) + "0" + new string(']', 129);
@@ -755,10 +747,9 @@ namespace MortalModHost
 
                 var warnings = new List<string>();
                 var mods = ModLoader.ScanMods(modsDir, _ => { }, warnings.Add);
-                Assert(mods.Count == 0, "超限包不应加载");
-                Assert(warnings.Count == 3, "三种包结构上限应各产生一条警告：" + string.Join(" | ", warnings));
+                Assert(mods.Count == 1 && mods[0].LuaScripts["main"] == largeLua, "应完整读取大文本条目");
+                Assert(warnings.Count == 2, "包结构限制应各产生一条警告：" + string.Join(" | ", warnings));
                 Assert(warnings.Any(x => x.Contains("条目数超过")), "应报告条目数上限");
-                Assert(warnings.Any(x => x.Contains("文本条目超过")), "应报告文本条目上限");
                 Assert(warnings.Any(x => x.Contains("JSON 嵌套层数超过")), "应报告 JSON 嵌套上限");
             }
             finally
@@ -941,7 +932,7 @@ namespace MortalModHost
                 ("lua/main.lua", "local function node_n1() say(\"你好\") end\nreturn node_n1()"),
                 ("lua/extra.lua", "say(\"extra\")"),
                 ("texts.json", "{\"MOD_demo_mod_main_n1\": \"你好\", \"MOD_demo_mod_main_n2\": \"第二句\\\"带引号\\\"\"}"));
-            // 二进制条目：1 张有效 png、1 张 9MB 超限 png（zip 压缩后很小，但未压缩长度>8MB）、1 个非图片
+            // 二进制条目分别覆盖图片和非图片的加载规则。
             AppendBinaryEntries(path,
                 ("assets/ending.png", Convert.FromBase64String(PngBase64)),
                 ("assets/huge.png", new byte[9 * 1024 * 1024]),

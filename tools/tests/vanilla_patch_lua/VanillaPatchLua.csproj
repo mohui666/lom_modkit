@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="Fungus">
@@ -9,6 +10,10 @@
       <Private>false</Private>
     </Reference>
     <Compile Include="../../../runtime/MortalModHost/src/MiniJson.cs" />
+    <Compile Include="../../../runtime/MortalModHost/src/NativeHostKernel.cs" />
+    <Compile Include="../../../runtime/MortalModHost/src/NativeJson.cs" />
+    <Compile Include="../../../runtime/MortalModHost/src/NativeSourceCompare.cs" />
+    <Compile Include="../../../runtime/MortalModHost/src/NativeStoryPatch.cs" />
     <Compile Include="../../../runtime/MortalModHost/src/VanillaStoryPatch.cs" />
     <Compile Include="../../../runtime/MortalModHost/src/VanillaImportSource.cs" />
     <Compile Include="../../../runtime/MortalModHost/src/SystemMessageScope.cs" />

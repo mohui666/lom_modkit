@@ -2220,7 +2220,7 @@ fn copy_content_to_project(
         let path = lom_core::package::resolve_confined_file(&record.folder, &path)?;
         let name = format!("{prefix}/{file}");
         let asset = lom_core::project::Asset::from_file(&name, &path)?;
-        lom_core::content::check_media_size(&record.content_type, &name, asset.len())?;
+        anyhow::ensure!(!asset.is_empty(), "素材文件为空：{name}");
         additions.insert(name, asset);
     }
     let mut merged = project.assets.clone();
@@ -2231,7 +2231,7 @@ fn copy_content_to_project(
             merged.insert(name.clone(), asset.detached()?);
         }
     }
-    lom_core::project::check_local_asset_sizes(merged.iter().map(|(name, asset)| (name.as_str(), asset.len())))?;
+    lom_core::project::check_local_asset_count(merged.len())?;
     project.assets = merged;
     Ok(json!({"added":id,"type":record.content_type}))
 }

@@ -102,7 +102,6 @@
     "type": "say",
     "text": "",
     "character": "artist1",
-    "portrait": "normal",
     "mode": "character"
   },
   "choice": {

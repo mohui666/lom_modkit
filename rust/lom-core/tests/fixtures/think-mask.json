@@ -1,0 +1,21 @@
+{
+  "id": "main",
+  "story_schema": 2,
+  "title": "连续独白遮罩",
+  "start": "manual",
+  "nodes": [
+    {"id":"manual","type":"flag_check","source":"mod","flag":"MANUAL","success":"show_mask","failure":"first"},
+    {"id":"show_mask","type":"mask","show":true},
+    {"id":"first","type":"say","character":"player","mode":"think","text":"第一句","auto_continue":true,"auto_wait_seconds":0.2},
+    {"id":"second","type":"say","character":"player","mode":"think","text":"第二句"},
+    {"id":"continue","type":"flag_check","source":"mod","flag":"CONTINUE","success":"hold","failure":"takeover"},
+    {"id":"hold","type":"wait","seconds":0.1,"goto":"third"},
+    {"id":"takeover","type":"flag_check","source":"mod","flag":"TAKEOVER","success":"show_group","failure":"normal"},
+    {"id":"show_group","type":"parallel","actions":[{"type":"mask","show":true,"start_delay":0.1},{"type":"wait","seconds":0.2}]},
+    {"id":"normal","type":"say","character":"player","text":"普通对白"},
+    {"id":"hide_mask","type":"mask","show":false},
+    {"id":"after","type":"say","character":"player","text":"关闭遮罩后"},
+    {"id":"done","type":"end"},
+    {"id":"third","type":"say","character":"player","mode":"think","text":"第三句","goto":"takeover"}
+  ]
+}

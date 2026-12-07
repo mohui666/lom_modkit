@@ -3,8 +3,6 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
-pub const MAX_AUDIO_BYTES: u64 = 20 * 1024 * 1024;
-pub const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif"];
 pub const STORY_AFFINITY_PREFIX: &str = "story:";
 
@@ -232,25 +230,6 @@ pub fn character_extensions_at(
     character_extensions(&assets)
 }
 
-pub fn check_media_size(kind: &str, name: &str, size: u64) -> Result<()> {
-    let maximum = if kind == "audio" { MAX_AUDIO_BYTES } else { MAX_IMAGE_BYTES };
-    ensure!(size != 0, "素材为空：{name}。请选择有效的文件。");
-    ensure!(
-        size <= maximum,
-        "素材单文件超过 {} MiB：{name}（{size} 字节）。请压缩、重新编码或更换此素材。",
-        maximum / (1024 * 1024)
-    );
-    Ok(())
-}
-
-pub fn read_media_asset(kind: &str, path: &Path) -> Result<Vec<u8>> {
-    let name = path.display().to_string();
-    check_media_size(kind, &name, path.metadata()?.len())?;
-    let asset = crate::project::Asset::from_file(&name, path)?;
-    check_media_size(kind, &name, asset.len())?;
-    Ok(asset.read()?.into_owned())
-}
-
 pub(crate) fn resolve_project_metadata(assets: &crate::project::Assets, kind: &str, id: &str) -> Result<Value> {
     resolve_indexed_metadata(
         kind, id,
@@ -289,7 +268,7 @@ fn resolve_indexed_metadata(
     for name in listed_content_files(&metadata) {
         let size = size_at(&format!("{dir}/{name}"))?
             .with_context(|| format!("用户内容 user:{id} 的文件不存在：{name}"))?;
-        check_media_size(kind, &format!("user:{id}/{name}"), size)?;
+        ensure!(size > 0, "用户内容 user:{id} 的文件为空：{name}");
     }
     Ok(metadata)
 }
@@ -1142,7 +1121,6 @@ pub fn resolve_content(root: &Path, kind: &str, id: &str) -> Result<(Value, Path
         );
         let stat = path.metadata()?;
         ensure!(stat.is_file(), "用户内容 user:{id} 的文件不存在：{name}");
-        check_media_size(kind, &format!("user:{id}/{name}"), stat.len())?;
         if name == text(&meta["files"], "main") {
             main = Some(path);
         }

@@ -17,6 +17,7 @@ internal static class Program
     private static int Run(string root)
     {
         VanillaImportLuaTests.Run(root);
+        ThinkMaskLuaTests.Run(root);
         string source = File.ReadAllText(Path.Combine(root,"original.lua"));
         string wrapper = File.ReadAllText(Path.Combine(root,"compiled.lua"));
         int passed = 0;

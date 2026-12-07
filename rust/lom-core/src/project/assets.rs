@@ -14,44 +14,13 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-pub const MAX_LOCAL_ASSET_FILE_BYTES: u64 = package::MAX_ENTRY_BYTES;
 pub const MAX_LOCAL_ASSET_FILES: usize = 16_384;
 const INLINE_STAGED_BYTES: usize = 1024 * 1024;
 
-pub fn check_local_asset_sizes<'a>(entries: impl IntoIterator<Item = (&'a str, u64)>) -> Result<()> {
-    let mut count = 0;
-    for (name, size) in entries {
-        count += 1;
-        check_local_asset_count(count)?;
-        check_local_asset_file(name, size)?;
-    }
-    Ok(())
-}
-
-pub(super) fn check_local_asset_count(count: usize) -> Result<()> {
+pub fn check_local_asset_count(count: usize) -> Result<()> {
     ensure!(
         count <= MAX_LOCAL_ASSET_FILES,
         "本地作品素材文件数超过 {MAX_LOCAL_ASSET_FILES}（已统计 {count} 个）。请移出未使用的素材或拆分作品后重试。"
-    );
-    Ok(())
-}
-
-pub fn check_local_asset_file(name: &str, size: u64) -> Result<()> {
-    ensure!(
-        size <= MAX_LOCAL_ASSET_FILE_BYTES,
-        "本地作品单个素材超过 {} MiB：{name}（{size} 字节）。请压缩、重新编码或移出这个素材后重试。",
-        MAX_LOCAL_ASSET_FILE_BYTES / (1024 * 1024)
-    );
-    if name.starts_with("assets/user/") && name.ends_with("/content.json") {
-        check_metadata_size(name, size)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn check_metadata_size(name: &str, size: u64) -> Result<()> {
-    ensure!(
-        size <= package::MAX_TEXT_BYTES,
-        "素材元数据超过 4 MiB：{name}（{size} 字节）。请缩小 content.json 后重试。"
     );
     Ok(())
 }
@@ -154,7 +123,6 @@ impl Asset {
     pub(super) fn local(root: &Path, path: PathBuf, name: &str) -> Result<Self> {
         let metadata = fs::metadata(&path)?;
         ensure!(metadata.is_file(), "项目素材不是普通文件：{name}");
-        check_local_asset_file(name, metadata.len())?;
         Ok(Self::new(Backing::Local(LocalFile {
             root: root.to_owned(),
             path,
@@ -164,11 +132,10 @@ impl Asset {
     }
 
     pub fn stage(name: &str, bytes: Vec<u8>) -> Result<Self> {
-        check_local_asset_file(name, bytes.len() as u64)?;
         if bytes.len() <= INLINE_STAGED_BYTES {
             return Ok(bytes.into());
         }
-        let mut file = NamedTempFile::new().context("无法创建素材临时文件")?;
+        let mut file = NamedTempFile::new().with_context(|| format!("无法创建素材临时文件：{name}"))?;
         file.write_all(&bytes)?;
         Ok(Self::new(Backing::Staged { path: file.into_temp_path(), size: bytes.len() as u64 }))
     }
@@ -218,7 +185,6 @@ impl Asset {
     }
 
     pub fn json(&self) -> Result<serde_json::Value> {
-        check_metadata_size("content.json", self.len())?;
         if let Some(value) = self.metadata.get() {
             return Ok(value.clone());
         }

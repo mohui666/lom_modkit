@@ -31,7 +31,12 @@ fn released_154_title_node_retains_output_then_accepts_name_edit_and_roundtrip()
     let mut project = Project::open(&fixture).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let unchanged = dir.path().join("unchanged.lommod");
-    project.export(&unchanged).unwrap();
+    let mut explicit_normal = project.clone();
+    let line = &mut explicit_normal.stories.get_mut("main").unwrap()["nodes"][1];
+    assert_eq!(line["id"], "line");
+    assert!(line.get("portrait").is_none());
+    line["portrait"] = json!("normal");
+    explicit_normal.export(&unchanged).unwrap();
     let unchanged_entries = package::read_package(&unchanged).unwrap();
     assert_eq!(
         old_entries["lua/main.lua"],

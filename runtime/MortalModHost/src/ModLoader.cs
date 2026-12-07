@@ -17,18 +17,7 @@ namespace MortalModHost
         internal const int StorySchema = 2;
         internal const int ContentSchema = 1;
 
-        /// <summary>结局卡背景图单张上限（字节，契约 §3.1，与编译器 pack 校验一致）。</summary>
-        private const long MaxEndingImageBytes = 8L * 1024 * 1024;
-
-        /// <summary>用户音频单条上限（与 compiler/lomc/content.py 一致）。</summary>
-        private const long MaxAudioBytes = ContentRef.MaxAudioBytes;
-
-        /// <summary>包结构防护：避免畸形 zip 以海量条目或超高解压比耗尽内存。</summary>
         private const int MaxArchiveEntries = 2048;
-        private const long MaxEntryBytes = 32L * 1024 * 1024;
-        private const long MaxArchiveBytes = 128L * 1024 * 1024;
-        private const long MaxTextBytes = 4L * 1024 * 1024;
-        private const long MaxPackageFileBytes = 160L * 1024 * 1024;
         private const int MaxIdentifierLength = 64;
 
         internal const string PackageContentHashEntry = "package-content.sha256";
@@ -144,8 +133,6 @@ namespace MortalModHost
             // Validate this open snapshot, without holding up the editor's rename.
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
             {
-                if (stream.Length > MaxPackageFileBytes)
-                    throw new FormatException("mod 包文件超过 160MB 上限");
                 string fingerprint = ToUpperHex(NativeSha256.Hash(stream));
                 // Metadata alone cannot identify a changed or replaced archive.
                 if (previous != null && previous.PackageFingerprint == fingerprint) return previous;
@@ -153,7 +140,7 @@ namespace MortalModHost
 
                 using (var zip = new ZipArchive(stream, ZipArchiveMode.Read))
                 {
-                    ValidateArchiveLimits(zip);
+                    ValidateArchivePaths(zip);
                     var manifestEntry = zip.GetEntry("manifest.json");
                     if (manifestEntry == null)
                         throw new FormatException("包内缺少 manifest.json");
@@ -250,24 +237,14 @@ namespace MortalModHost
                     }
                 }
 
-                // assets/ 下的图片（契约 §3.1 结局卡背景图）：PNG/JPEG/GIF，
-                // 单张 ≤8MB（超限警告跳过）。用户音频走 assets/user/，见 LoadUserContents。
+                // assets/ 下的 PNG/JPEG/GIF。用户音频走 LoadUserContents。
                 foreach (var entry in zip.Entries)
                 {
                     if (!entry.FullName.StartsWith("assets/", StringComparison.Ordinal)) continue;
                     if (!IsImageAsset(entry.FullName)) continue;
-                    if (entry.Length > MaxEndingImageBytes)
-                    {
-                        if (logWarn != null)
-                            logWarn("mod " + package.Id + " 的资源 " + entry.FullName + " 超过 8MB，已忽略（结局卡背景图上限）");
-                        continue;
-                    }
                     try
                     {
-                        using (var input = entry.Open())
-                        {
-                            package.Assets[NormalizeAssetPath(entry.FullName)] = ReadBoundedBytes(input, MaxEndingImageBytes, entry.FullName);
-                        }
+                        package.Assets[NormalizeAssetPath(entry.FullName)] = ReadEntryBytes(entry);
                     }
                     catch (Exception ex)
                     {
@@ -789,8 +766,7 @@ namespace MortalModHost
                     foreach (string frame in content.Gameplay.Skill.Animation.Frames)
                     {
                         if (!content.Files.ContainsKey(frame))
-                            content.Files[frame] = ReadZipBytes(package, entries, expectedDir + "/" + frame,
-                                ContentRef.MaxImageBytes, "招式动画帧");
+                            content.Files[frame] = ReadZipBytes(package, entries, expectedDir + "/" + frame, "招式动画帧");
                     }
                 }
                 return content;
@@ -818,7 +794,7 @@ namespace MortalModHost
                 throw new FormatException("用户音频只支持 .ogg / .wav");
 
             string audioPath = expectedDir + "/" + mainFile;
-            byte[] bytes = ReadZipBytes(package, entries, audioPath, MaxAudioBytes, "音频");
+            byte[] bytes = ReadZipBytes(package, entries, audioPath, "音频");
             return new UserContent
             {
                 Id = id,
@@ -888,18 +864,18 @@ namespace MortalModHost
             {
                 string path = expectedDir + "/" + pair.Value;
                 if (!fileBytes.ContainsKey(pair.Value))
-                    fileBytes[pair.Value] = ReadZipBytes(package, entries, path, 8L * 1024 * 1024, "立绘");
+                    fileBytes[pair.Value] = ReadZipBytes(package, entries, path, "立绘");
             }
             foreach (var pair in combatFrames)
             {
                 string path = expectedDir + "/" + pair.Value;
                 if (!fileBytes.ContainsKey(pair.Value))
-                    fileBytes[pair.Value] = ReadZipBytes(package, entries, path, 8L * 1024 * 1024, "决斗动画");
+                    fileBytes[pair.Value] = ReadZipBytes(package, entries, path, "决斗动画");
             }
             byte[] mainBytes;
             if (!fileBytes.TryGetValue(mainFile, out mainBytes))
             {
-                mainBytes = ReadZipBytes(package, entries, expectedDir + "/" + mainFile, 8L * 1024 * 1024, "立绘");
+                mainBytes = ReadZipBytes(package, entries, expectedDir + "/" + mainFile, "立绘");
                 fileBytes[mainFile] = mainBytes;
             }
 
@@ -962,7 +938,7 @@ namespace MortalModHost
                 || !IsImageExt(Path.GetExtension(filename)))
                 throw new FormatException(field + " 必须是同一人物目录下的图片文件名");
             if (!files.ContainsKey(filename))
-                files[filename] = ReadZipBytes(package, entries, directory + "/" + filename, 8L * 1024 * 1024, label);
+                files[filename] = ReadZipBytes(package, entries, directory + "/" + filename, label);
             return filename;
         }
 
@@ -1011,7 +987,7 @@ namespace MortalModHost
             if (!IsImageExt(Path.GetExtension(mainFile)))
                 throw new FormatException("用户图片只支持 PNG/JPEG/GIF");
             string imagePath = expectedDir + "/" + mainFile;
-            byte[] bytes = ReadZipBytes(package, entries, imagePath, ContentRef.MaxImageBytes, "图片");
+            byte[] bytes = ReadZipBytes(package, entries, imagePath, "图片");
             return new UserContent
             {
                 Id = id,
@@ -1084,14 +1060,11 @@ namespace MortalModHost
             ModPackage package,
             Dictionary<string, ZipArchiveEntry> entries,
             string path,
-            long maxBytes,
             string label)
         {
             byte[] cached;
             if (package.Assets.TryGetValue(NormalizeAssetPath(path), out cached))
             {
-                if (cached.LongLength > maxBytes)
-                    throw new FormatException(label + "超过上限：" + path);
                 if (cached.Length == 0)
                     throw new FormatException(label + "文件为空：" + path);
                 return cached;
@@ -1099,80 +1072,60 @@ namespace MortalModHost
             ZipArchiveEntry entry;
             if (!entries.TryGetValue(path, out entry))
                 throw new FormatException("缺少" + label + "文件 " + path);
-            if (entry.Length > maxBytes)
-                throw new FormatException(label + "超过上限：" + path);
-            using (var input = entry.Open())
-            {
-                byte[] bytes = ReadBoundedBytes(input, maxBytes, path);
-                if (bytes.Length == 0)
-                    throw new FormatException(label + "文件为空：" + path);
-                return bytes;
-            }
+            byte[] bytes = ReadEntryBytes(entry);
+            if (bytes.Length == 0)
+                throw new FormatException(label + "文件为空：" + path);
+            return bytes;
         }
 
         private static string ReadEntryText(ZipArchiveEntry entry)
         {
-            long maximum = IsStoryPath(entry.FullName) ? MaxEntryBytes : MaxTextBytes;
-            if (entry.Length > maximum)
-                throw new FormatException("文本条目超过 " + (maximum / (1024 * 1024)) + "MB 上限：" + entry.FullName);
-            using (var input = entry.Open())
+            byte[] bytes = ReadEntryBytes(entry);
+            try
             {
-                byte[] bytes = ReadZipTextBytes(input, entry.Length, maximum, entry.FullName);
-                try
-                {
-                    string text = new UTF8Encoding(false, true).GetString(bytes);
-                    return text.Length > 0 && text[0] == '\uFEFF' ? text.Substring(1) : text;
-                }
-                catch (DecoderFallbackException)
-                {
-                    throw new FormatException("文本条目不是合法 UTF-8：" + entry.FullName);
-                }
+                string text = new UTF8Encoding(false, true).GetString(bytes);
+                return text.Length > 0 && text[0] == '\uFEFF' ? text.Substring(1) : text;
+            }
+            catch (DecoderFallbackException)
+            {
+                throw new FormatException("文本条目不是合法 UTF-8：" + entry.FullName);
             }
         }
 
-        // The normal ZIP text path needs one exact-sized allocation, rather
-        // than an 80KB scratch buffer plus MemoryStream/ToArray per tiny file.
-        // Metadata is only a sizing hint: retain the old actual EOF/size rules
-        // if it under- or overstates the uncompressed bytes.
-        private static byte[] ReadZipTextBytes(Stream input, long declaredLength, long maximum, string path)
+        private static byte[] ReadEntryBytes(ZipArchiveEntry entry)
         {
-            var bytes = new byte[(int)declaredLength];
-            int total = 0;
-            while (total < bytes.Length)
-            {
-                int read = input.Read(bytes, total, bytes.Length - total);
-                if (read == 0)
-                {
-                    Array.Resize(ref bytes, total);
-                    return bytes;
-                }
-                total += read;
-            }
-            int extra = input.ReadByte();
-            if (extra < 0) return bytes;
-            if (total >= maximum) throw new FormatException("条目读取超过大小上限：" + path);
+            using (Stream input = entry.Open())
+                return ReadZipEntryBytes(input, entry.Length, entry.FullName);
+        }
+
+        private static byte[] ReadZipEntryBytes(Stream input, long declaredLength, string path)
+        {
+            if (declaredLength < 0 || declaredLength > int.MaxValue)
+                throw new FormatException("当前游戏运行时无法在内存中加载此条目：" + path);
+
+            // Read incrementally so an untrusted header cannot trigger a full-size allocation.
+            var buffer = new byte[(int)Math.Min(declaredLength, 81920)];
             using (var output = new MemoryStream())
             {
-                output.Write(bytes, 0, bytes.Length);
-                output.WriteByte((byte)extra);
-                long actual = total + 1L;
-                var buffer = new byte[81920];
-                int read;
-                while ((read = input.Read(buffer, 0, buffer.Length)) != 0)
+                long remaining = declaredLength;
+                while (remaining > 0)
                 {
-                    if (actual > maximum - read) throw new FormatException("条目读取超过大小上限：" + path);
+                    int read = input.Read(buffer, 0, (int)Math.Min(remaining, buffer.Length));
+                    if (read == 0)
+                        throw new FormatException("条目读取长度与 ZIP 元数据不一致：" + path);
                     output.Write(buffer, 0, read);
-                    actual += read;
+                    remaining -= read;
                 }
+                if (input.ReadByte() != -1)
+                    throw new FormatException("条目读取长度与 ZIP 元数据不一致：" + path);
                 return output.ToArray();
             }
         }
 
-        private static void ValidateArchiveLimits(ZipArchive zip)
+        private static void ValidateArchivePaths(ZipArchive zip)
         {
             if (zip.Entries.Count > MaxArchiveEntries)
                 throw new FormatException("包内条目数超过 " + MaxArchiveEntries + " 上限");
-            long total = 0;
             var exactPaths = new HashSet<string>(StringComparer.Ordinal);
             var foldedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var filePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1187,15 +1140,6 @@ namespace MortalModHost
                     && !string.Equals(existing, path, StringComparison.Ordinal))
                     throw new FormatException("包内存在大小写冲突路径：" + existing + " / " + path);
                 foldedPaths[path] = path;
-                if (entry.Length < 0 || entry.Length > MaxEntryBytes)
-                    throw new FormatException("包内条目超过 32MB 上限：" + entry.FullName);
-                if (!path.EndsWith("/", StringComparison.Ordinal) && IsTextArchivePath(path)
-                    && !IsStoryPath(path)
-                    && entry.Length > MaxTextBytes)
-                    throw new FormatException("包内文本条目超过 4MB 上限：" + entry.FullName);
-                if (total > MaxArchiveBytes - entry.Length)
-                    throw new FormatException("包内总未压缩大小超过 128MB 上限");
-                total += entry.Length;
                 if (path.EndsWith("/", StringComparison.Ordinal))
                     directoryPaths.Add(path.Substring(0, path.Length - 1));
                 else
@@ -1215,14 +1159,6 @@ namespace MortalModHost
             foreach (string file in filePaths)
                 if (directoryPaths.Contains(file))
                     throw new FormatException("包内路径同时被用作文件和目录：" + file);
-        }
-
-        private static bool IsTextArchivePath(string path)
-        {
-            return path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                || path.EndsWith(".lua", StringComparison.OrdinalIgnoreCase)
-                || path.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase)
-                || path.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -1381,7 +1317,7 @@ namespace MortalModHost
         private static string HashEntry(ZipArchiveEntry entry)
         {
             using (Stream input = entry.Open())
-                return ToUpperHex(NativeSha256.Hash(input, MaxEntryBytes, entry.Length, entry.FullName));
+                return ToUpperHex(NativeSha256.Hash(input, entry.Length, entry.Length, entry.FullName));
         }
 
         private static Dictionary<string, string> ParseHashRecord(string text)
@@ -1422,23 +1358,5 @@ namespace MortalModHost
             digest.Append(buffer, 0, buffer.Length);
         }
 
-        private static byte[] ReadBoundedBytes(Stream input, long maxBytes, string path)
-        {
-            using (var ms = new MemoryStream())
-            {
-                var buffer = new byte[81920];
-                long total = 0;
-                while (true)
-                {
-                    int read = input.Read(buffer, 0, buffer.Length);
-                    if (read == 0) break;
-                    if (total > maxBytes - read)
-                        throw new FormatException("条目读取超过大小上限：" + path);
-                    ms.Write(buffer, 0, read);
-                    total += read;
-                }
-                return ms.ToArray();
-            }
-        }
     }
 }

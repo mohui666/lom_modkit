@@ -75,10 +75,7 @@ pub(super) fn copy_images(
         !image_refs.is_empty(),
         "所选作品没有可复制的自定义图片或人物立绘。"
     );
-    lom_core::project::check_local_asset_sizes(
-        destination.assets.iter().chain(&additions)
-            .map(|(name, data)| (name.as_str(), data.len())),
-    )?;
+    lom_core::project::check_local_asset_count(destination.assets.len() + additions.len())?;
     // Validate extension ownership using metadata only; image bytes are already
     // held in the two projects and need not be cloned again for this check.
     let metadata: lom_core::project::Assets = destination

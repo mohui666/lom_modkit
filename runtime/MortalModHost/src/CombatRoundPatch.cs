@@ -19,23 +19,49 @@ namespace MortalModHost
 
         private static MethodBase TargetMethod()
         {
-            MethodInfo action = AccessTools.Method(typeof(CombatManager), "StartAction");
-            var iterator = action?.GetCustomAttribute<IteratorStateMachineAttribute>();
-            if (iterator == null)
-                throw new InvalidOperationException("无法定位决斗 StartAction 的协程");
-            return AccessTools.Method(iterator.StateMachineType, nameof(IEnumerator.MoveNext));
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Type manager = typeof(CombatManager);
+            // Newer builds send both actions and idle rounds through ResolveRoundEnd.
+            // Select one state machine only, even when both entry methods exist.
+            var candidates = new[]
+            {
+                manager.GetMethod("ResolveRoundEnd", flags, null, new[] { typeof(int), typeof(float) }, null),
+                manager.GetMethod("StartAction", flags, null, new[] { typeof(CombatActionResult) }, null),
+            };
+            foreach (var candidate in candidates)
+            {
+                var iterator = candidate?.GetCustomAttribute<IteratorStateMachineAttribute>();
+                if (iterator == null) continue;
+                var target = AccessTools.DeclaredMethod(iterator.StateMachineType, nameof(IEnumerator.MoveNext), Type.EmptyTypes);
+                if (target != null && FindRoundAdvance(PatchProcessor.GetOriginalInstructions(target)) >= 0)
+                    return target;
+            }
+            throw new InvalidOperationException("无法定位决斗的回合结算入口（ResolveRoundEnd 或 StartAction → NextRound → StartRound）");
+        }
+
+        private static int FindRoundAdvance(IReadOnlyList<CodeInstruction> code)
+        {
+            int matched = -1;
+            for (int start = 5; start < code.Count; start++)
+            {
+                if (!code[start].Calls(StartRound) || !code[start - 3].Calls(NextRound)
+                    || !Equals(code[start - 4].operand, RoundField) || code[start - 4].opcode != OpCodes.Ldfld
+                    || code[start - 2].opcode != OpCodes.Ldarg_0
+                    || code[start - 5].opcode != code[start - 1].opcode
+                    || !Equals(code[start - 5].operand, code[start - 1].operand))
+                    continue;
+                if (matched >= 0) return -1;
+                matched = start;
+            }
+            return matched;
         }
 
         private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
         {
             var code = new List<CodeInstruction>(instructions);
-            int start = code.FindIndex(instruction => instruction.Calls(StartRound));
-            if (start < 5 || !code[start - 3].Calls(NextRound)
-                || !Equals(code[start - 4].operand, RoundField) || code[start - 4].opcode != OpCodes.Ldfld
-                || code[start - 2].opcode != OpCodes.Ldarg_0
-                || code[start - 5].opcode != code[start - 1].opcode
-                || !Equals(code[start - 5].operand, code[start - 1].operand))
-                throw new InvalidOperationException("无法定位决斗的回合结算入口（StartAction → NextRound → StartRound）");
+            int start = FindRoundAdvance(code);
+            if (start < 0)
+                throw new InvalidOperationException("决斗回合结算的 NextRound → StartRound 指令序列缺失或不唯一");
 
             // Move the increment into the replacement so the dialogue still shows the completed round.
             for (int i = start - 5; i <= start - 3; i++)

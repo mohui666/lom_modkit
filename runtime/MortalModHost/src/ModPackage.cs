@@ -67,7 +67,7 @@ namespace MortalModHost
 
         /// <summary>
         /// assets/ 目录下的图片（契约 §3.1）：键 = 包内相对路径（"assets/xxx.png"，正斜杠），
-        /// 值 = 原始字节（仅 .png/.jpg/.jpeg，单张 ≤8MB，超限的加载时已警告跳过）。
+        /// 值 = PNG、JPEG 或 GIF 文件的原始字节。
         /// 运行时结局卡背景图按 Lua 传来的路径在此查表，Texture2D 解码由 Unity 侧完成。
         /// </summary>
         public readonly Dictionary<string, byte[]> Assets = new Dictionary<string, byte[]>();
