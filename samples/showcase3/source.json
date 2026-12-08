@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.6.22",
+    "min_host_version": "1.6.24",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十四节点实机验收",
@@ -66,6 +66,12 @@
           "id": "scene1",
           "type": "scene",
           "view": "center"
+        },
+        {
+          "id": "music_combat_theme",
+          "type": "music",
+          "name": "戰鬥_002",
+          "op": "play"
         },
         {
           "id": "background1",
@@ -1835,7 +1841,7 @@
         {
           "id": "battle1",
           "type": "battle",
-          "music": "危險_002",
+          "music": "戰役_002",
           "friend_factions": [
             {
               "id": "500",

@@ -1,4 +1,5 @@
 """Read one official Wwise media file from the user's installed game."""
+import json
 import struct
 import random
 import xml.etree.ElementTree as ET
@@ -37,6 +38,11 @@ def audio_key(game, kind, name):
             if asset_name == name:
                 key, _ = _string(entry_raw, offset)
                 return key
+    if kind == "music":
+        keys_path = Path(__file__).resolve().parents[1] / "data/ref/gameplay_music_keys.json"
+        key = json.loads(keys_path.read_text(encoding="utf-8")).get(name)
+        if key is not None:
+            return key
     label = {"music": "音乐", "sound": "普通音效", "env": "环境音效"}[kind]
     raise ValueError(f"当前游戏的{label}集合中没有资源“{name}”。请重新选择资源并确认音效类型；新建或旧工程均按同一游戏目录读取，重建工程不会补回缺失资源。")
 

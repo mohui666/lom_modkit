@@ -2145,7 +2145,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lom-assets"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "lom-core"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2175,6 +2175,7 @@ dependencies = [
  "symphonia 0.5.5",
  "tempfile",
  "unicode-casefold",
+ "unity-rs-core",
  "uuid",
  "windows-sys 0.61.2",
  "zip 2.4.2",
@@ -2182,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "lom-editor"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2209,18 +2210,20 @@ dependencies = [
 
 [[package]]
 name = "lom-host-native"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "hmac",
  "image",
  "lewton",
+ "lom-core",
+ "serde_json",
  "sha2",
  "symphonia 0.5.5",
 ]
 
 [[package]]
 name = "lomc"
-version = "1.6.23"
+version = "1.6.24"
 dependencies = [
  "anyhow",
  "lom-core",

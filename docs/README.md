@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前版本为 **1.6.23**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.23/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.23)
+当前版本为 **1.6.24**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.24/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.24)
 
-本版可新建和修改议题面板，并更换背景与人物。升级后请同步游戏 Host。
+本版支持原版整章差量导出并补齐 39 首原版音乐。运行差量包前请同步游戏 Host。 [差量包契约](chs/mod_format.md#1-包结构)
 
 ## 开始使用
 
@@ -29,7 +29,7 @@
 | [多语言](chs/i18n.md) | 界面、资源名称与作品翻译 |
 | [自动恢复](chs/editor_recovery.md) | 恢复位置、流程和保存边界 |
 | [自由模式与人物立绘](chs/free_mode_portraits.md) | 赵活外观与旧战役触发器 |
-| [Showcase 样例](../samples/showcase3/README.md) | 全节点样例、73 类节点与生成入口 |
+| [Showcase 样例](../samples/showcase3/README.md) | 全节点样例与生成入口 |
 
 ## AI 与脚本制作
 

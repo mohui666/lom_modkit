@@ -47,8 +47,9 @@ REF_IDS_JSON = os.path.join(REPO_ROOT, "data", "ref", "death_ending_ids.json")
 COMBAT_SKILLS_JSON = os.path.join(REPO_ROOT, "data", "ref", "combat_skills.json")
 OUT_PATH = os.path.join(REPO_ROOT, "data", "editor_data.json")
 
-# Titles from the official soundtrack albums. IDs retain the names accepted by
-# the installed MusicDataCollection.GetKey; Wwise Music.txt identifies each source.
+# Titles from the official soundtrack albums. IDs retain the installed MusicData
+# names. Wwise Music.txt identifies each source, including the two gameplay cues
+# absent from the Story scene's MusicDataCollection.
 # https://store.steampowered.com/app/2983230/
 # https://store.steampowered.com/app/3968660/
 MUSIC_TITLES = {
@@ -63,13 +64,15 @@ MUSIC_TITLES = {
     "古老_001": "金光裂重云，指天唤霹雳",
     "嚴肅_001": "唐门薪火 自古如今",
     "嚴肅_002": "正心而后知己",
-    "嚴肅_003": "龙卷疯",
+    "嚴肅_003": "斩破昙天",
     "希望_001": "愿言配德兮，执子协行",
     "快樂_001": "春暖花开搓圆圆",
     "快樂_002": "得意须尽欢",
     "快樂_003": "青山新歌谣",
     "戰役_001": "黄沙起云飞扬",
+    "戰役_002": "最崎岖的路",
     "戰鬥_001": "好戏开场",
+    "戰鬥_002": "千里不留行",
     "普通_001": "山中好岁月",
     "普通_002": "青山旧歌谣",
     "普通_003": "雨后松林香",
@@ -80,7 +83,7 @@ MUSIC_TITLES = {
     "破曉_001": "一呼百诺西武林",
     "神秘_001": "方外执棋手",
     "絕望_001": "传说之下",
-    "酷炫_001": "斩破昙天",
+    "酷炫_001": "龙卷疯",
     "錦香_001": "锦绣织岁，玄烛照心",
     "陰森_001": "窗影灯深处",
     "陰森_002": "鬼门开",

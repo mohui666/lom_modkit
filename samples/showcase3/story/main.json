@@ -49,6 +49,12 @@
       "view": "center"
     },
     {
+      "id": "music_combat_theme",
+      "type": "music",
+      "name": "戰鬥_002",
+      "op": "play"
+    },
+    {
       "id": "background1",
       "type": "background",
       "action": "show",

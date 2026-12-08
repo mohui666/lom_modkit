@@ -9,6 +9,8 @@ name = "lom_host_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+lom-core.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 hmac = "0.12.1"
 image = { version = "0.25", default-features = false, features = ["gif"] }

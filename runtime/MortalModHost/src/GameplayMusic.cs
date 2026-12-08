@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
 using HarmonyLib;
@@ -16,6 +17,17 @@ namespace MortalModHost
     {
         private static readonly MethodInfo PlayMusic = AccessTools.Method(
             typeof(SoundManager), nameof(SoundManager.PlayMusic), new[] { typeof(string) });
+        private static readonly Lazy<Dictionary<string, object>> GameplayKeys =
+            new Lazy<Dictionary<string, object>>(() =>
+            {
+                using (var stream = typeof(GameplayMusic).Assembly.GetManifestResourceStream(
+                    "MortalModHost.gameplay_music_keys.json"))
+                using (var reader = new StreamReader(stream))
+                    return (Dictionary<string, object>)MiniJson.Parse(reader.ReadToEnd());
+            });
+
+        internal static string KeyOutsideStory(string name) =>
+            name != null && GameplayKeys.Value.TryGetValue(name, out object key) ? (string)key : null;
 
         internal static string Resolve(LuaManager manager, string name)
         {
@@ -24,6 +36,8 @@ namespace MortalModHost
 
             var collection = Traverse.Create(manager).Field("_musicData").GetValue<MusicDataCollection>();
             string key = collection != null ? collection.GetKey(name) : "";
+            if (string.IsNullOrEmpty(key))
+                key = KeyOutsideStory(name);
             if (string.IsNullOrEmpty(key))
                 throw new InvalidOperationException("游戏音乐库中找不到战斗音乐：" + name);
             return key;

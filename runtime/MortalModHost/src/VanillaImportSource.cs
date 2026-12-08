@@ -44,6 +44,8 @@ namespace MortalModHost
         internal static VanillaImportSource ParseManaged(string json)
         {
             var story = MiniJson.ParseManaged(json) as Dictionary<string, object>;
+            if (story != null && story.ContainsKey("vanilla_delta"))
+                throw new FormatException("原版差量章节缺少清单声明");
             object value;
             if (story == null || !story.TryGetValue("vanilla_import", out value)) return null;
             var metadata = value as Dictionary<string, object>;

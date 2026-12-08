@@ -45,8 +45,34 @@ fn a_large_structured_chapter_exports_and_reopens_with_its_parsed_metadata() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("large-chapter.lommod");
     project.export(&path).unwrap();
+    let entries = package::read_package(&path).unwrap();
+    assert!(entries["story/main.json"].len() < json_bytes.len());
     let reopened = Project::open(&path).unwrap();
     assert_eq!(reopened.stories, project.stories);
+}
+
+#[test]
+fn gameplay_soundtrack_selection_updates_the_minimum_host_on_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("music.lommod");
+    let mut project = Project::new();
+    let story = project.stories.get_mut("main").unwrap();
+    story["nodes"].as_array_mut().unwrap().insert(
+        1,
+        json!({"id":"ost","type":"music","name":"戰鬥_002"}),
+    );
+    project.manifest["min_host_version"] = json!("1.6.23");
+    project.manifest["tested_host_version"] = json!("1.6.23");
+    project.export(&output).unwrap();
+
+    let reopened = Project::open(&output).unwrap();
+    assert_eq!(reopened.stories, project.stories);
+    assert_eq!(reopened.manifest["min_host_version"], "1.6.24");
+    assert!(reopened.manifest.get("tested_host_version").is_none());
+    let entries = package::read_package(&output).unwrap();
+    assert!(std::str::from_utf8(&entries["lua/main.lua"])
+        .unwrap()
+        .contains("luamanager.PlayMusic(\"戰鬥_002\")"));
 }
 #[test]
 fn cross_platform_archive_paths_and_unicode_collisions_are_rejected() {

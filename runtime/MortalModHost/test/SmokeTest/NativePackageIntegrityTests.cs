@@ -47,6 +47,10 @@ namespace MortalModHost
                 var substituted = new Dictionary<string, byte[]>(entries, StringComparer.Ordinal);
                 substituted["lua/ja/main.lua"] = Utf8("return arbitrary_replacement()");
                 CheckPackage(folder, substituted, record, "Story/Lua 一致性校验失败：lua/ja/main.lua");
+                var undeclared = new Dictionary<string, byte[]>(entries, StringComparer.Ordinal);
+                undeclared["lua/main.lua"] = Utf8(NativeOriginalDelta.ReferenceHeader + "error('unexpanded reference')\n");
+                CheckPackage(folder, undeclared, header + Row(undeclared, "story/main.json", "lua/main.lua") + ja,
+                    "原版差量 Lua 缺少清单声明：lua/main.lua");
                 // Logical hash failure precedes malformed binding records.
                 string path = Path.Combine(folder, "logical-first.lommod");
                 Write(path, entries, "wrong\n", new string('0', 64));
@@ -138,7 +142,7 @@ namespace MortalModHost
         { byte[] storyBytes, luaBytes; return story + "\t" + (entries.TryGetValue(story, out storyBytes) ? Hash(storyBytes) : new string('0', 64)) + "\t" + lua + "\t" + (entries.TryGetValue(lua, out luaBytes) ? Hash(luaBytes) : new string('0', 64)) + "\n"; }
         private static ModPackage Load(string path)
         {
-            try { return (ModPackage)typeof(ModLoader).GetMethod("LoadPackage", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { path, null, null }); }
+            try { return (ModPackage)typeof(ModLoader).GetMethod("LoadPackage", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, new object[] { path, null, null, null }); }
             catch (TargetInvocationException error) { throw error.InnerException; }
         }
         private static void Expect(string path, string message)

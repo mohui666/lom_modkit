@@ -20,6 +20,7 @@ mod gif_image;
 pub mod json;
 pub mod json_write;
 pub mod ogg_decode;
+mod original_delta;
 pub mod pcm;
 pub mod scenario_plan;
 pub mod sha256;

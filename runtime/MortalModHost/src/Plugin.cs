@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.6.23";
+        public const string VERSION = "1.6.24";
 
         internal static Plugin Instance { get; private set; }
 
@@ -729,7 +729,7 @@ namespace MortalModHost
                         scanned.Messages.Add((LogLevel.Error, "拒绝加载 mod " + package.Id + "（"
                             + Path.GetFileName(package.PackagePath) + "）：" + compatibility.Error));
                     return compatibility.IsCompatible;
-                }, previous);
+                }, previous, Paths.GameRootPath);
             return scanned;
         }
 

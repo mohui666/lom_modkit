@@ -27,6 +27,8 @@ namespace MortalModHost
         private static bool _abortRequested;
         private static bool _abortBusyLogged;
         private static string _pendingAbortReason;
+        private static LuaManager _resumingManager;
+        private static bool _chapterInitRequested;
 
         internal static bool HasPendingAbort
         {
@@ -193,7 +195,7 @@ namespace MortalModHost
                     _activeDevelopmentManager = __instance;
                 }
                 failureCategory = "lua_startup";
-                env.StartCoroutine(VideoRenderRuntime.WhenReady(HostRunModLua(env, fn, scriptName), package));
+                env.StartCoroutine(VideoRenderRuntime.WhenReady(HostRunModLua(env, fn, scriptName, __instance), package));
                 Log.LogInfo("mod 脚本开始演出：" + scriptName);
             }
             catch (Exception ex)
@@ -210,6 +212,19 @@ namespace MortalModHost
             // Preserve the allowed original name: the original Lua may call Init
             // recursively and change LuaManager.ScriptName before this returns.
             if (__state != null) PlaytestStatusRuntime.OriginalScriptStarted(__state);
+        }
+
+        [HarmonyPatch(typeof(LuaManager), nameof(LuaManager.Init))]
+        private static class ChapterInitPatch
+        {
+            private static bool Prefix(LuaManager __instance)
+            {
+                if (!ReferenceEquals(__instance, _resumingManager)) return true;
+                // Init would start the next chapter during Resume and replace the
+                // shared callbacks and dialogue state the outgoing chapter still uses.
+                _chapterInitRequested = true;
+                return false;
+            }
         }
 
         /// <summary>
@@ -453,7 +468,7 @@ namespace MortalModHost
         /// 取代 Fungus 会吞异常的 RunLuaCoroutine。协程仍由 LuaEnvironment 持有，
         /// AbortActivePlayback 因此可以用 StopAllCoroutines 立即停掉它。
         /// </summary>
-        private static IEnumerator HostRunModLua(LuaEnvironment env, Closure fn, string scriptName)
+        private static IEnumerator HostRunModLua(LuaEnvironment env, Closure fn, string scriptName, LuaManager manager)
         {
             DynValue coroutine = null;
             Exception failure = null;
@@ -511,13 +526,24 @@ namespace MortalModHost
                 }
                 failure = null;
                 DynValue yielded = null;
+                bool startNextChapter = false;
+                LuaManager previousManager = _resumingManager;
+                bool previousChapterRequest = _chapterInitRequested;
                 try
                 {
+                    _resumingManager = manager;
+                    _chapterInitRequested = false;
                     yielded = coroutine.Coroutine.Resume();
+                    startNextChapter = _chapterInitRequested;
                 }
                 catch (Exception ex)
                 {
                     failure = ex;
+                }
+                finally
+                {
+                    _resumingManager = previousManager;
+                    _chapterInitRequested = previousChapterRequest;
                 }
                 if (failure != null)
                 {
@@ -526,6 +552,22 @@ namespace MortalModHost
                     AbortActivePlayback(
                         "mod 脚本 " + scriptName + " 运行异常",
                         null, failure, "lua_runtime", errorPackage, scriptName);
+                    yield break;
+                }
+                if (startNextChapter)
+                {
+                    // Give the outgoing chapter its cleanup and avoid growing the
+                    // call stack when several short chapters chain in one scene.
+                    yield return null;
+                    if (manager != null && ReferenceEquals(EnvironmentLease.Active, env) && !HasPendingAbort)
+                    {
+                        try { manager.Init(); }
+                        catch (Exception ex)
+                        {
+                            AbortActivePlayback("mod 脚本 " + scriptName + " 换章失败",
+                                manager, ex, "lua_transition", null, scriptName);
+                        }
+                    }
                     yield break;
                 }
                 // End/goto/death inside a native local function must finish the
