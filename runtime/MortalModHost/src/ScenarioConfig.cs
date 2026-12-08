@@ -153,7 +153,9 @@ namespace MortalModHost
             var data=new Dictionary<string,List<PresentationEnd>>(StringComparer.Ordinal);
             foreach(var chapter in chapters) {
                 var ends=new List<PresentationEnd>();
-                ValidateChapterData(ScenarioJson.Object(MiniJson.Parse(chapter.Value)),ends);
+                var story = ScenarioJson.Object(MiniJson.Parse(chapter.Value));
+                ScenarioJson.Require(!story.ContainsKey("vanilla_delta"), "原版差量章节缺少清单声明：" + chapter.Key);
+                ValidateChapterData(story,ends);
                 data[chapter.Key]=ends;
             }
             foreach(ScenarioEvent e in Events) {

@@ -2,7 +2,7 @@ mod audio;
 mod images;
 mod moods;
 mod stories;
-mod unity;
+use lom_core::game_assets as unity;
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io::Write, path::Path};

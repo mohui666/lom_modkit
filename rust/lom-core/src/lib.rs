@@ -1,11 +1,14 @@
 //! Native Rust authoring core for the existing Legend of Mortal package contract.
 pub mod activity_menu;
 pub mod analysis;
+pub mod builtin_music;
 pub mod character_profile;
 pub mod codegen;
 pub mod content;
 pub mod content_library;
 pub mod gif_image;
+pub mod game_assets;
+pub mod game_story;
 pub mod legacy_activation;
 pub mod legacy_extensions;
 pub mod legacy_loose;
@@ -24,6 +27,7 @@ pub mod story_bookmarks;
 pub mod story_routes;
 pub mod validate;
 pub mod vanilla_import;
+mod vanilla_delta;
 pub mod vanilla_patch;
 pub mod vanilla_routes;
 pub mod watermark;
@@ -45,6 +49,14 @@ pub fn load_json(path: impl AsRef<std::path::Path>) -> Result<Value> {
 }
 
 pub fn stable_json(value: &Value) -> Result<Vec<u8>> {
+    write_sorted_json(value, true)
+}
+
+pub(crate) fn compact_json(value: &Value) -> Result<Vec<u8>> {
+    write_sorted_json(value, false)
+}
+
+fn write_sorted_json(value: &Value, pretty: bool) -> Result<Vec<u8>> {
     use serde::{Serialize, Serializer};
 
     struct Sorted<'a>(&'a Value);
@@ -62,7 +74,11 @@ pub fn stable_json(value: &Value) -> Result<Vec<u8>> {
             }
         }
     }
-    let mut bytes = serde_json::to_vec_pretty(&Sorted(value))?;
+    let mut bytes = if pretty {
+        serde_json::to_vec_pretty(&Sorted(value))?
+    } else {
+        serde_json::to_vec(&Sorted(value))?
+    };
     bytes.push(b'\n');
     Ok(bytes)
 }

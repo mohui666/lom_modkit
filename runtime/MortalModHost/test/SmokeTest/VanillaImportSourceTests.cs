@@ -19,6 +19,15 @@ namespace MortalModHost
             string original = fixture["source"].GetValue<string>();
             var baseline = VanillaImportSource.Parse(fixture["baseline"].ToJsonString());
             baseline.VerifyOriginal(original);
+            const string unexpandedDelta = "{\"id\":\"main\",\"vanilla_delta\":{\"version\":1}}";
+            foreach (Func<string, VanillaImportSource> parse in new Func<string, VanillaImportSource>[]
+                { VanillaImportSource.Parse, VanillaImportSource.ParseManaged })
+            {
+                bool missingDeclaration = false;
+                try { parse(unexpandedDelta); }
+                catch (FormatException error) { missingDeclaration = error.Message == "原版差量章节缺少清单声明"; }
+                Check(missingDeclaration, "Unexpanded delta must be rejected before original-source classification");
+            }
             Check(baseline.Begin() && baseline.Node("original_2") && baseline.ContinueOriginal(),
                 "Untouched native statements must retain original provenance");
             var edited = VanillaImportSource.Parse(fixture["story"].ToJsonString());

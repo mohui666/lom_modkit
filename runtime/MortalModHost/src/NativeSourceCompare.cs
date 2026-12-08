@@ -94,6 +94,7 @@ namespace MortalModHost
                     case 11: throw new FormatException("原版整章来源缺少章节编号");
                     case 12: throw new FormatException("原版整章来源缺少步骤");
                     case 13: throw new FormatException("原版来源文本超过 4 MiB");
+                    case 14: throw new FormatException("原版差量章节缺少清单声明");
                     case 22: throw MissingObject();
                     case 23: throw new ArgumentNullException("key");
                     case 24: throw new ArgumentNullException("dictionary");

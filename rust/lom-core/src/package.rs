@@ -356,6 +356,9 @@ fn inspect(path: &Path, load_project: bool) -> Result<(Value, Option<crate::proj
 /// Bundled resources are confined to a disposable directory, never registered.
 fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMap<String, Value>> {
     let mut stories = BTreeMap::new();
+    let declared_deltas = delta_ids(manifest)?;
+    let mut actual_deltas = BTreeSet::new();
+    let mut game = None;
     for (name, bytes) in entries {
         if let Some(id) = name
             .strip_prefix("story/")
@@ -365,7 +368,7 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
                 !id.is_empty() && !id.contains('/'),
                 "包内 Story 路径层级无效: {name}"
             );
-            let story: Value = serde_json::from_slice(bytes)
+            let mut story: Value = serde_json::from_slice(bytes)
                 .with_context(|| format!("包内 {name} 不是合法 JSON"))?;
             ensure!(
                 story["id"].as_str() == Some(id),
@@ -375,8 +378,22 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
                 entries.contains_key(&format!("lua/{id}.lua")),
                 "包内 Story 缺少对应 Lua: {name}"
             );
+            if story.get("vanilla_delta").is_some() {
+                ensure!(declared_deltas.contains(id), "原版差量章节 {id} 缺少清单声明");
+                if game.is_none() {
+                    game = Some(crate::vanilla_delta::Game::discover()?
+                        .context("打开原版差量包需要对应版本的《活侠传》游戏目录")?);
+                }
+                story = crate::vanilla_delta::expand(story, game.as_ref().unwrap())
+                    .with_context(|| format!("还原章节 {id}"))?;
+                actual_deltas.insert(id.to_owned());
+            }
             stories.insert(id.to_owned(), story);
         }
+    }
+    ensure!(actual_deltas == declared_deltas, "原版差量章节与清单声明不一致");
+    if !declared_deltas.is_empty() {
+        verify_delta_localization(entries, &stories)?;
     }
     ensure!(!stories.is_empty(), "包内没有 story/*.json");
     if stories.values().any(crate::activity_menu::uses_feature) {
@@ -426,6 +443,14 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
             story
         };
         let generated = crate::codegen::compile_story_with_archive(story, manifest, &source, resources);
+        if declared_deltas.contains(id) {
+            ensure!(
+                packaged == crate::vanilla_delta::lua_reference(id).as_bytes(),
+                "包内 {path} 不是对应 {source} 的差量引用，拒绝导入"
+            );
+            generated.with_context(|| format!("无法编译差量章节 {source}"))?;
+            continue;
+        }
         let old_displayed_set = story["nodes"].as_array().is_some_and(|nodes| {
             nodes.iter().any(|node| {
                 node["type"] == "stat_set"
@@ -496,6 +521,106 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         );
     }
     Ok(stories)
+}
+
+fn verify_delta_localization(entries: &Entries, stories: &BTreeMap<String, Value>) -> Result<()> {
+    let read_texts = |path: &str| -> Result<BTreeMap<String, String>> {
+        let bytes = entries
+            .get(path)
+            .with_context(|| format!("原版差量包缺少 {path}"))?;
+        serde_json::from_slice(bytes)
+            .with_context(|| format!("原版差量包的 {path} 必须为字符串台词表"))
+    };
+    let base_texts = read_texts("texts.json")?;
+    let Some(metadata) = entries.get("localization.json") else {
+        let has_localized_entries = entries.keys().any(|path| {
+            path.starts_with("texts/")
+                || path.strip_prefix("lua/").is_some_and(|lua| lua.contains('/'))
+        });
+        ensure!(
+            !has_localized_entries
+                && !stories.values().any(|story| story.get("localization").is_some()),
+            "原版差量包缺少 localization.json"
+        );
+        return Ok(());
+    };
+    let metadata: Value =
+        serde_json::from_slice(metadata).context("localization.json 不是合法 JSON")?;
+    ensure!(metadata["schema"] == 1, "localization.json schema 必须为 1");
+    let default = &metadata["default_locale"];
+    let fallback = metadata.get("fallback_locale").unwrap_or(default);
+    ensure!(
+        [default, fallback].into_iter().all(|locale| {
+            locale.as_str().is_some_and(|value| {
+                localization::SUPPORTED_LOCALES.contains(&localization::normalize_locale(value))
+            })
+        }),
+        "localization.json 的 default_locale/fallback_locale 只支持 chs/cht/ja/ko"
+    );
+    for locale in localization::SUPPORTED_LOCALES {
+        for id in stories.keys() {
+            let path = format!("lua/{locale}/{id}.lua");
+            ensure!(entries.contains_key(&path), "原版差量包缺少 {path}");
+        }
+        let path = format!("texts/{locale}.json");
+        let texts = read_texts(&path)?;
+        ensure!(
+            texts.keys().eq(base_texts.keys()),
+            "{path} 的 key 必须与 texts.json 完全一致"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn delta_localization_requires_each_chapter_and_complete_text_tables() {
+    let mut entries = Entries::from([("texts.json".into(), br#"{"line":"default"}"#.to_vec())]);
+    let mut stories = BTreeMap::from([("main".into(), json!({})), ("side".into(), json!({}))]);
+    verify_delta_localization(&entries, &stories).unwrap();
+    stories.get_mut("side").unwrap()["localization"] = json!({"default_locale": "chs"});
+    assert!(verify_delta_localization(&entries, &stories)
+        .unwrap_err().to_string().contains("localization.json"));
+
+    entries.insert(
+        "localization.json".into(),
+        br#"{"schema":1,"default_locale":"chs"}"#.to_vec(),
+    );
+    for locale in localization::SUPPORTED_LOCALES {
+        entries.insert(format!("texts/{locale}.json"), br#"{"line":"translated"}"#.to_vec());
+        for id in stories.keys() {
+            entries.insert(format!("lua/{locale}/{id}.lua"), Vec::new());
+        }
+    }
+    verify_delta_localization(&entries, &stories).unwrap();
+    entries.insert("texts/ja.json".into(), b"{}".to_vec());
+    assert!(verify_delta_localization(&entries, &stories)
+        .unwrap_err().to_string().contains("texts/ja.json"));
+    entries.remove("lua/ja/side.lua");
+    assert!(verify_delta_localization(&entries, &stories)
+        .unwrap_err().to_string().contains("lua/ja/side.lua"));
+}
+
+fn delta_ids(manifest: &Value) -> Result<BTreeSet<String>> {
+    let Some(ids) = manifest.get("vanilla_deltas") else {
+        ensure!(manifest.get("vanilla_delta_text_order").is_none(),
+            "没有声明原版差量章节，无法使用差量台词顺序");
+        return Ok(BTreeSet::new());
+    };
+    ensure!(manifest.get("vanilla_delta_text_order").is_none_or(|version| version == 1),
+        "不支持的原版差量台词顺序版本");
+    let required = crate::vanilla_delta::MIN_HOST;
+    ensure!(!validate::host_below(manifest, "min_host_version", required)?,
+        "原版差量要求最低 Host 版本 {required}");
+    let ids = ids.as_array().context("vanilla_deltas 必须是章节列表")?;
+    let mut result = BTreeSet::new();
+    for id in ids {
+        let id = id.as_str().context("vanilla_deltas 包含无效章节编号")?;
+        ensure!(crate::vanilla_patch::valid_target(id) && result.insert(id.to_owned()),
+            "vanilla_deltas 中的章节编号无效或重复：{id}");
+    }
+    ensure!(!result.is_empty(), "vanilla_deltas 为空");
+    Ok(result)
 }
 
 pub fn write_package(mut entries: Entries, output: &Path) -> Result<PathBuf> {
@@ -982,6 +1107,7 @@ fn add_user_content(
 }
 fn normalize_package_story(story: &mut Value, id: &str) -> Result<()> {
     ensure!(story.is_object(), "story/{id}.json 必须是对象");
+    ensure!(story.get("vanilla_delta").is_none(), "story/{id}.json 的原版差量须先通过原版游戏还原");
     ensure!(story["id"] == id, "story/{id}.json 的 id 必须与文件名一致");
     ensure!(
         story.get("story_schema").is_none_or(|schema| schema.as_f64() == Some(2.0)),
@@ -1374,6 +1500,48 @@ fn pack_documents(
         }
         validate::validate_manifest(&manifest)?;
     }
+    if stories
+        .values()
+        .any(crate::builtin_music::uses_gameplay_music_track)
+    {
+        let required = crate::builtin_music::MIN_HOST;
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        validate::validate_manifest(&manifest)?;
+    }
+    let fields = manifest.as_object_mut().unwrap();
+    fields.remove("vanilla_deltas");
+    fields.remove("vanilla_delta_text_order");
+    let mut deltas = BTreeMap::new();
+    if manifest["id"] != "lom_modkit_preview"
+        && stories.values().any(crate::vanilla_delta::can_pack)
+    {
+        if let Some(game) = crate::vanilla_delta::Game::discover()? {
+            for (id, story) in stories.iter().filter(|(_, story)| crate::vanilla_delta::can_pack(story)) {
+                if let Some(delta) = crate::vanilla_delta::pack(story, &game)
+                    .with_context(|| format!("导出原版差量章节 {id}"))?
+                {
+                    deltas.insert(id.clone(), delta);
+                }
+            }
+        }
+    }
+    if !deltas.is_empty() {
+        let required = crate::vanilla_delta::MIN_HOST;
+        manifest["vanilla_deltas"] = json!(deltas.keys().collect::<Vec<_>>());
+        manifest["vanilla_delta_text_order"] = json!(1);
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        validate::validate_manifest(&manifest)?;
+    }
     let mut entries = Entries::new();
     if let Some(config) = &scenario {
         entries.insert("scenario.json".into(), stable_json(&config)?);
@@ -1395,27 +1563,23 @@ fn pack_documents(
             loc_pair = Some(pair);
         }
         let source = format!("story/{id}.json");
-        entries.insert(source.clone(), stable_json(story)?);
-        entries.insert(
-            format!("lua/{id}.lua"),
-            assets.compile(story, &manifest, &source).with_context(|| source.clone())?,
-        );
-        let mod_id = manifest["id"].as_str().unwrap();
-        for (key, text) in crate::vanilla_patch::texts(story, mod_id)?
-            .into_iter()
-            .chain(crate::activity_menu::custom_texts(story, mod_id))
-        {
-            texts[key] = json!(text);
-        }
+        let story_bytes = if let Some(delta) = deltas.get(id) {
+            stable_json(delta)?
+        } else if story.get("vanilla_import").is_some() {
+            crate::compact_json(story)?
+        } else {
+            stable_json(story)?
+        };
+        entries.insert(source.clone(), story_bytes);
+        let lua = assets.compile(story, &manifest, &source).with_context(|| source.clone())?;
+        let is_delta = deltas.contains_key(id);
+        append_packaged_chapter_texts(&mut texts, story, &manifest, id, is_delta)?;
+        entries.insert(format!("lua/{id}.lua"), if is_delta {
+            crate::vanilla_delta::lua_reference(id).into_bytes()
+        } else {
+            lua
+        });
         for node in story["nodes"].as_array().unwrap() {
-            if node["type"] == "say" {
-                texts[format!(
-                    "MOD_{}_{}_{}",
-                    manifest["id"].as_str().unwrap(),
-                    id,
-                    node["id"].as_str().unwrap()
-                )] = node["text"].clone();
-            }
             if node["type"] == "end" && node["next_script"].as_str().is_some_and(|s| !s.is_empty())
             {
                 ensure!(exists(&node["next_script"]), "next_script 指向不存在的章节");
@@ -1447,27 +1611,17 @@ fn pack_documents(
             let mut texts = json!({});
             for (id, story) in &stories {
                 let localized = localization::apply_story_locale(story, locale)?;
+                let lua = assets.compile(&localized, &manifest, &format!("story/{id}.json"))?;
+                let is_delta = deltas.contains_key(id);
+                append_packaged_chapter_texts(&mut texts, &localized, &manifest, id, is_delta)?;
                 entries.insert(
                     format!("lua/{locale}/{id}.lua"),
-                    assets.compile(&localized, &manifest, &format!("story/{id}.json"))?,
+                    if is_delta {
+                        crate::vanilla_delta::lua_reference(id).into_bytes()
+                    } else {
+                        lua
+                    },
                 );
-                let mod_id = manifest["id"].as_str().unwrap();
-                for (key, text) in crate::vanilla_patch::texts(&localized, mod_id)?
-                    .into_iter()
-                    .chain(crate::activity_menu::custom_texts(&localized, mod_id))
-                {
-                    texts[key] = json!(text);
-                }
-                for node in localized["nodes"].as_array().unwrap() {
-                    if node["type"] == "say" {
-                        texts[format!(
-                            "MOD_{}_{}_{}",
-                            manifest["id"].as_str().unwrap(),
-                            id,
-                            node["id"].as_str().unwrap()
-                        )] = node["text"].clone();
-                    }
-                }
             }
             entries.insert(format!("texts/{locale}.json"), stable_json(&texts)?);
         }
@@ -1879,4 +2033,110 @@ fn pack_documents(
         entries.insert("manifest.json".into(), stable_json(&manifest)?);
     }
     write_package(entries, output)
+}
+
+fn append_packaged_chapter_texts(
+    texts: &mut Value,
+    story: &Value,
+    manifest: &Value,
+    id: &str,
+    is_delta: bool,
+) -> Result<()> {
+    if !is_delta {
+        return append_chapter_texts(texts, story, manifest, id);
+    }
+    let packaged = texts.as_object_mut().context("台词表必须是对象")?;
+    if !packaged.is_empty() {
+        // Legacy exports use chapter order when two chapter/node IDs form
+        // the same text key. Leave an entry out only when a delta owns it.
+        let mut generated = json!({});
+        append_chapter_texts(&mut generated, story, manifest, id)?;
+        for key in generated.as_object().unwrap().keys() {
+            packaged.remove(key);
+        }
+    }
+    Ok(())
+}
+
+fn append_chapter_texts(texts: &mut Value, story: &Value, manifest: &Value, id: &str) -> Result<()> {
+    let mod_id = manifest["id"].as_str().context("包缺少作品 id")?;
+    for (key, text) in crate::vanilla_patch::texts(story, mod_id)?
+        .into_iter().chain(crate::activity_menu::custom_texts(story, mod_id))
+    {
+        texts[key] = json!(text);
+    }
+    for node in story["nodes"].as_array().context("章节缺少步骤")? {
+        if node["type"] == "say" {
+            texts[format!("MOD_{mod_id}_{id}_{}", node["id"].as_str().unwrap())] = node["text"].clone();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn packaged_text_retains_the_last_chapter_owner_across_delta_boundaries() {
+    let manifest = json!({"id": "collision"});
+    let early = json!({"nodes": [{"id": "side_end", "type": "say", "text": "first"}]});
+    let late = json!({"nodes": [{"id": "end", "type": "say", "text": "last"}]});
+    let key = "MOD_collision_main_side_end";
+
+    let mut ordinary_last = json!({});
+    append_packaged_chapter_texts(&mut ordinary_last, &early, &manifest, "main", true).unwrap();
+    append_packaged_chapter_texts(&mut ordinary_last, &late, &manifest, "main_side", false).unwrap();
+    assert_eq!(ordinary_last[key], "last");
+
+    let mut delta_last = json!({});
+    append_packaged_chapter_texts(&mut delta_last, &early, &manifest, "main", false).unwrap();
+    append_packaged_chapter_texts(&mut delta_last, &late, &manifest, "main_side", true).unwrap();
+    assert_eq!(delta_last, json!({}));
+}
+
+/// Materialize the chapters for the Host from its verified package snapshot.
+/// Only authored chapter records and asset metadata cross the FFI.
+#[doc(hidden)]
+pub fn materialize_vanilla_deltas(request: &Value) -> Result<Value> {
+    let manifest = &request["manifest"];
+    validate::validate_manifest(manifest)?;
+    let ids = delta_ids(manifest)?;
+    ensure!(!ids.is_empty(), "请求缺少原版差量章节");
+    let game_path = request["game"].as_str().context("原版差量缺少游戏目录")?;
+    let game = crate::vanilla_delta::Game::open(Path::new(game_path))?;
+    let deltas = request["stories"].as_object().context("请求缺少差量章节")?;
+    ensure!(deltas.keys().cloned().collect::<BTreeSet<_>>() == ids, "原版差量章节与清单声明不一致");
+    let localized = request["localized"] == true;
+    let mut entries = Entries::new();
+    for (path, text) in request["metadata"].as_object().context("请求缺少工程素材元数据")? {
+        canonical_archive_name(path)?;
+        ensure!(path.starts_with("assets/") && path.ends_with("/content.json"), "无效素材元数据路径");
+        entries.insert(path.clone(), text.as_str().context("无效素材元数据内容")?.as_bytes().to_vec());
+    }
+    let catalog = validate::extend_portrait_catalog(&content::archive_character_extensions(&entries)?);
+    let resources = crate::codegen::CompileContent::Archive(&entries, &catalog);
+    let mut stories = json!({});
+    let mut scripts = json!({});
+    let mut texts = json!({"base": {}});
+    for id in &ids {
+        let stored = &deltas[id];
+        ensure!(stored["id"] == *id, "原版差量章节 {id} 的 id 无效");
+        let story = crate::vanilla_delta::expand(stored.clone(), &game)
+            .with_context(|| format!("还原章节 {id}"))?;
+        let target = crate::vanilla_import::target(&story).context("原版差量缺少目标")?;
+        ensure!(manifest["vanilla_overrides"][target] == *id, "原版差量章节 {id} 的目标与清单不一致");
+        let source = format!("story/{id}.json");
+        stories[id] = json!(String::from_utf8(stable_json(&story)?)?);
+        scripts[format!("lua/{id}.lua")] = json!(crate::codegen::compile_story_with_archive(&story, manifest, &source, resources)?);
+        append_chapter_texts(&mut texts["base"], &story, manifest, id)?;
+        if localized {
+            for locale in localization::SUPPORTED_LOCALES {
+                let story = localization::apply_story_locale(&story, locale)?;
+                scripts[format!("lua/{locale}/{id}.lua")] = json!(crate::codegen::compile_story_with_archive(&story, manifest, &source, resources)?);
+                if texts[locale].is_null() {
+                    texts[locale] = json!({});
+                }
+                append_chapter_texts(&mut texts[locale], &story, manifest, id)?;
+            }
+        }
+    }
+    Ok(json!({"stories": stories, "scripts": scripts, "texts": texts}))
 }

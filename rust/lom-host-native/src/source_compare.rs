@@ -359,6 +359,9 @@ fn classify(r: &Reader<'_>) -> Result<(u32, u32, i32, i32, Vec<u16>, Vec<Mark>)>
         return Err(1);
     }
     let story = r.object(0)?;
+    if r.get(&story, "vanilla_delta").is_some() {
+        return Err(14);
+    }
     let Some(meta) = r.get(&story, "vanilla_import") else {
         return Err(1);
     };

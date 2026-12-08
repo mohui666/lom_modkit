@@ -46,7 +46,8 @@ namespace MortalModHost
         /// acceptPackage 在试玩包优先级之前执行；身份冲突由 ModRegistry 原子处理。
         /// </summary>
         public static List<ModPackage> ScanMods(string modsDir, Action<string> logInfo, Action<string> logWarn,
-            Func<ModPackage, bool> acceptPackage = null, IReadOnlyList<ModPackage> previousPackages = null)
+            Func<ModPackage, bool> acceptPackage = null, IReadOnlyList<ModPackage> previousPackages = null,
+            string gameDirectory = null)
         {
             var result = new List<ModPackage>();
             if (!Directory.Exists(modsDir))
@@ -70,7 +71,7 @@ namespace MortalModHost
                 {
                     ModPackage previous;
                     previousByPath.TryGetValue(file, out previous);
-                    package = LoadPackage(file, logWarn, previous);
+                    package = LoadPackage(file, logWarn, previous, gameDirectory);
                 }
                 catch (Exception ex)
                 {
@@ -127,7 +128,8 @@ namespace MortalModHost
         /// <summary>
         /// 解析单个 .lommod（zip 全程只走内存流，不解到磁盘）。校验失败抛异常，由调用方兜底。
         /// </summary>
-        private static ModPackage LoadPackage(string path, Action<string> logWarn, ModPackage previous)
+        private static ModPackage LoadPackage(string path, Action<string> logWarn, ModPackage previous,
+            string gameDirectory)
         {
             // An editor may replace the fixed preview path during preparation.
             // Validate this open snapshot, without holding up the editor's rename.
@@ -145,12 +147,14 @@ namespace MortalModHost
                     if (manifestEntry == null)
                         throw new FormatException("包内缺少 manifest.json");
 
-                    var package = ParseManifest(ReadEntryText(manifestEntry));
+                    string manifestText = ReadEntryText(manifestEntry);
+                    var package = ParseManifest(manifestText);
                     package.PackagePath = path;
                     package.PackageFingerprint = fingerprint;
 
                     Dictionary<string, string> entryHashes = ValidatePackageContentHash(zip, true);
                     ValidateStoryLuaIntegrity(zip, true, entryHashes);
+                    var delta = NativeOriginalDelta.Open(zip, manifestText, gameDirectory, ReadEntryText);
 
                 // 收集 lua/<id>.lua（仅 lua/ 直接子项，契约 §1）
                 foreach (var entry in zip.Entries)
@@ -163,7 +167,7 @@ namespace MortalModHost
                     if (scriptId.Length == 0) continue;
                     if (!IsValidScriptId(scriptId))
                         throw new FormatException("lua 脚本 id 非法：" + scriptId);
-                    package.LuaScripts[scriptId] = ReadEntryText(entry);
+                    package.LuaScripts[scriptId] = ReadScript(entry, delta);
                 }
 
                 if (package.LuaScripts.Count == 0)
@@ -174,7 +178,8 @@ namespace MortalModHost
                         throw new FormatException("原版章节补丁指向不存在的剧情：" + patch.Value);
                     var storyEntry = zip.GetEntry("story/" + patch.Value + ".json");
                     if (storyEntry == null) throw new FormatException("原版覆盖章节缺少来源 JSON");
-                    VanillaImportSource imported = VanillaImportSource.Parse(ReadEntryText(storyEntry));
+                    VanillaImportSource imported = VanillaImportSource.Parse(
+                        delta?.Story(patch.Value) ?? ReadEntryText(storyEntry));
                     if (imported != null)
                     {
                         if (!string.Equals(imported.Target, patch.Key, StringComparison.OrdinalIgnoreCase))
@@ -193,7 +198,11 @@ namespace MortalModHost
                     package.Scenario.ValidateScripts(package.LuaScripts.Keys);
                     var chapters=new Dictionary<string,string>(StringComparer.Ordinal);
                     foreach(var entry in zip.Entries)
-                        if(entry.FullName.StartsWith("story/",StringComparison.Ordinal) && entry.FullName.EndsWith(".json",StringComparison.Ordinal)) chapters.Add(entry.FullName.Substring(6,entry.FullName.Length-11),ReadEntryText(entry));
+                        if (IsStoryPath(entry.FullName))
+                        {
+                            string id = entry.FullName.Substring(6, entry.FullName.Length - 11);
+                            chapters.Add(id, delta?.Story(id) ?? ReadEntryText(entry));
+                        }
                     package.Scenario.ValidatePresentations(chapters);
                     if (package.PlayMode=="sandbox" && package.Scenario.FindEvent(package.Scenario.EntryEvent).Script!=package.Entry)
                         throw new FormatException("开场事件章节必须等于 manifest.entry");
@@ -203,6 +212,8 @@ namespace MortalModHost
                 // texts.json（可选，契约 §1）：MOD_<modid>_<scriptid>_<nodeid> → 台词文本。
                 // 老包没有该文件合法；存在但解析失败只警告跳过（不拖垮整包）。
                 var textsEntry = zip.GetEntry("texts.json");
+                if (textsEntry == null && delta != null)
+                    throw new FormatException("原版差量包缺少 texts.json");
                 if (textsEntry != null)
                 {
                     try
@@ -211,6 +222,7 @@ namespace MortalModHost
                     }
                     catch (Exception ex)
                     {
+                        if (delta != null) throw;
                         if (logWarn != null)
                             logWarn("mod " + package.Id + " 的 texts.json 解析失败，已忽略：" + ex.Message);
                     }
@@ -219,15 +231,18 @@ namespace MortalModHost
                 // Story Localization v1. Invalid optional metadata falls back to the
                 // legacy default scripts/texts without rejecting an otherwise valid mod.
                 var localizationEntry = zip.GetEntry("localization.json");
+                if (localizationEntry == null && delta != null)
+                    EnsureUnlocalizedDelta(zip);
                 if (localizationEntry != null)
                 {
                     try
                     {
                         ParseLocalization(package, ReadEntryText(localizationEntry));
-                        LoadLocalizedScriptsAndTexts(package, zip);
+                        LoadLocalizedScriptsAndTexts(package, zip, delta);
                     }
                     catch (Exception ex)
                     {
+                        if (delta != null) throw;
                         package.LocalizedLuaScripts.Clear();
                         package.LocalizedTexts.Clear();
                         package.DefaultLocale = "chs";
@@ -236,6 +251,7 @@ namespace MortalModHost
                             logWarn("mod " + package.Id + " 的 localization.json/locale 资源无效，已回退默认语言：" + ex.Message);
                     }
                 }
+                delta?.AppendTexts("base", package.Texts);
 
                 // assets/ 下的 PNG/JPEG/GIF。用户音频走 LoadUserContents。
                 foreach (var entry in zip.Entries)
@@ -588,7 +604,7 @@ namespace MortalModHost
             package.FallbackLocale = NormalizeStoryLocale(fallbackLocale);
         }
 
-        private static void LoadLocalizedScriptsAndTexts(ModPackage package, ZipArchive zip)
+        private static void LoadLocalizedScriptsAndTexts(ModPackage package, ZipArchive zip, NativeOriginalDelta delta)
         {
             foreach (string locale in new[] { "chs", "cht", "ja", "ko" })
             {
@@ -604,7 +620,7 @@ namespace MortalModHost
                     string scriptId = rest.Substring(0, rest.Length - 4);
                     if (!package.LuaScripts.ContainsKey(scriptId))
                         throw new FormatException(entry.FullName + " 没有对应的默认 lua/" + scriptId + ".lua");
-                    scripts[scriptId] = ReadEntryText(entry);
+                    scripts[scriptId] = ReadScript(entry, delta);
                 }
                 if (scripts.Count != package.LuaScripts.Count)
                     throw new FormatException(prefix + " 必须为每个默认脚本提供完整变体");
@@ -619,7 +635,24 @@ namespace MortalModHost
                 foreach (string key in package.Texts.Keys)
                     if (!texts.ContainsKey(key))
                         throw new FormatException(textsEntry.FullName + " 缺少 key " + key);
+                delta?.AppendTexts(locale, texts);
                 package.LocalizedTexts[locale] = texts;
+            }
+        }
+
+        private static void EnsureUnlocalizedDelta(ZipArchive zip)
+        {
+            foreach (var entry in zip.Entries)
+            {
+                string path = entry.FullName;
+                bool localized = path.StartsWith("texts/", StringComparison.Ordinal)
+                    || (path.StartsWith("lua/", StringComparison.Ordinal) && path.IndexOf('/', 4) >= 0);
+                if (!localized && IsStoryPath(path))
+                {
+                    var story = MiniJson.Parse(ReadEntryText(entry)) as Dictionary<string, object>;
+                    localized = story != null && story.ContainsKey("localization");
+                }
+                if (localized) throw new FormatException("原版差量包缺少 localization.json：" + path);
             }
         }
 
@@ -1076,6 +1109,16 @@ namespace MortalModHost
             if (bytes.Length == 0)
                 throw new FormatException(label + "文件为空：" + path);
             return bytes;
+        }
+
+        private static string ReadScript(ZipArchiveEntry entry, NativeOriginalDelta delta)
+        {
+            string materialized = delta?.Script(entry.FullName);
+            if (materialized != null) return materialized;
+            string script = ReadEntryText(entry);
+            if (script.StartsWith(NativeOriginalDelta.ReferenceHeader, StringComparison.Ordinal))
+                throw new FormatException("原版差量 Lua 缺少清单声明：" + entry.FullName);
+            return script;
         }
 
         private static string ReadEntryText(ZipArchiveEntry entry)

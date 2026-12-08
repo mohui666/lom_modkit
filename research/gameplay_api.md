@@ -108,6 +108,8 @@
 
 本次实时读取 `Mortal.Story.LuaManager.SetNextScript/SetCurrentStoryScript/Init/ExecuteLuaScript`：前两者写入 `PlayerStatManagerData.CurrentStoryScript`；`Init()` 初始化 Lua、启动卸载读取场景协程后立即调用 `ExecuteLuaScript()`，后者加载本机 `Story/ChineseTraditional/<ScriptName>` 的 `TextAsset`。Host 在该既有入口、原版章节正文执行前匹配 `story_entry.target` 与可选 `from`；来源记录自实际 `SetNextScript` 调用，省略来源时允许任意入口。只有存在匹配的新事件才进入该调度；旧包仅为防止跨包进行中事件嵌套而读取 Pending，不参与新入口的任务转换、Select 或 Store。
 
+本次重新核对了安装游戏的 `Mortal.Story.LuaManager.Init`、`SetNextScript` 和 `ExecuteLuaScript`。`Init` 在同一次调用里执行 `ExecuteLuaScript`，MOD 新章会随即替换共用的 Lua 回调。Host 在推进该 `LuaManager` 的 MOD 协程期间暂存换章调用，等当前帧的 Lua 收尾返回后，下一帧调用原版 `Init`。
+
 当前游戏崆峒地图是 Story 菜单，非唐门 `PositionType`：原版 `section_01_free_start_02` 的第6项、键 `O_Section_01_Free_Start_02_005`，本机实际显示「铁拳巷」，先调用 `StatModifyManager.Player("action",-1,"",1)`，再 `SetNextScript("section_01_free_03")`、`Init()`。目标章自行加载人物及 `section_001_fist` 背景、写 view 流图的 `ViewName`，然后继续其官方支线或活动菜单。章内 `CheckPointManager.Position("Section_01_03")` 只属于选择锻造后的活动，不是地图拜访入口。
 
 事件的原版 target/from、travel、temp1～3 与原保存入口／保存按钮状态放在现有 `ScenarioState` 的可选 `story_return` 中，仍沿本包命名空间的 `StoryKeyList` 记录保存。现场读取 `PlayerStatManagerData.Save/Load` 确认 `GameSave.StartStoryScript` 是原版读档执行入口；捕获原保存入口后，进入事件同时通过 `PlayerStatManagerData.SetStartScript` 将当前保存入口指向 MOD 注册名，不改变来源已设置的保存按钮开关。这样即使来源已允许保存、事件没有再次调用 `ToggleSaveButton(1)`，直接保存也会重开进行中的 MOD 事件。续接通过 `SetStartScript`、`LuaManager.SetCurrentTravelScript/SetTempScript` 与 `StoryManager.ToggleSaveButton` 恢复原寄存器。MOD 正常 end 请求 Free 时，Host 在当前 Story 中结算事件并直接 `SetNextScript(originalTarget)`、`Init()`，单次跳过自身匹配；不再次执行地图点击或扣点。它是原章节开始前的插入，不是任意 Lua 调用栈、局部变量或上章舞台画面的暂停快照；目标应使用原版能自行初始化的章节入口，本次铁拳入口符合该条件。
@@ -235,6 +237,8 @@ Host 在好感展示入口克隆当前 `RelationshipStat`，只替换克隆的�
 ## 2026-11-22 决斗与战役配乐
 
 现场复核 `release_1.0.6001.2`。`Mortal.Combat.CombatManager.LoadCombatLevelAsset()` 和 `Mortal.Battle.GameLevelManager.Setup()` 分别以本场 `MusicData.Key` 调用 `SoundManager.PlayMusic(string)`。Host 替换这两个协程中各自的进场调用。原版曲目在 Story 中经 `LuaManager._musicData` 的 `MusicDataCollection.GetKey(string)` 解析，并随现有战斗上下文保留。自定义音乐从战斗会话归属的 MOD 包播放。配乐生效后跳过 `GameLevelManager.ChangeMusic()` 的模板二次换曲。`SceneController.LoadNextScene()` 直接进入 `StartLoadScene`，Host 在这个出口停止自定义配乐。普通 `LoadNewScene` 继续使用既有的音频清理。
+
+2026-12-08 现场复核 `Mortal.Story.LuaManager.PlayMusic(string)`、`Mortal.Core.MusicDataCollection.GetKey(string)`、`MusicData.Key` 及 `SoundManager.ResetMusic()`、`SoundManager.PlayMusic(string)`。战役和决斗场景的 `戰役_002`、`戰鬥_002` 分别绑定 `Battle2`、`Combat2`，未加入剧情音乐集合。剧情播放这两首使用原版重置与播放入口，决斗及战役配置仍通过原有进场换曲入口提交同一 Wwise 键。试听用同一映射从本机音频包提取。发行版试听片段与本机音频匹配结果为 `Battle2`《最崎岖的路》、`Combat2`《千里不留行》、`Cool1`《龙卷疯》、`Serious3`《斩破昙天》。
 
 新版 `ToggleCanvasGroup` 通过 `GameUIDisplay.OnChanged` 更新界面，F11 键由检查过 `Keyboard.current` 的 `SceneController.Update()` 处理。后台录制仅在旧 `ToggleCanvasGroup.Update()` 存在时挂载该方法的键盘检查。
 
