@@ -35,8 +35,9 @@ fn terminal(kind: &str) -> bool {
     .contains(&kind)
         || checks(kind)
 }
-fn final_ending(kind: &str) -> bool {
-    matches!(kind, "end" | "goto_scene" | "death")
+fn final_ending(node: &Value) -> bool {
+    matches!(text(node, "type"), "end" | "goto_scene" | "death")
+        || crate::native_instructions::returns(node)
 }
 
 /// The structured dispatcher returns when the final linear step has no successor.
@@ -56,6 +57,7 @@ pub fn implicit_original_ending(story: &Value, index: usize) -> bool {
 pub fn follows_next(node: &Value) -> bool {
     let kind = text(node, "type");
     !terminal(kind)
+        && !crate::native_instructions::returns(node)
         && !["choice", "dice"].contains(&kind)
         && !(kind == "branch" && crate::validate::branch_covered(node))
         && (kind == "branch" || text(node, "goto").is_empty())
@@ -266,9 +268,7 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
         let finals = nodes(story)
             .iter()
             .enumerate()
-            .filter(|(index, n)| {
-                final_ending(text(n, "type")) || implicit_original_ending(story, *index)
-            })
+            .filter(|(index, n)| final_ending(n) || implicit_original_ending(story, *index))
             .map(|(_, n)| text(n, "id"));
         let reverse = reversed(&graph);
         let can_finish = reachable(&reverse, finals, |_| false);
@@ -426,8 +426,7 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
             if text(n, "type") == "raw" {
                 unknown.push(node_key(sid, text(n, "id")));
             }
-            if final_ending(text(n, "type"))
-                && !(text(n, "type") == "end" && !text(n, "next_script").is_empty())
+            if final_ending(n) && !(text(n, "type") == "end" && !text(n, "next_script").is_empty())
                 || implicit_original_ending(s, index)
             {
                 finals.push(node_key(sid, text(n, "id")));

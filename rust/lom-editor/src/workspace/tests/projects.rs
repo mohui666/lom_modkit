@@ -121,17 +121,28 @@ fn chapter_groups_support_rename_move_undo_and_project_roundtrip() {
     assert_eq!(chapter_group(&app.project.stories["main"]), "任务");
 }
 #[test]
-fn native_nodes_are_rejected_outside_structured_original_chapters() {
-    let mut app = app();
-    let before = snapshot(&app.project);
-    for kind in ["native_action", "native_branch"] {
-        app.add_node(kind);
-        assert!(app.error.is_some());
-        assert!(snapshot(&app.project) == before);
-    }
-    app.clipboard = vec![json!({"id":"native","type":"native_action","operations":[]})];
-    app.paste();
-    assert!(snapshot(&app.project) == before);
+fn original_presets_work_in_ordinary_chapters_and_respect_legacy_imports() {
+    let mut editor = app();
+    editor.add_native_preset("topmaskgradient.Show");
+    let added = &editor.story()["nodes"][editor.selected];
+    assert_eq!(added["_editor"]["native_preset"], "topmaskgradient.Show");
+    assert_eq!(added["operations"][0]["expression"]["args"][0]["value"], true);
+    assert!(editor.error.is_none());
+    editor.copy();
+    editor.paste();
+    assert_eq!(editor.story()["nodes"][editor.selected]["type"], "native_action");
+
+    let mut legacy = app();
+    legacy.project.stories.get_mut("main").unwrap()["vanilla_import"] = json!({"schema":1});
+    let before = snapshot(&legacy.project);
+    legacy.add_native_preset("block:flash");
+    assert!(legacy.error.take().is_some());
+    legacy.add_node("native_branch");
+    assert!(legacy.error.take().is_some());
+    legacy.clipboard = editor.clipboard;
+    legacy.paste();
+    assert!(legacy.error.is_some());
+    assert!(snapshot(&legacy.project) == before);
 }
 #[test]
 fn duplicate_chapter_names_select_distinct_ids_without_renaming_stories() {

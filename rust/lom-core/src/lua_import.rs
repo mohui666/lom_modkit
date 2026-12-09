@@ -75,6 +75,7 @@ pub fn import_external(source: &str, id: &str, title: &str) -> Result<ImportResu
         }
     };
     story["vanilla_import"]["external"] = json!(true);
+    crate::native_instructions::split_imported_actions(&mut story);
     let nodes = story["nodes"].as_array().unwrap();
     let native = nodes
         .iter()

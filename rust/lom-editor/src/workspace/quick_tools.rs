@@ -80,6 +80,7 @@ impl Default for SearchGeometry {
 struct QuickToolsState {
     palette: Option<CommandPalette>,
     dialogue: Option<DialogueDraft>,
+    native_library: Option<native_library::Library>,
 }
 
 #[derive(Clone)]
@@ -114,6 +115,8 @@ enum QuickAction {
     CustomTalent,
     Export,
     AddNode(String),
+    AddNativePreset(String),
+    NativeLibrary,
     CharacterSay(String),
     Chapter(String),
     Asset(String),
@@ -140,7 +143,9 @@ impl QuickAction {
             Self::Redo => "redo",
             Self::PlayCurrent => "play",
             Self::GlobalSearch => "global_search",
+            Self::NativeLibrary => "native_library",
             Self::AddNode(kind) => return Some(format!("node:{kind}")),
+            Self::AddNativePreset(preset) => return Some(format!("native:{preset}")),
             Self::Center(Center::Assets) => "assets",
             Self::Center(Center::Chapter) => "chapter",
             Self::Center(Center::Manifest) => "manifest",
@@ -240,7 +245,7 @@ fn store_state(ctx: &egui::Context, state: QuickToolsState) {
 }
 
 /// IME confirmation and open picker popups own Return and Escape.
-fn quick_dialog_keys(ctx: &egui::Context, composing: &mut bool) -> (bool, bool, isize) {
+pub(super) fn quick_dialog_keys(ctx: &egui::Context, composing: &mut bool) -> (bool, bool, isize) {
     let was_composing = *composing;
     let mut ime_event = false;
     ctx.input(|input| {
@@ -386,7 +391,10 @@ impl App {
     /// document shortcuts while a quick tool owns keyboard input.
     pub(super) fn quick_tools_shortcuts(&mut self, ctx: &egui::Context) -> bool {
         let current = state(ctx);
-        if current.palette.is_some() || current.dialogue.is_some() {
+        if current.palette.is_some()
+            || current.dialogue.is_some()
+            || current.native_library.is_some()
+        {
             return true;
         }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
@@ -398,7 +406,7 @@ impl App {
 
     pub(super) fn open_command_palette(&mut self, ctx: &egui::Context) {
         let mut current = state(ctx);
-        if current.dialogue.is_none() {
+        if current.dialogue.is_none() && current.native_library.is_none() {
             current.palette = Some(CommandPalette::default());
             store_state(ctx, current);
         }
@@ -409,10 +417,19 @@ impl App {
             return;
         }
         let mut current = state(ctx);
-        if current.dialogue.is_none() {
+        if current.dialogue.is_none() && current.native_library.is_none() {
             let palette = current.palette.get_or_insert_with(CommandPalette::default);
             palette.content = true;
             palette.focus = true;
+            store_state(ctx, current);
+        }
+    }
+
+    pub(super) fn open_native_library(&self, ctx: &egui::Context, query: &str) {
+        let mut current = state(ctx);
+        if self.native_library_available() && current.dialogue.is_none() {
+            current.palette = None;
+            current.native_library = Some(native_library::Library::new(query));
             store_state(ctx, current);
         }
     }
@@ -422,7 +439,8 @@ impl App {
         if shortcuts.ids.is_empty() {
             return;
         }
-        let entries = self.command_entries();
+        let entries =
+            self.command_entries(shortcuts.ids.iter().any(|id| id.starts_with("native:")));
         let mut chosen = None;
         let mut remove = None;
         let width = ui.available_width();
@@ -586,6 +604,18 @@ impl App {
             if close {
                 current.palette = None;
             }
+        } else if let Some(library) = &mut current.native_library {
+            if self.native_library_available() {
+                let (close, chosen) = library.show(ctx);
+                if !close {
+                    action = chosen.map(QuickAction::AddNativePreset);
+                }
+                if close || action.is_some() {
+                    current.native_library = None;
+                }
+            } else {
+                current.native_library = None;
+            }
         } else if let Some(draft) = &mut current.dialogue {
             let actors = self.dialogue_actors();
             let (cancel, submit) = dialogue_ui(ctx, draft, &actors);
@@ -714,7 +744,7 @@ impl App {
         Ok(rows.len())
     }
 
-    fn command_entries(&self) -> Vec<CommandEntry> {
+    fn command_entries(&self, include_native_presets: bool) -> Vec<CommandEntry> {
         let mut entries = Vec::new();
         let command = qt("category.command");
         let mut push = |label: &str, detail: &str, aliases: &str, action| {
@@ -841,7 +871,8 @@ impl App {
         if !self.is_vanilla_patch() && story.is_some() {
             if let Some(schemas) = self.catalog.schema["NODE_SCHEMAS"].as_object() {
                 for kind in schemas.keys().filter(|kind| {
-                    (structured || !matches!(kind.as_str(), "native_action" | "native_branch"))
+                    kind.as_str() != "native_action"
+                        && (structured || !imported || kind.as_str() != "native_branch")
                         && (!imported || !matches!(kind.as_str(), "combat" | "battle"))
                         && (self.project.scenario.is_none()
                             || imported
@@ -854,6 +885,27 @@ impl App {
                         "add node 添加 步骤 节点",
                         QuickAction::AddNode(kind.clone()),
                     ));
+                }
+            }
+            if self.native_library_available() {
+                let title = crate::i18n::key(native_library::TITLE);
+                entries.push(CommandEntry::new(
+                    title.clone(),
+                    String::new(),
+                    qt("category.command"),
+                    "native library 原版 指令库",
+                    QuickAction::NativeLibrary,
+                ));
+                if include_native_presets {
+                    entries.extend(crate::native_forms::presets().map(|(preset, label)| {
+                        CommandEntry::new(
+                            qmessage("add_node", &[("name", label)]),
+                            preset.clone(),
+                            title.clone(),
+                            "add native 添加 原版指令 节点",
+                            QuickAction::AddNativePreset(preset),
+                        )
+                    }));
                 }
             }
             for actor in self.dialogue_actors() {
@@ -911,7 +963,6 @@ impl App {
         palette: &mut CommandPalette,
     ) -> (bool, Option<QuickAction>) {
         let (enter, escape, movement) = quick_dialog_keys(ctx, &mut palette.composing);
-        let entries = self.command_entries();
         let mut close = escape;
         let mut chosen = None;
         let available = ctx.content_rect().size();
@@ -964,6 +1015,9 @@ impl App {
                 let shortcuts = user_shortcuts(ctx);
                 if !shortcuts.ids.is_empty() {
                     tabs.menu_button(qt("manage_shortcuts"), |ui| {
+                        let entries = self.command_entries(
+                            shortcuts.ids.iter().any(|id| id.starts_with("native:")),
+                        );
                         for id in &shortcuts.ids {
                             ui.horizontal(|ui| {
                                 let label = id
@@ -1074,6 +1128,7 @@ impl App {
                     }
                 } else {
                     let query = palette.query.trim().to_lowercase();
+                    let entries = self.command_entries(!query.is_empty());
                     let mut filtered: Vec<_> = entries
                         .iter()
                         .filter(|entry| command_matches(entry, &query))
@@ -1227,9 +1282,15 @@ impl App {
             QuickAction::RenameCharacter => self.open_name_authoring(),
             QuickAction::CustomTalent => self.open_custom_talent(),
             QuickAction::Export => self.request_export(ctx),
+            QuickAction::NativeLibrary => self.open_native_library(ctx, ""),
             QuickAction::AddNode(kind) => {
                 if self.apply_pending_drafts() {
                     self.add_node(&kind);
+                }
+            }
+            QuickAction::AddNativePreset(preset) => {
+                if self.apply_pending_drafts() {
+                    self.add_native_preset(&preset);
                 }
             }
             QuickAction::CharacterSay(id) => {
@@ -2206,7 +2267,7 @@ mod tests {
             serde_json::to_vec(&json!({"id":"my.picture","type":"image","name":"我的图片"}))
                 .unwrap(),
         );
-        let entries = app.command_entries();
+        let entries = app.command_entries(false);
         assert!(entries
             .iter()
             .any(|entry| command_matches(entry, "node say")));
@@ -2228,6 +2289,54 @@ mod tests {
         app.execute_quick_action(&egui::Context::default(), chapter);
         assert_eq!(app.current, "next");
         assert_eq!(app.center, Center::Chapter);
+    }
+
+    #[test]
+    fn native_library_keeps_presets_out_of_the_initial_command_list_and_inserts_a_match() {
+        let mut app = app();
+        let commands = app.command_entries(false);
+        assert!(commands
+            .iter()
+            .any(|entry| matches!(entry.action, QuickAction::NativeLibrary)));
+        assert!(!commands
+            .iter()
+            .any(|entry| matches!(entry.action, QuickAction::AddNativePreset(_))));
+        assert!(app
+            .command_entries(true)
+            .iter()
+            .any(|entry| command_matches(entry, "block:flash")));
+
+        let ctx = egui::Context::default();
+        app.open_native_library(&ctx, "block:flash");
+        let frame = |app: &mut App, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.quick_tools(ctx),
+            )
+        };
+        let _ = frame(&mut app, Vec::new());
+        let _ = frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(state(&ctx).native_library.is_none());
+        assert_eq!(
+            app.story()["nodes"][app.selected]["_editor"]["native_preset"],
+            "block:flash"
+        );
     }
 
     #[test]

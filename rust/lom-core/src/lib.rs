@@ -16,6 +16,7 @@ pub mod localization;
 pub mod lua_import;
 pub mod migration;
 pub mod native_flow;
+pub mod native_instructions;
 pub mod native_upgrade;
 pub mod package;
 pub mod parallel;

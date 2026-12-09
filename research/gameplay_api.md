@@ -619,3 +619,9 @@ Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSl
 `Fungus.SayDialog.DoSay` 先保存本句的淡出选项，再启动 `Writer.Write`。Host 消费自动接续设置时启用当前实例的 `SayDialog.FadeWhenDone`。`UpdateAlpha` 在 Writer 写字和执行句末停留期间保持对白框可见，在 Writer 空闲后按原版时序淡出。已导出的自动接续调用同样生效。
 
 `Mortal.Core.EndGamePanel.Open` 的图槽 `_picImage` 以左上为轴心，`UnityEngine.UI.Image` 等比适配时用该轴心分配留白。显示 MOD 插图期间把轴心移到图槽中心，经 `RectTransform.offsetMin/offsetMax` 保持原版遮罩范围。面板结束时恢复轴心、原 Sprite 和适配设置。
+
+## 2026-12-09 原版指令节点
+
+本机剧情场景中，`Fungus.LuaBindings.AddBindings` 将 `topmaskgradient` 绑定到 `Mortal.Core.CommonPanel`。节点调用 `CommonPanel.Show(bool)`，显示时原版执行 0.75 秒淡入，关闭时停用该面板对象。
+
+屏幕闪光沿用 `flowcharts.common` 的 `flash` 块。原版从 `FlashName` 选择 `Fungus.SetAnimBool` 的动画参数，并用 `FlashDuration` 作为 `Fungus.Wait` 的秒数。节点先设置两个变量，再执行该块。

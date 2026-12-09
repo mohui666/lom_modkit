@@ -358,7 +358,10 @@ impl App {
                     .map(|(index, _, _, _)| index)
                     .collect();
             results.extend(nodes.iter().enumerate().filter_map(|(index, node)| {
-                (flag_hits.contains(&index) || node.to_string().to_lowercase().contains(query))
+                (flag_hits.contains(&index)
+                    || node.to_string().to_lowercase().contains(query)
+                    || node["type"] == "native_action"
+                        && self.catalog.node_label(node).to_lowercase().contains(query))
                     .then(|| (id.clone(), index))
             }));
         }

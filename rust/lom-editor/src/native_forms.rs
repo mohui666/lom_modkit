@@ -1,5 +1,6 @@
 //! Localized, purpose-oriented controls for imported vanilla commands.
 use eframe::egui::{self, Ui};
+use lom_core::native_instructions as instructions;
 use serde_json::{json, Value};
 use std::sync::OnceLock;
 
@@ -53,12 +54,53 @@ fn argument_label(function: &str, index: usize) -> String {
         })
 }
 fn call_title(function: &Value) -> String {
-    let name = raw_name(function);
-    registry()[&name]["title"]
+    command_title(&raw_name(function))
+}
+fn command_title(name: &str) -> String {
+    registry()[name]["title"]
         .as_str()
         .map(key)
-        .unwrap_or_else(|| message("native.summary.unknown", &[("name", name)]))
+        .unwrap_or_else(|| message("native.summary.unknown", &[("name", name.into())]))
 }
+
+pub(crate) fn presets() -> impl Iterator<Item = (String, String)> {
+    let inventory = instructions::inventory();
+    let blocks = inventory["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|name| {
+            (
+                format!("block:{name}"),
+                key(&format!("native.block.{name}")),
+            )
+        });
+    let calls = inventory["calls"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|name| (name.clone(), command_title(name)));
+    let mut settings = inventory["flow_variables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(inventory["global_targets"].as_array().unwrap())
+        .filter_map(Value::as_str)
+        .map(|name| {
+            let id = format!("set:{name}");
+            let preset = instructions::preset(&id).unwrap();
+            let title = assignment_setting(&preset["operations"][0]["target"])
+                .map(|(title, _)| key(title))
+                .unwrap_or_else(|| message("native.palette.set", &[("name", name.into())]));
+            (id, title)
+        })
+        .collect::<Vec<_>>();
+    settings.push(("local".into(), key("native.form.local_binding")));
+    settings.push(("return".into(), key("native.summary.return")));
+    blocks.chain(calls).chain(settings)
+}
+
 fn operation_call_title(expression: &Value) -> String {
     let method = call_name(expression);
     if method == "runwait" && expression["args"][0]["kind"] == "call" {
@@ -201,6 +243,17 @@ pub fn summary(node: &Value) -> String {
             let Some(first) = operations.first() else {
                 return key("native.summary.merge");
             };
+            if let Some(block) = instructions::display_block(operations) {
+                return key(&format!("native.block.{block}"));
+            }
+            if operations.len() == 1
+                && first["target"]["kind"] == "name"
+                && first["value"]["kind"] != "call"
+            {
+                if let Some(name) = first["target"]["name"].as_str() {
+                    return message("native.palette.set", &[("name", name.into())]);
+                }
+            }
             if let Some(decision) = operations.iter().find_map(decision_call) {
                 return decision_summary(decision, operations);
             }
@@ -292,6 +345,7 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
     match node["type"].as_str().unwrap_or("") {
         "native_branch" => edit_field(ui, &key("native.form.condition"), node, "condition", 0),
         "native_action" => {
+            let named_block = node["_editor"]["native_preset"] != "runblock";
             let Some(operations) = node.get_mut("operations").and_then(Value::as_array_mut) else {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
@@ -303,6 +357,20 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
                 ui.label(key("native.form.merge"));
                 return false;
             }
+            if named_block
+                && instructions::display_block(operations).is_some()
+                && operations.len() > 1
+            {
+                let settings = operations.len() - 1;
+                let mut changed = false;
+                for (index, setting) in operations[..settings].iter_mut().enumerate() {
+                    changed |= ui.push_id(index, |ui| edit_assignment(ui, setting)).inner;
+                }
+                return changed;
+            }
+            if let [operation] = operations.as_mut_slice() {
+                return edit_operation(ui, operation);
+            }
             let expanded = operations.len() <= 4;
             let mut changed = false;
             for (index, operation) in operations.iter_mut().enumerate() {
@@ -310,40 +378,7 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
                 ui.push_id(index, |ui| {
                     changed |= egui::CollapsingHeader::new(format!("{} · {title}", index + 1))
                         .default_open(expanded)
-                        .show(ui, |ui| {
-                            let changed = match operation["kind"].as_str().unwrap_or("") {
-                                "call" => edit_call(ui, &mut operation["expression"], 0),
-                                "assign" => edit_assignment(ui, operation),
-                                "return" => edit_field(
-                                    ui,
-                                    &key("native.form.return_value"),
-                                    operation,
-                                    "value",
-                                    0,
-                                ),
-                                _ => {
-                                    ui.colored_label(
-                                        ui.visuals().error_fg_color,
-                                        key("native.form.unknown_operation"),
-                                    );
-                                    false
-                                }
-                            };
-                            egui::CollapsingHeader::new(key("native.form.technical")).show(
-                                ui,
-                                |ui| {
-                                    if let Some(target) = operation.get("target") {
-                                        ui.small(key("native.form.original_target"));
-                                        ui.monospace(raw_expression(target));
-                                    }
-                                    if let Some(expr) = operation.get("expression") {
-                                        ui.small(key("native.form.original_call"));
-                                        ui.monospace(raw_expression(expr));
-                                    }
-                                },
-                            );
-                            changed
-                        })
+                        .show(ui, |ui| edit_operation(ui, operation))
                         .body_returned
                         .unwrap_or(false);
                 });
@@ -352,6 +387,34 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
         }
         _ => false,
     }
+}
+
+fn edit_operation(ui: &mut Ui, operation: &mut Value) -> bool {
+    let changed = match operation["kind"].as_str().unwrap_or("") {
+        "call" => edit_call(ui, &mut operation["expression"], 0),
+        "assign" => edit_assignment(ui, operation),
+        "return" => edit_field(ui, &key("native.form.return_value"), operation, "value", 0),
+        _ => {
+            ui.colored_label(
+                ui.visuals().error_fg_color,
+                key("native.form.unknown_operation"),
+            );
+            false
+        }
+    };
+    if operation.get("target").is_some() || operation.get("expression").is_some() {
+        ui.collapsing(key("native.form.technical"), |ui| {
+            if let Some(target) = operation.get("target") {
+                ui.small(key("native.form.original_target"));
+                ui.monospace(raw_expression(target));
+            }
+            if let Some(expr) = operation.get("expression") {
+                ui.small(key("native.form.original_call"));
+                ui.monospace(raw_expression(expr));
+            }
+        });
+    }
+    changed
 }
 fn edit_assignment(ui: &mut Ui, operation: &mut Value) -> bool {
     let target = operation["target"].clone();
@@ -362,12 +425,21 @@ fn edit_assignment(ui: &mut Ui, operation: &mut Value) -> bool {
         };
         return edit_parameter(ui, &label, value, resource, None, 0);
     }
-    if operation["value"]["kind"] == "call" {
-        let changed = edit_call(ui, &mut operation["value"], 0);
-        ui.small(key("native.form.stored_result"));
-        return changed;
+    let mut changed = false;
+    if target["kind"] == "local" && target["symbol"] == target["name"] {
+        changed |= edit_local_name(
+            ui,
+            &key("native.form.local_binding"),
+            &mut operation["target"],
+        );
     }
-    edit_field(ui, &key("native.form.value"), operation, "value", 0)
+    if operation["value"]["kind"] == "call" {
+        changed |= edit_call(ui, &mut operation["value"], 0);
+        ui.small(key("native.form.stored_result"));
+    } else {
+        changed |= edit_field(ui, &key("native.form.value"), operation, "value", 0);
+    }
+    changed
 }
 fn missing(ui: &mut Ui, label: &str) -> bool {
     ui.colored_label(
@@ -385,11 +457,12 @@ fn edit_field(ui: &mut Ui, label: &str, parent: &mut Value, field: &str, depth: 
 }
 fn edit_expression(ui: &mut Ui, label: &str, value: &mut Value, depth: usize) -> bool {
     ui.push_id(label, |ui| {
+        let changed = expression_type(ui, value);
         let composite = matches!(
             value["kind"].as_str(),
-            Some("unary" | "binary" | "call" | "table")
+            Some("unary" | "binary" | "call" | "table" | "index")
         );
-        if composite && depth > 1 {
+        let fields_changed = if composite && depth > 1 {
             egui::CollapsingHeader::new(format!("{label} · {}", expression_summary(value)))
                 .default_open(false)
                 .show(ui, |ui| expression_fields(ui, value, depth))
@@ -398,17 +471,97 @@ fn edit_expression(ui: &mut Ui, label: &str, value: &mut Value, depth: usize) ->
         } else {
             ui.strong(label);
             expression_fields(ui, value, depth)
-        }
+        };
+        changed || fields_changed
     })
     .inner
 }
+fn expression_type(ui: &mut Ui, expr: &mut Value) -> bool {
+    let mut selected = None;
+    ui.menu_button(key("native.form.expression_type"), |ui| {
+        for (label, value) in [
+            ("native.value.text", json!({"kind":"literal","value":""})),
+            ("native.value.number", json!({"kind":"literal","value":0})),
+            ("native.value.boolean", json!({"kind":"literal","value":true})),
+            ("native.form.nil", json!({"kind":"literal","value":null})),
+            ("native.form.local_binding", instructions::local("result")),
+            ("native.value.reference", instructions::reference("var1")),
+            ("native.value.member", json!({"kind":"member","object":instructions::local("result"),"field":"value"})),
+            ("native.value.index", json!({"kind":"index","object":instructions::local("result"),"index":{"kind":"literal","value":1}})),
+            ("native.value.table", json!({"kind":"table","entries":[]})),
+            ("native.value.unary", json!({"kind":"unary","op":"not","value":instructions::local("result")})),
+            (
+                "native.value.comparison",
+                json!({"kind":"binary","op":"==","left":instructions::local("result"),"right":{"kind":"literal","value":0}}),
+            ),
+        ] {
+            if ui.button(key(label)).clicked() {
+                selected = Some(value);
+                ui.close();
+            }
+        }
+        ui.menu_button(key("native.value.query"), |ui| {
+            for method in instructions::inventory()["values"].as_array().unwrap().iter().filter_map(Value::as_str) {
+                if ui.button(command_title(method)).clicked() {
+                    selected = instructions::call_template(method);
+                    ui.close();
+                }
+            }
+        });
+    });
+    if let Some(value) = selected {
+        *expr = value;
+        true
+    } else {
+        false
+    }
+}
+
+fn edit_local_name(ui: &mut Ui, label: &str, expr: &mut Value) -> bool {
+    let mut name = expr["name"].as_str().unwrap_or("").to_owned();
+    ui.label(label);
+    if ui.text_edit_singleline(&mut name).changed() {
+        *expr = instructions::local(&name);
+        return true;
+    }
+    false
+}
+
 fn expression_fields(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
     match expression["kind"].as_str().unwrap_or("") {
         "literal" => edit_literal(ui, expression),
-        "name" | "local" | "member" | "index" => {
+        "local" if expression["symbol"] == expression["name"] => {
+            edit_local_name(ui, &key("native.form.local_binding"), expression)
+        }
+        "name" | "member"
+            if !raw_name(expression).starts_with('.') && !has_local_root(expression) =>
+        {
+            let mut name = raw_name(expression);
+            if ui.text_edit_singleline(&mut name).changed() {
+                *expression = instructions::reference(&name);
+                return true;
+            }
+            false
+        }
+        "local" => {
             ui.label(expression_summary(expression))
                 .on_hover_text(raw_expression(expression));
             false
+        }
+        "member" => {
+            let mut changed = edit_field(ui, &key("native.value.object"), expression, "object", depth + 1);
+            let mut field = expression["field"].as_str().unwrap_or("").to_owned();
+            ui.label(key("native.value.member"));
+            if ui.text_edit_singleline(&mut field).changed() {
+                expression["field"] = json!(field);
+                changed = true;
+            }
+            changed
+        }
+        "index" => {
+            let mut changed = edit_field(ui, &key("native.value.object"), expression, "object", depth + 1);
+            changed |= edit_field(ui, &key("native.value.index"), expression, "index", depth + 1);
+            changed
         }
         "unary" => {
             let mut changed = operator(ui, expression, &["not", "-", "#"]);
@@ -450,6 +603,13 @@ fn expression_fields(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool 
             false
         }
     }
+}
+
+fn has_local_root(mut expression: &Value) -> bool {
+    while expression["kind"] == "member" {
+        expression = &expression["object"];
+    }
+    expression["kind"] == "local"
 }
 fn edit_literal(ui: &mut Ui, expression: &mut Value) -> bool {
     let display = expression["display"].as_str().map(str::to_owned);
@@ -521,7 +681,28 @@ fn edit_literal(ui: &mut Ui, expression: &mut Value) -> bool {
 fn edit_call(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
     let function = call_name(expression);
     if function == "runwait" && expression["args"][0]["kind"] == "call" {
-        let changed = edit_call(ui, &mut expression["args"][0], depth);
+        let mut changed = false;
+        let current = call_name(&expression["args"][0]);
+        egui::ComboBox::from_id_salt("original-coroutine")
+            .selected_text(command_title(&current))
+            .show_ui(ui, |ui| {
+                for method in instructions::inventory()["wait_only"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                {
+                    if ui
+                        .selectable_label(method == current, command_title(method))
+                        .clicked()
+                        && method != current
+                    {
+                        expression["args"][0] = instructions::call_template(method).unwrap();
+                        changed = true;
+                    }
+                }
+            });
+        changed |= edit_call(ui, &mut expression["args"][0], depth);
         ui.small(key("native.form.wait_completion"));
         return changed;
     }
@@ -575,6 +756,7 @@ fn edit_table(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
         ui.small(key("native.form.empty_table"));
     }
     let mut changed = false;
+    let mut remove = None;
     for (index, entry) in entries.iter_mut().enumerate() {
         ui.push_id(index, |ui| {
             ui.separator();
@@ -606,8 +788,27 @@ fn edit_table(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
                     depth + 1,
                 );
             }
+            if ui.small_button(key("native.form.remove_entry")).clicked() {
+                remove = Some(index);
+            }
         });
     }
+    if let Some(index) = remove {
+        entries.remove(index);
+        changed = true;
+    }
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button(key("native.form.add_entry")).clicked() {
+            entries.push(json!({"value":{"kind":"literal","value":""}}));
+            changed = true;
+        }
+        if ui.small_button(key("native.form.add_field")).clicked() {
+            entries.push(
+                json!({"key":{"kind":"literal","value":""},"value":{"kind":"literal","value":""}}),
+            );
+            changed = true;
+        }
+    });
     changed
 }
 fn character_id(expression: &Value) -> Option<&str> {
@@ -1158,8 +1359,7 @@ mod tests {
 
     #[test]
     fn every_corpus_command_parameter_and_assignment_has_semantic_labels() {
-        let inventory: Value =
-            serde_json::from_str(include_str!("../data/native-api-inventory.json")).unwrap();
+        let inventory = instructions::inventory();
         let translations: Value =
             serde_json::from_str(include_str!("../data/i18n/native.json")).unwrap();
         assert_eq!(inventory["scripts"], 2200);

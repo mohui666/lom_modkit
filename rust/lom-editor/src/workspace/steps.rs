@@ -16,10 +16,20 @@ impl App {
             .unwrap()
     }
     pub(super) fn add_node(&mut self, kind: &str) {
+        self.add_authored_node(kind, None);
+    }
+    pub(super) fn add_native_preset(&mut self, preset: &str) {
+        if let Some(mut node) = lom_core::native_instructions::preset(preset) {
+            node["_editor"]["native_preset"] = json!(preset);
+            self.add_authored_node("native_action", Some(node));
+        }
+    }
+    fn add_authored_node(&mut self, kind: &str, preset: Option<Value>) {
         if matches!(kind, "native_action" | "native_branch")
+            && self.story().get("vanilla_import").is_some()
             && self.story()["vanilla_import"]["schema"] != 2
         {
-            self.error = Some("原版指令与原版条件只用于结构化导入的原版章节。".into());
+            self.error = Some(crate::i18n::key("native.palette.structured_required"));
             return;
         }
         if let Err(error) = lom_core::vanilla_import::check_inserted_gameplay(self.story(), kind) {
@@ -28,6 +38,13 @@ impl App {
         }
         self.flush();
         let mut node = self.catalog.new_node(kind, self.next_id(kind));
+        if let Some(Value::Object(preset)) = preset {
+            let fields = node.as_object_mut().unwrap();
+            fields.extend(preset);
+            if lom_core::native_instructions::returns(&node) {
+                node.as_object_mut().unwrap().remove("wait_after");
+            }
+        }
         if self.story().get("vanilla_import").is_some() {
             if kind == "end" {
                 node["resume_original"] = json!(true);
@@ -51,6 +68,25 @@ impl App {
             }
             Err(error) => self.error = Some(crate::error_ui::capture(error)),
         }
+    }
+    pub(super) fn split_native_steps(&mut self) {
+        self.flush();
+        let id = self.story()["nodes"][self.selected]["id"].clone();
+        let Some(story) = self.project.stories.get_mut(&self.current) else {
+            return;
+        };
+        let count = lom_core::native_instructions::split_imported_actions(story);
+        if let Some(index) = story["nodes"]
+            .as_array()
+            .and_then(|nodes| nodes.iter().position(|node| node["id"] == id))
+        {
+            self.selected = index;
+        }
+        self.multiselect.clear();
+        self.status = crate::i18n::message(
+            "native.palette.split_status",
+            &[("count", count.to_string())],
+        );
     }
     pub(super) fn selected_indices(&self) -> Vec<usize> {
         if self.multiselect.is_empty() {
@@ -76,7 +112,8 @@ impl App {
         let mut clones = self.clipboard.clone();
         let story = self.story();
         let imported = story.get("vanilla_import").is_some();
-        if story["vanilla_import"]["schema"] != 2
+        if imported
+            && story["vanilla_import"]["schema"] != 2
             && clones.iter().any(|node| {
                 matches!(
                     node["type"].as_str(),
@@ -84,11 +121,14 @@ impl App {
                 )
             })
         {
-            self.error = Some("原版指令与原版条件只用于结构化导入的原版章节。".into());
+            self.error = Some(crate::i18n::key("native.palette.structured_required"));
             return;
         }
         if let Err(error) = clones.iter().try_for_each(|node| {
-            lom_core::vanilla_import::check_inserted_gameplay(story, node["type"].as_str().unwrap_or(""))
+            lom_core::vanilla_import::check_inserted_gameplay(
+                story,
+                node["type"].as_str().unwrap_or(""),
+            )
         }) {
             self.error = Some(crate::error_ui::capture(error));
             return;
@@ -120,9 +160,7 @@ impl App {
         for n in &mut clones {
             retarget(n, &map);
         }
-        if story["vanilla_import"]["schema"] == 2 {
-            lom_core::native_flow::rebind_copied_locals(&mut clones, story);
-        }
+        lom_core::native_flow::rebind_copied_locals(&mut clones, story);
         let count = clones.len();
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             self.error = Some("章节缺少步骤".into());
