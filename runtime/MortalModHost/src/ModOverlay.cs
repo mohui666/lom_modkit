@@ -416,6 +416,10 @@ namespace MortalModHost
             bool restoreSaveLibrary = false;
             bool saveLibrary = false;
             bool savingLegend = false;
+            Image picture = null;
+            Sprite originalPicture = null;
+            bool originalPreserveAspect = false;
+            Vector2 originalPivot = default(Vector2);
             try
             {
                 // Open 首次 MoveNext 前会清空文字、查 LibrarySystem、设置交互，
@@ -440,7 +444,14 @@ namespace MortalModHost
                         traverse.Field("_saveLibrary").SetValue(savingLegend);
                         restoreSaveLibrary = true;
                     }
-                    ApplyEnding(panel);
+                    picture = traverse.Field("_picImage").GetValue<Image>();
+                    if (picture != null)
+                    {
+                        originalPicture = picture.sprite;
+                        originalPreserveAspect = picture.preserveAspect;
+                        originalPivot = picture.rectTransform.pivot;
+                    }
+                    ApplyEnding(traverse, picture);
                 }
                 catch (Exception ex)
                 {
@@ -452,6 +463,12 @@ namespace MortalModHost
             }
             finally
             {
+                if (picture != null)
+                {
+                    SetPicturePivot(picture.rectTransform, originalPivot);
+                    picture.sprite = originalPicture;
+                    picture.preserveAspect = originalPreserveAspect;
+                }
                 if (restoreSaveLibrary)
                 {
                     try
@@ -481,12 +498,20 @@ namespace MortalModHost
             }
         }
 
-        private static void ApplyEnding(EndGamePanel panel)
+        private static void SetPicturePivot(RectTransform rect, Vector2 pivot)
         {
-            var traverse = Traverse.Create(panel);
+            if (rect.pivot == pivot) return;
+            Vector2 min = rect.offsetMin;
+            Vector2 max = rect.offsetMax;
+            rect.pivot = pivot;
+            rect.offsetMin = min;
+            rect.offsetMax = max;
+        }
+
+        private static void ApplyEnding(Traverse traverse, Image picture)
+        {
             Text title = traverse.Field("_titleText").GetValue<Text>();
             Text desc = traverse.Field("_descText").GetValue<Text>();
-            Image picture = traverse.Field("_picImage").GetValue<Image>();
             if (title != null) title.text = ModOverlay.EndingTitle ?? "";
             if (desc != null) desc.text = ModOverlay.EndingDesc ?? "";
             if (picture == null) return;
@@ -499,6 +524,9 @@ namespace MortalModHost
                     new Rect(0f, 0f, ModOverlay.EndingTexture.width, ModOverlay.EndingTexture.height),
                     new Vector2(0.5f, 0.5f));
                 ModOverlay.EndingSprite = sprite;
+                // Unity's aspect fit uses the slot pivot. Keep the native mask's
+                // bounds and center the fitted artwork within them.
+                SetPicturePivot(picture.rectTransform, new Vector2(0.5f, 0.5f));
             }
             else
             {

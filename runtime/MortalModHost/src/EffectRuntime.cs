@@ -12,10 +12,11 @@ namespace MortalModHost
     // effects created outside this bridge are never adopted or modified.
     internal static class EffectRuntime
     {
-        private sealed class ParticleSpeed
+        private sealed class ParticleSettings
         {
             internal ParticleSystem System;
-            internal float Original;
+            internal float OriginalSpeed;
+            internal ParticleSystem.MinMaxCurve? BillboardRotation;
         }
 
         private sealed class Instance
@@ -25,7 +26,8 @@ namespace MortalModHost
             internal ParticleSystem System;
             internal Quaternion OriginalRotation;
             internal float OriginalScaleZ;
-            internal ParticleSpeed[] Speeds;
+            internal ParticleSettings[] Particles;
+            internal float Rotation;
             internal EffectPlaybackState Playback;
             internal Coroutine Timer;
         }
@@ -89,15 +91,29 @@ namespace MortalModHost
             Transform transform = instance.Root.transform;
             transform.position = space == "screen" ? ScreenPosition(instance, x, y) : new Vector3(x, y, 0f);
             transform.localScale = new Vector3(scaleX, scaleY, instance.OriginalScaleZ);
-            transform.localRotation = instance.OriginalRotation * Quaternion.Euler(0f, 0f, rotation);
-            foreach (ParticleSpeed item in instance.Speeds)
+            rotation %= 360f;
+            Vector3 axis = transform.parent == null
+                ? Vector3.forward : transform.parent.InverseTransformDirection(Vector3.forward);
+            transform.localRotation = Quaternion.AngleAxis(rotation, axis) * instance.OriginalRotation;
+            float rollDelta = instance.Rotation - rotation;
+            foreach (ParticleSettings item in instance.Particles)
             {
                 if (item.System == null) continue;
-                float value = item.Original * speed;
+                float value = item.OriginalSpeed * speed;
                 if (!Finite(value)) throw new ArgumentOutOfRangeException("speed", "特效速度倍率超出粒子系统数值范围");
                 ParticleSystem.MainModule main = item.System.main;
                 main.simulationSpeed = value;
+                if (rollDelta != 0f && item.BillboardRotation.HasValue)
+                {
+                    // These quads face the camera or world axes, ignoring the emitter's roll.
+                    // Particle rotation uses the opposite sign from the stage's Z rotation.
+                    ParticleSystem.MinMaxCurve roll = OffsetRotation(item.BillboardRotation.Value, -rotation * Mathf.Deg2Rad);
+                    if (main.startRotation3D) main.startRotationZ = roll;
+                    else main.startRotation = roll;
+                    if (!restart) RotateLiveParticles(item.System, rollDelta, main.startRotation3D);
+                }
             }
+            instance.Rotation = rotation;
             if (restart) instance.System.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             if (!created || restart) instance.System.Play();
             if (stopAfter == 0f) Stop(instance, clear);
@@ -109,6 +125,57 @@ namespace MortalModHost
         }
 
         private static bool Finite(float value) { return !float.IsNaN(value) && !float.IsInfinity(value); }
+
+        private static ParticleSystem.MinMaxCurve OffsetRotation(ParticleSystem.MinMaxCurve source, float radians)
+        {
+            if (radians == 0f) return source;
+            switch (source.mode)
+            {
+                case ParticleSystemCurveMode.TwoConstants:
+                    return new ParticleSystem.MinMaxCurve(source.constantMin + radians, source.constantMax + radians);
+                case ParticleSystemCurveMode.Curve:
+                    return new ParticleSystem.MinMaxCurve(1f, OffsetCurve(source.curve, source.curveMultiplier, radians));
+                case ParticleSystemCurveMode.TwoCurves:
+                    return new ParticleSystem.MinMaxCurve(1f, OffsetCurve(source.curveMin, source.curveMultiplier, radians),
+                        OffsetCurve(source.curveMax, source.curveMultiplier, radians));
+                default:
+                    return new ParticleSystem.MinMaxCurve(source.constant + radians);
+            }
+        }
+
+        private static AnimationCurve OffsetCurve(AnimationCurve curve, float multiplier, float radians)
+        {
+            if (curve == null || curve.length == 0 || multiplier == 0f)
+                return AnimationCurve.Constant(0f, 1f, radians);
+            Keyframe[] keys = curve.keys;
+            for (int i = 0; i < keys.Length; i++)
+            {
+                keys[i].value = keys[i].value * multiplier + radians;
+                if (Finite(keys[i].inTangent)) keys[i].inTangent *= multiplier;
+                if (Finite(keys[i].outTangent)) keys[i].outTangent *= multiplier;
+            }
+            return new AnimationCurve(keys) { preWrapMode = curve.preWrapMode, postWrapMode = curve.postWrapMode };
+        }
+
+        private static void RotateLiveParticles(ParticleSystem system, float delta, bool startRotation3D)
+        {
+            int count = system.particleCount;
+            if (count == 0) return;
+            var particles = new ParticleSystem.Particle[count];
+            count = system.GetParticles(particles);
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 angles = particles[i].rotation3D;
+                if (!startRotation3D && angles.x == 0f && angles.y == 0f)
+                    particles[i].rotation = angles.z + delta;
+                else
+                {
+                    angles.z += delta;
+                    particles[i].rotation3D = angles;
+                }
+            }
+            system.SetParticles(particles, count);
+        }
 
         private static List<GameObject> NativeInstances(StoryEffectsController controller)
         {
@@ -131,14 +198,23 @@ namespace MortalModHost
             ParticleSystem system = root.GetComponent<ParticleSystem>();
             if (system == null) throw new InvalidOperationException("原版特效根物件没有 ParticleSystem：" + name);
             ParticleSystem[] systems = root.GetComponentsInChildren<ParticleSystem>(true);
-            var speeds = new ParticleSpeed[systems.Length];
+            var particles = new ParticleSettings[systems.Length];
             for (int i = 0; i < systems.Length; i++)
-                speeds[i] = new ParticleSpeed { System = systems[i], Original = systems[i].main.simulationSpeed };
+            {
+                ParticleSystem.MainModule main = systems[i].main;
+                var settings = new ParticleSettings { System = systems[i], OriginalSpeed = main.simulationSpeed };
+                var renderer = systems[i].GetComponent<ParticleSystemRenderer>();
+                if (renderer != null && renderer.renderMode == ParticleSystemRenderMode.Billboard
+                    && (renderer.alignment == ParticleSystemRenderSpace.View || renderer.alignment == ParticleSystemRenderSpace.Facing
+                        || renderer.alignment == ParticleSystemRenderSpace.World))
+                    settings.BillboardRotation = main.startRotation3D ? main.startRotationZ : main.startRotation;
+                particles[i] = settings;
+            }
             return new Instance
             {
                 Controller = controller, Root = root, System = system,
                 OriginalRotation = root.transform.localRotation, OriginalScaleZ = root.transform.localScale.z,
-                Speeds = speeds, Playback = new EffectPlaybackState(name, tag, reusable)
+                Particles = particles, Playback = new EffectPlaybackState(name, tag, reusable)
             };
         }
 

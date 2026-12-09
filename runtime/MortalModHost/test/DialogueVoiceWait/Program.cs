@@ -74,19 +74,25 @@ namespace MortalModHost
 
             SayDialog.Active = new SayDialog { gameObject = writer.gameObject };
             DialogueWritingPatch.Queue(30, continueAfterText: true);
+            patch.Invoke(null, new object[] { new Writer(), new List<TextTagToken> { Token(TokenType.Words) } });
+            Require(!SayDialog.Active.FadeWhenDone, "a different writer cannot change the target panel's fade");
             var continued = new List<TextTagToken> { Token(TokenType.Words) };
             patch.Invoke(null, new object[] { writer, continued });
             Require(continued.Select(token => token.type).SequenceEqual(new[] { TokenType.SpeedStart, TokenType.Words }),
                 "explicit continuation keeps speed and skips automatic voice wait");
+            Require(SayDialog.Active.FadeWhenDone, "automatic line restores the panel's native fade after writing");
+            SayDialog.Active.FadeWhenDone = false;
             var next = new List<TextTagToken> { Token(TokenType.Words) };
             patch.Invoke(null, new object[] { writer, next });
             Require(next.Count == 2 && next[1].type == TokenType.WaitForVoiceOver, "next line keeps ordinary voice protection");
+            Require(!SayDialog.Active.FadeWhenDone, "the one-shot fade does not carry into an ordinary line");
 
             DialogueWritingPatch.Queue(0, continueAfterText: true, waitSeconds: 2.5d);
             var held = new List<TextTagToken> { Token(TokenType.Words), Token(TokenType.SizeEnd) };
             patch.Invoke(null, new object[] { writer, held });
             Require(held.Count == 3 && held[2].type == TokenType.Wait && held[2].paramList.Single() == "2.5",
                 "automatic continuation waits after the original text tokens");
+            Require(SayDialog.Active.FadeWhenDone, "native fade is enabled while the writer runs the authored hold");
             DialogueWritingPatch.Queue(0, waitSeconds: 3d);
             var smart = new List<TextTagToken> { Token(TokenType.Words), Token(TokenType.WaitForInputNoClear) };
             patch.Invoke(null, new object[] { writer, smart });
@@ -148,6 +154,7 @@ namespace Fungus
     {
         public static SayDialog Active;
         public object gameObject;
+        public bool FadeWhenDone { get; set; }
         public static SayDialog GetSayDialog() { return Active; }
     }
     public class TextTagToken

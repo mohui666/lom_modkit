@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前版本为 **1.6.24**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.24/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.24)
+当前版本为 **1.6.25**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.25/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.25)
 
-本版支持原版整章差量导出并补齐 39 首原版音乐。运行差量包前请同步游戏 Host。 [差量包契约](chs/mod_format.md#1-包结构)
+支持原版整章差量导出。运行差量包前请同步游戏 Host。 [差量包契约](chs/mod_format.md#1-包结构)
 
 ## 开始使用
 

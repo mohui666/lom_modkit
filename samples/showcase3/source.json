@@ -162,6 +162,14 @@
           "text": "救命——有人听得见吗？"
         },
         {
+          "id": "offscreen_pause",
+          "type": "wait",
+          "seconds": 0.7,
+          "_editor": {
+            "note": "自动对白接到等待步骤时，已播完的对白框会淡出。"
+          }
+        },
+        {
           "id": "offscreen_voice",
           "type": "say",
           "mode": "offscreen",
@@ -581,7 +589,7 @@
           "id": "priority_effect",
           "type": "render_priority",
           "target": "effect",
-          "name": "Hit_001",
+          "name": "Blade_001",
           "tag": "showcase_hit",
           "order": 20,
           "enabled": true
@@ -589,7 +597,7 @@
         {
           "id": "effect1",
           "type": "effect",
-          "name": "Hit_001",
+          "name": "Blade_001",
           "x": 50,
           "y": 42,
           "a": 1.25,
@@ -597,7 +605,7 @@
           "c": 1,
           "play": true,
           "space": "screen",
-          "rotation": 15,
+          "rotation": 90,
           "speed": 0.75,
           "stop_after": 2.5,
           "restart": true,
@@ -637,7 +645,7 @@
           "id": "priority_effect_reset",
           "type": "render_priority",
           "target": "effect",
-          "name": "Hit_001",
+          "name": "Blade_001",
           "tag": "showcase_hit",
           "order": 20,
           "enabled": false
