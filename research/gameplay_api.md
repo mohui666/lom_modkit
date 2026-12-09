@@ -611,3 +611,11 @@ Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSl
 ## 2026-12-07 连续独白遮罩
 
 本机 `Mortal.Story.StoryThinkMask.Show(bool)` 直接将 `CanvasGroup.alpha` 设为 1 或 0，`SetLastPosition()` 将遮罩置为最后的同级元素。`Mortal.Story.SayDialogPlaceholder.think` 单独选取独白对白框。生成的 Lua 沿用这两个遮罩入口，跨独白保留自动遮罩，并由手动遮罩步骤接管显隐。
+
+## 2026-12-09 特效旋转、自动对白收框与结局插图
+
+`Mortal.Story.StoryEffectsController.SetupEffect` 以保持世界变换的方式实例化特效。实机复现了 `Blade_001` 等朝相机或世界轴对齐的普通 Billboard 即使发射器已转 90°，仍按原角度绘制。Host 绕舞台世界 Z 轴转动实例，同时通过 `ParticleSystem.MainModule.startRotation/startRotationZ` 给这些 Billboard 叠加画面角度，保留原有常量范围和曲线。复用时通过 `GetParticles/SetParticles` 同步存活粒子的角度。拉伸 Billboard 继续随原版发射方向旋转。
+
+`Fungus.SayDialog.DoSay` 先保存本句的淡出选项，再启动 `Writer.Write`。Host 消费自动接续设置时启用当前实例的 `SayDialog.FadeWhenDone`。`UpdateAlpha` 在 Writer 写字和执行句末停留期间保持对白框可见，在 Writer 空闲后按原版时序淡出。已导出的自动接续调用同样生效。
+
+`Mortal.Core.EndGamePanel.Open` 的图槽 `_picImage` 以左上为轴心，`UnityEngine.UI.Image` 等比适配时用该轴心分配留白。显示 MOD 插图期间把轴心移到图槽中心，经 `RectTransform.offsetMin/offsetMax` 保持原版遮罩范围。面板结束时恢复轴心、原 Sprite 和适配设置。

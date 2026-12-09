@@ -36,8 +36,11 @@ namespace MortalModHost
             bool continueAfterText = false;
             if (_target != null && _target.gameObject == __instance.gameObject)
             {
-                Clear();
                 continueAfterText = _continueAfterText;
+                // Released Lua disables fade for automatic lines. Let the active panel
+                // fade once its writer is idle, including after an authored hold.
+                if (continueAfterText) _target.FadeWhenDone = true;
+                Clear();
                 if (_speed > 0)
                 {
                     // The native panel already measured the authored dialogue.
