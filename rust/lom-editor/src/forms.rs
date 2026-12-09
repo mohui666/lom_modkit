@@ -352,6 +352,13 @@ impl Catalog {
                 .unwrap_or(kind))
         }
     }
+    pub fn node_label(&self, node: &Value) -> String {
+        match node["type"].as_str().unwrap_or("") {
+            "native_action" => crate::native_forms::summary(node),
+            kind => self.label(kind),
+        }
+    }
+
     pub fn new_node(&self, kind: &str, id: String) -> Value {
         let mut node = self.schema["_NODE_DEFAULTS"][kind].clone();
         if !node.is_object() {
@@ -805,7 +812,7 @@ impl Catalog {
         let mut font_conversion = false;
         let mut font_uniform = false;
         ui.horizontal_wrapped(|ui| {
-            ui.heading(self.label(&kind));
+            ui.heading(self.node_label(node));
             let help_key = format!("help.{kind}");
             let help = crate::i18n::key(&help_key);
             if help != help_key {
@@ -892,27 +899,29 @@ impl Catalog {
                 ));
             }
         }
-        let allow_goto = ![
-            "native_branch",
-            "choice",
-            "branch",
-            "dice",
-            "end",
-            "goto_scene",
-            "death",
-            "combat",
-            "battle",
-            "battle_result",
-            "stat_check",
-            "affinity_check",
-            "item_check",
-            "talent_check",
-            "flag_check",
-            "activity",
-            "quest_check",
-            "persistent_check",
-        ]
-        .contains(&kind.as_str());
+        let native_return = lom_core::native_instructions::returns(node);
+        let allow_goto = !native_return
+            && ![
+                "native_branch",
+                "choice",
+                "branch",
+                "dice",
+                "end",
+                "goto_scene",
+                "death",
+                "combat",
+                "battle",
+                "battle_result",
+                "stat_check",
+                "affinity_check",
+                "item_check",
+                "talent_check",
+                "flag_check",
+                "activity",
+                "quest_check",
+                "persistent_check",
+            ]
+            .contains(&kind.as_str());
         if !allow_goto && node.get("goto").is_some() {
             ui.colored_label(
                 if ui.visuals().panel_fill == Color32::TRANSPARENT {
@@ -938,7 +947,10 @@ impl Catalog {
             if let (Some(key), Some(label), Some(field_kind)) =
                 (field[0].as_str(), field[1].as_str(), field[2].as_str())
             {
-                if kind == "combat" || kind == "say" && key == "mode" {
+                if kind == "combat"
+                    || kind == "say" && key == "mode"
+                    || native_return && key == "wait_after"
+                {
                     continue;
                 }
                 if kind == "branch"

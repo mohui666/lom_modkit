@@ -287,8 +287,8 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `free_trigger` | `position`(地图位置 id：Center/Mall/Alchemy/Forge/BackMountain/Room1/Room2/Door/Study/Kitchen/Secret)、`script`(同包脚本 id)；可选 `when_month`(`any` 或 `"1"`~`"12"`)、`when_stage`(`any`/`"1"`/`"2"`/`"3"`)、`when_flag_set`、`when_flag_clear`、`when_affinity`(人物 id，留空=不判定)、`when_affinity_min`、`note`(只给自己看的备注) | **声明型节点**：本身不产生任何运行时指令，只登记一条自由模式触发器；打包时自动汇总进 `manifest.campaign.triggers`（清单里手写的排在前面，其次按「文件名序 → 节点顺序」）。因此它可以放在 `end` 之后而不影响收尾校验——判「末节点能否收尾」时会跳过声明型节点。打包器在顶层 `node_free_triggers` 保存本次生成项的快照；再次导入导出时先移除旧生成项，再按当前节点登记，因此修改或删除节点会同步生效。手写清单项保留原优先级；请勿手改该快照。好感度下限必须为 Int32 整数。放在剧情中间时按普通节点顺延到下一个节点 |
 | `death` | `text`（必填非空，多行合法）、`death_id`（必填）；可选 `title`（str，缺省「勝敗乃兵家常事」）、旧字段 `next` | **死亡文本**：黑屏过渡（view="black"）→ `mod_set_death_text(title, text)`（两参 lua_str 字面量，**不进 texts.json / 已读系统**）→ `luamanager.ChangeScene("GameOver", death_id, "Title")` 进**官方 GameOver 死亡画面**（黑底红字 + 读档/标题按钮，见 §6）；原版不读取自定义 next，旧值忽略并警告。`death_id` 必须是 ≥900000 的 mod 专属数字 id（否则 LomcError，见「死亡/结局 id 约定」）。终止节点（自带流转，不允许显式 goto，可作末节点收尾） |
 | `raw` | `code` | 原生 Lua 逃逸口：原样插入代码（多行合法）。**机制兜底**：任何节点表达不了的官方机制用它 |
-| `native_action` | `operations`，可选 `wait_after` | schema 2 原版整章导入的结构化调用／赋值／返回；保留原作用域与来源归属，不能用无关 Lua 替换其编译结果。 |
-| `native_branch` | `condition`、`success`、`failure` | schema 2 原版导入的结构化表达式分支，两个去向为实际节点 ID；见“原版章节补丁”。 |
+| `native_action` | `operations`，可选 `wait_after` | 普通章节可执行已登记的原版调用与赋值，也可从章节返回。结构化整章使用同一节点承载原版操作，编译时保留原作用域和来源。 |
+| `native_branch` | `condition`、`success`、`failure` | 普通章节和结构化原版整章均可使用表达式分支。成立和不成立分别指向本章的实际节点 ID。 |
 
 `say` 可选整数 `text_speed`。1～200 指定本句逐字显示的速度（字/秒），省略或为 0 时使用游戏速度。指定速度的作品要求 Host 1.6.17。
 

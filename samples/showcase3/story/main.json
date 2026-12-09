@@ -604,6 +604,34 @@
       "space": "world"
     },
     {
+      "id": "top_gradient_on",
+      "type": "native_action",
+      "operations": [
+        {"kind":"call","expression":{"kind":"call","function":{"kind":"member","object":{"kind":"name","name":"topmaskgradient"},"field":"Show"},"args":[{"kind":"literal","value":true}]}}
+      ],
+      "wait_after": 0.45,
+      "_editor": {"native_preset":"topmaskgradient.Show"}
+    },
+    {
+      "id": "screen_flash",
+      "type": "native_action",
+      "operations": [
+        {"kind":"assign","target":{"kind":"member","object":{"kind":"call","function":{"kind":"name","name":"getvar"},"args":[{"kind":"member","object":{"kind":"name","name":"flowcharts"},"field":"common"},{"kind":"literal","value":"FlashName"}]},"field":"value"},"value":{"kind":"literal","value":"white"}},
+        {"kind":"assign","target":{"kind":"member","object":{"kind":"call","function":{"kind":"name","name":"getvar"},"args":[{"kind":"member","object":{"kind":"name","name":"flowcharts"},"field":"common"},{"kind":"literal","value":"FlashDuration"}]},"field":"value"},"value":{"kind":"literal","value":0.25}},
+        {"kind":"call","expression":{"kind":"call","function":{"kind":"name","name":"runblock"},"args":[{"kind":"member","object":{"kind":"name","name":"flowcharts"},"field":"common"},{"kind":"literal","value":"flash"}]}}
+      ],
+      "_editor": {"native_preset":"block:flash"}
+    },
+    {
+      "id": "top_gradient_off",
+      "type": "native_action",
+      "operations": [
+        {"kind":"call","expression":{"kind":"call","function":{"kind":"member","object":{"kind":"name","name":"topmaskgradient"},"field":"Show"},"args":[{"kind":"literal","value":false}]}}
+      ],
+      "wait_after": 0.3,
+      "_editor": {"native_preset":"topmaskgradient.Show"}
+    },
+    {
       "id": "priority_player_reset",
       "type": "render_priority",
       "target": "character",

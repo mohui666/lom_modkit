@@ -34,6 +34,33 @@ impl App {
                         .desired_width(f32::INFINITY)
                         .hint_text(crate::i18n::key("editor.workspace.search_steps")),
                 );
+                let search = self.node_search.trim().to_lowercase();
+                if self.native_library_available() {
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 30.0],
+                            egui::Button::new(crate::i18n::key("native.library.open")),
+                        )
+                        .clicked()
+                    {
+                        self.open_native_library(ctx, &self.node_search);
+                    }
+                    if !search.is_empty() {
+                        for (id, label) in native_library::matching(&search).into_iter().take(4) {
+                            if ui
+                                .add_sized(
+                                    [ui.available_width(), 26.0],
+                                    egui::Button::new(label).truncate(),
+                                )
+                                .on_hover_text(&id)
+                                .clicked()
+                                && self.apply_pending_drafts()
+                            {
+                                self.add_native_preset(&id);
+                            }
+                        }
+                    }
+                }
                 ui.small(crate::i18n::key("editor.workspace.insert_hint"));
                 if ui
                     .checkbox(
@@ -57,7 +84,6 @@ impl App {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                let search = self.node_search.to_lowercase();
                 egui::ScrollArea::vertical()
                     .id_salt("step-palette-list")
                     .auto_shrink([false, false])
@@ -68,10 +94,8 @@ impl App {
                                 .into_iter()
                                 .flatten()
                                 .filter_map(Value::as_str)
-                                .filter(|kind| {
-                                    structured
-                                        || !matches!(*kind, "native_action" | "native_branch")
-                                })
+                                .filter(|kind| *kind != "native_action")
+                                .filter(|kind| structured || !imported || *kind != "native_branch")
                                 .filter(|kind| {
                                     self.project.scenario.is_none()
                                         || imported
@@ -111,6 +135,23 @@ impl App {
                                     }
                                 }
                             });
+                        }
+                        if structured
+                            && self.story()["nodes"].as_array().is_some_and(|nodes| {
+                                nodes.iter().any(|node| {
+                                    node["type"] == "native_action"
+                                        && node["operations"].as_array().is_some_and(|ops| {
+                                            ops.len() > 1
+                                                && lom_core::native_instructions::display_block(ops)
+                                                    .is_none()
+                                        })
+                                })
+                            })
+                            && ui
+                                .button(crate::i18n::key("native.palette.split"))
+                                .clicked()
+                        {
+                            self.split_native_steps();
                         }
                     });
             });
@@ -577,24 +618,25 @@ impl App {
                                 for (sid, index) in &results[range] {
                                     let s = &self.project.stories[sid];
                                     let node = &s["nodes"][*index];
-                                    let detail = if matches!(
-                                        node["type"].as_str(),
-                                        Some("native_action" | "native_branch")
-                                    ) {
+                                    let detail = if node["type"] == "native_branch" {
                                         crate::native_forms::summary(node)
                                     } else {
                                         node["text"].as_str().unwrap_or("").to_owned()
+                                    };
+                                    let detail = if detail.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" · {}", short(&detail, 22))
                                     };
                                     if ui
                                         .selectable_label(
                                             self.current == *sid && self.selected == *index,
                                             format!(
-                                                "{} · {:02} {} · {}",
+                                                "{} · {:02} {}{}",
                                                 s["title"].as_str().unwrap_or(&sid),
                                                 index + 1,
-                                                self.catalog
-                                                    .label(node["type"].as_str().unwrap_or("")),
-                                                short(&detail, 22)
+                                                self.catalog.node_label(node),
+                                                detail
                                             ),
                                         )
                                         .on_hover_text(format!(
@@ -697,10 +739,9 @@ impl App {
                         let Some(node) = node else {
                             continue;
                         };
-                        let summary = if matches!(
-                            node["type"].as_str(),
-                            Some("native_action" | "native_branch")
-                        ) {
+                        let summary = if node["type"] == "native_action" {
+                            String::new()
+                        } else if node["type"] == "native_branch" {
                             crate::native_forms::summary(&node)
                         } else if node["type"] == "parallel" {
                             format!(
@@ -804,11 +845,7 @@ impl App {
                                     0.0,
                                     secondary.clone(),
                                 );
-                                label.append(
-                                    &self.catalog.label(node["type"].as_str().unwrap_or("")),
-                                    0.0,
-                                    primary,
-                                );
+                                label.append(&self.catalog.node_label(&node), 0.0, primary);
                                 let remark = node["_editor"]["note"]
                                     .as_str()
                                     .filter(|note| !note.trim().is_empty())

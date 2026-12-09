@@ -1,6 +1,6 @@
 # 测试入口与验证边界
 
-本版变化见 [1.6.25 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.25)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.6.26 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.26)。本页记录测试入口、观察结果和覆盖范围。
 
 ## 1.6.24 原版差量包与长剧情
 
@@ -48,6 +48,8 @@ Windows 精简版后台原生视频短样例通过：720p／30 FPS，290 帧、9
 
 CPU 百分比以一个逻辑核为 100%；采样 0 表示短窗口内没有测得处理器时间增长，不保证持续零占用。每场景每版本仅一次短观测，不能据此评估交互、多个活动工程或视频生成时的整体占用。另有包含特效库的 headless 冷开检查，不能与这组 GUI 空闲指标混作同一条件。同一 2 万节点＋64 MiB 样本的新标签准备耗时另测由约 1.14 秒降至 0.40 秒，也仅适用于这次本机输入与缓存条件。
 
+v1.6.26 发布前使用 Steam Build 27203622 逐章核对了本机 2200 个原版章节。导入与拆分保留原版调用、参数、条件和来源，拆分后的章节均通过编译。清单覆盖本机章节中的 158 个调用、9 个流程块、6 个流程变量和 6 个全局设置。
+
 ## 验证层次
 
 | 层次 | 当前入口 | 覆盖与限制 |
@@ -57,7 +59,7 @@ CPU 百分比以一个逻辑核为 100%；采样 0 表示短窗口内没有测�
 | 样例预览 | `cargo run --locked -p lom-editor -- --smoke-preview samples/showcase3` | 逐节点校验、编译与预览状态模拟；明确返回未渲染，preview_states 不代表图片数 |
 | 舞台出图 | 编辑器 `--cli render-preview`／`render-previews` | 实际绘制纯编辑器舞台和对照图，报告缺失素材；不运行游戏、不继承原版前置章 UI，也不等于人工看图 |
 | 跟踪试玩 | `playtest`／`playtest-event` 后查询 `playtest-status` | 区分请求、Host 收件、Lua／节点和事件入口证据；状态查询成功不代表画面验收 |
-| 样例生成与包检查 | `lomc` 的 `build_showcase3` example 和 `inspect` | 源 JSON 校验、73 类型覆盖、打包、包内源码／Lua 一致性 |
+| 样例生成与包检查 | `lomc` 的 `build_showcase3` example 和 `inspect` | 源 JSON 校验、74 类型覆盖、打包、包内源码与 Lua 一致性 |
 | Mac 应用构建 | `sh scripts/build-macos.sh` | 原生程序、应用资源、签名检查与内置预览烟测；GUI 仍需另外打开检查 |
 | C# 离线回归 | `dotnet run --project runtime/MortalModHost/test/SmokeTest/SmokeTest.csproj --configuration Release` | 使用离线测试工程；不启动 Unity，也不验证真实游戏生命周期 |
 | Windows 原生工具 | `scripts/build-windows.ps1 -NoArchive` | 使用正式 Host DLL 构建；构建、自动化与实际 UI 结果分开记录 |

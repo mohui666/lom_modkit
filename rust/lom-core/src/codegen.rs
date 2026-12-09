@@ -2019,6 +2019,30 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 ),
             ]);
         }
+        "native_action" => {
+            for op in arr(node, "operations") {
+                if op["kind"] == "return" {
+                    out.push(format!(
+                        "\treturn {}",
+                        crate::native_flow::expression(&op["value"])?
+                    ));
+                } else {
+                    out.push(format!("\t{}", crate::native_flow::operation(op)?));
+                }
+            }
+        }
+        "native_branch" => {
+            out.extend([
+                format!(
+                    "\tif {} then",
+                    crate::native_flow::expression(&node["condition"])?
+                ),
+                ret(s(node, "success")),
+                "\telse".into(),
+                ret(s(node, "failure")),
+                "\tend".into(),
+            ]);
+        }
         "raw" => out = splitlines(s(node, "code")),
         _ => bail!(
             "内部错误：节点 {:?} 类型 {kind:?} 未校验通过",
@@ -2205,6 +2229,7 @@ fn band_rank(bands: &[Value]) -> Vec<usize> {
 }
 const NO_FLOW: &[&str] = &[
     "end",
+    "native_branch",
     "choice",
     "branch",
     "dice",
@@ -2647,6 +2672,12 @@ fn story_to_lua_impl(
         ),
         "".into(),
     ]);
+    if nodes
+        .iter()
+        .any(|node| matches!(s(node, "type"), "native_action" | "native_branch"))
+    {
+        lines.push("local __lom_locals = {}".into());
+    }
     if nodes.iter().any(|node| s(node, "type") == "parallel") {
         lines.push(PARALLEL_LUA.into());
     }
@@ -2690,7 +2721,7 @@ fn story_to_lua_impl(
             ),
         ]);
         lines.extend(emit(node, &ctx)?);
-        if !NO_FLOW.contains(&kind) {
+        if !NO_FLOW.contains(&kind) && !crate::native_instructions::returns(node) {
             let target = if node["goto"].is_null() {
                 next
             } else {

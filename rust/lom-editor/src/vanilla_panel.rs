@@ -79,7 +79,8 @@ fn segment_request(
         .nth(site.occurrence - 1)
         .context("原句定位已失效，请重新读取原版章节")?
         .0;
-    let imported = lom_core::vanilla_import::import_patch(story, text, &source.translations)?;
+    let mut imported = lom_core::vanilla_import::import_patch(story, text, &source.translations)?;
+    lom_core::native_instructions::split_imported_actions(&mut imported);
     let metadata = lom_core::vanilla_import::parse(&imported)?.context("缺少原版来源")?;
     let mut offset = 0;
     let origin = metadata
@@ -842,7 +843,8 @@ impl Panel {
         {
             match lom_core::vanilla_import::import_patch(story, &source.text, &source.translations)
             {
-                Ok(imported) => {
+                Ok(mut imported) => {
+                    lom_core::native_instructions::split_imported_actions(&mut imported);
                     *story = imported;
                     self.imported = true;
                 }

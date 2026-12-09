@@ -9,6 +9,7 @@ mod editor_shortcuts;
 mod font_conversion;
 mod history;
 mod live_compile;
+mod native_library;
 mod navigation;
 mod original_content;
 mod preview_panel;
@@ -426,9 +427,10 @@ pub fn run() -> eframe::Result {
                 if !matches!(
                     panel,
                     "defaults" | "content" | "commands" | "problems" | "tabs" | "video"
+                        | "native-library" | "native-entry"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video"
+                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/native-library/native-entry"
                     );
                     std::process::exit(2);
                 }
@@ -491,6 +493,11 @@ pub fn run() -> eframe::Result {
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("commands") => app.open_command_palette(&cc.egui_ctx),
+                    Some("native-library") => {
+                        app.steps_panel_open = true;
+                        app.open_native_library(&cc.egui_ctx, "");
+                    }
+                    Some("native-entry") => app.steps_panel_open = true,
                     Some("video") => app.video_dialog = Some(Default::default()),
                     Some("problems") => {
                         app.refresh_full_problems();

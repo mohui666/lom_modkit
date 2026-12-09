@@ -1999,10 +1999,12 @@ fn story_inner(story: &Value, catalog: &Value, check_effect_names: bool) -> Resu
             );
         }
         if matches!(kind, "native_action" | "native_branch") {
-            ensure!(
-                imported.as_ref().is_some_and(|i| i.schema == 2),
-                "原版指令及分支需要结构化整章来源"
-            );
+            if let Some(imported) = &imported {
+                ensure!(imported.schema == 2, "原版指令需要结构化的原版章节");
+            } else {
+                crate::native_instructions::validate_authored(node)
+                    .with_context(|| label.clone())?;
+            }
         }
         ensure!(
             !node["resume_original"].as_bool().unwrap_or(false) || imported.is_some(),
@@ -2031,6 +2033,7 @@ fn story_inner(story: &Value, catalog: &Value, check_effect_names: bool) -> Resu
         ensure!(
             Some(index) != last
                 || member("terminal_types", kind)
+                || crate::native_instructions::returns(node)
                 || has(node, "goto")
                 || crate::analysis::implicit_original_ending(story, index),
             "{label}: 是最后一个节点且没有显式 goto，脚本无法正常结束（请改用 end/goto_scene/raw 节点或显式 goto）"

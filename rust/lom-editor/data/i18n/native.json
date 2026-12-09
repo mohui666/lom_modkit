@@ -2226,10 +2226,10 @@
     "ko": "화면 흔들기 연출 실행"
   },
   "native.block.flash": {
-    "chs": "执行屏幕闪光",
-    "cht": "執行畫面閃光",
-    "ja": "画面を光らせる演出を実行",
-    "ko": "화면 번쩍임 연출 실행"
+    "chs": "屏幕闪光",
+    "cht": "畫面閃光",
+    "ja": "画面の閃光",
+    "ko": "화면 섬광"
   },
   "native.enum.true": {
     "chs": "是",
@@ -2650,5 +2650,209 @@
     "cht": "灰階濾鏡 100",
     "ja": "グレースケール 100",
     "ko": "회색조 필터 100"
+  },
+  "native.library.title": {
+    "chs": "原版指令库",
+    "cht": "原版指令庫",
+    "ja": "原作コマンド集",
+    "ko": "원작 명령 모음"
+  },
+  "native.library.open": {
+    "chs": "原版指令库…",
+    "cht": "原版指令庫…",
+    "ja": "原作コマンド集…",
+    "ko": "원작 명령 모음…"
+  },
+  "native.library.search": {
+    "chs": "搜索指令名或原版命令",
+    "cht": "搜尋指令名稱或原版命令",
+    "ja": "表示名または原作コマンドを検索",
+    "ko": "표시 이름 또는 원작 명령 검색"
+  },
+  "native.library.common": {
+    "chs": "常用",
+    "cht": "常用",
+    "ja": "よく使う項目",
+    "ko": "자주 쓰는 명령"
+  },
+  "native.library.presentation": {
+    "chs": "画面与声音",
+    "cht": "畫面與聲音",
+    "ja": "画面と音声",
+    "ko": "화면과 소리"
+  },
+  "native.library.characters": {
+    "chs": "人物演出",
+    "cht": "人物演出",
+    "ja": "人物演出",
+    "ko": "인물 연출"
+  },
+  "native.library.dialogue": {
+    "chs": "对白与选项",
+    "cht": "對白與選項",
+    "ja": "会話と選択肢",
+    "ko": "대화와 선택지"
+  },
+  "native.library.checks": {
+    "chs": "检定与流程",
+    "cht": "檢定與流程",
+    "ja": "判定と進行",
+    "ko": "판정과 진행"
+  },
+  "native.library.variables": {
+    "chs": "变量与设置",
+    "cht": "變數與設定",
+    "ja": "変数と設定",
+    "ko": "변수와 설정"
+  },
+  "native.library.chapters": {
+    "chs": "章节与场景",
+    "cht": "章節與場景",
+    "ja": "章とシーン",
+    "ko": "장과 장면"
+  },
+  "native.library.gameplay": {
+    "chs": "任务与数值",
+    "cht": "任務與數值",
+    "ja": "任務と数値",
+    "ko": "임무와 능력치"
+  },
+  "native.library.panels": {
+    "chs": "游戏面板",
+    "cht": "遊戲面板",
+    "ja": "ゲームパネル",
+    "ko": "게임 패널"
+  },
+  "native.library.insert": {
+    "chs": "添加",
+    "cht": "新增",
+    "ja": "追加",
+    "ko": "추가"
+  },
+  "native.library.empty": {
+    "chs": "没有匹配的指令",
+    "cht": "沒有符合的指令",
+    "ja": "一致するコマンドがありません",
+    "ko": "일치하는 명령이 없습니다"
+  },
+  "native.palette.set": {
+    "chs": "设置 {name}",
+    "cht": "設定 {name}",
+    "ja": "{name} を設定",
+    "ko": "{name} 설정"
+  },
+  "native.palette.structured_required": {
+    "chs": "请先将原版章节转换为结构化步骤。",
+    "cht": "請先將原版章節轉換為結構化步驟。",
+    "ja": "原作の章を先に編集可能なステップに変換してください。",
+    "ko": "먼저 원작 장을 편집할 수 있는 단계로 변환하세요."
+  },
+  "native.palette.split": {
+    "chs": "拆分本章的原版指令",
+    "cht": "拆分本章的原版指令",
+    "ja": "この章の原作コマンドを分割",
+    "ko": "이 장의 원작 명령 분리"
+  },
+  "native.palette.split_status": {
+    "chs": "已拆分 {count} 个原版步骤",
+    "cht": "已拆分 {count} 個原版步驟",
+    "ja": "{count} 個の原作ステップを分割しました",
+    "ko": "원작 단계 {count}개를 분리했습니다"
+  },
+  "native.form.local_binding": {
+    "chs": "局部变量",
+    "cht": "區域變數",
+    "ja": "ローカル変数",
+    "ko": "지역 변수"
+  },
+  "native.form.expression_type": {
+    "chs": "值类型",
+    "cht": "值類型",
+    "ja": "値の種類",
+    "ko": "값 유형"
+  },
+  "native.value.text": {
+    "chs": "文字",
+    "cht": "文字",
+    "ja": "文字列",
+    "ko": "문자열"
+  },
+  "native.value.number": {
+    "chs": "数字",
+    "cht": "數字",
+    "ja": "数値",
+    "ko": "숫자"
+  },
+  "native.value.boolean": {
+    "chs": "开关",
+    "cht": "開關",
+    "ja": "オン／オフ",
+    "ko": "켜기/끄기"
+  },
+  "native.value.reference": {
+    "chs": "原版名称引用",
+    "cht": "原版名稱參照",
+    "ja": "原作名への参照",
+    "ko": "원작 이름 참조"
+  },
+  "native.value.object": {
+    "chs": "对象",
+    "cht": "物件",
+    "ja": "オブジェクト",
+    "ko": "객체"
+  },
+  "native.value.member": {
+    "chs": "属性名",
+    "cht": "屬性名稱",
+    "ja": "プロパティ名",
+    "ko": "속성 이름"
+  },
+  "native.value.index": {
+    "chs": "索引或键",
+    "cht": "索引或鍵",
+    "ja": "インデックスまたはキー",
+    "ko": "인덱스 또는 키"
+  },
+  "native.value.unary": {
+    "chs": "取反、负号或长度",
+    "cht": "反相、負號或長度",
+    "ja": "否定・負号・長さ",
+    "ko": "부정, 음수 부호 또는 길이"
+  },
+  "native.value.table": {
+    "chs": "列表或表格",
+    "cht": "清單或表格",
+    "ja": "リストまたはテーブル",
+    "ko": "목록 또는 테이블"
+  },
+  "native.value.comparison": {
+    "chs": "比较或运算",
+    "cht": "比較或運算",
+    "ja": "比較または演算",
+    "ko": "비교 또는 연산"
+  },
+  "native.value.query": {
+    "chs": "原版查询",
+    "cht": "原版查詢",
+    "ja": "原作の値を取得",
+    "ko": "원작 값 조회"
+  },
+  "native.form.add_entry": {
+    "chs": "添加条目",
+    "cht": "新增項目",
+    "ja": "要素を追加",
+    "ko": "항목 추가"
+  },
+  "native.form.add_field": {
+    "chs": "添加字段",
+    "cht": "新增欄位",
+    "ja": "フィールドを追加",
+    "ko": "필드 추가"
+  },
+  "native.form.remove_entry": {
+    "chs": "移除条目",
+    "cht": "移除項目",
+    "ja": "要素を削除",
+    "ko": "항목 제거"
   }
 }

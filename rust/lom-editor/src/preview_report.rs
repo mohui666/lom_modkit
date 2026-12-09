@@ -14,7 +14,9 @@ pub(crate) fn assessment(project: &Project, options: &Value, base: &Path) -> Res
             if matches!(
                 kind,
                 "raw" | "combat" | "battle" | "dice" | "panel" | "native_branch" | "use_item"
-            ) {
+            ) || kind == "native_action"
+                && node["operations"].as_array().is_some_and(|ops| !ops.is_empty())
+            {
                 game_only
                     .entry(kind.into())
                     .or_default()
