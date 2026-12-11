@@ -611,14 +611,26 @@ pub(crate) fn uses_combat_rounds(node: &Value) -> bool {
         && (node.get("round_limit").is_some() || !array(&node["round_dialogues"]).is_empty())
 }
 
+pub(crate) const COMBAT_DRAW_MIN_HOST: &str = "1.6.27";
+
+pub(crate) fn uses_combat_draw(story: &Value) -> bool {
+    array(&story["nodes"]).iter().any(|node| {
+        matches!(s(node, "type"), "combat" | "battle_result") && has(node, "draw")
+    })
+}
+
 pub(crate) fn combat_round_script(node: &Value) -> Result<Option<String>> {
     if !uses_combat_rounds(node) {
         return Ok(None);
     }
-    let payload = serde_json::to_string(&json!({
+    let mut payload = json!({
         "limit": node["round_limit"].as_i64().unwrap_or(0),
         "dialogues": array(&node["round_dialogues"]),
-    }))?;
+    });
+    if let Some(draw) = node.get("draw") {
+        payload["draw"] = draw.clone();
+    }
+    let payload = serde_json::to_string(&payload)?;
     ensure!(payload.len() <= 64 * 1024, "回合对白合计超过 64 KiB");
     Ok(Some(payload))
 }
@@ -635,6 +647,10 @@ pub(crate) fn uses_extended_combat(node: &Value) -> bool {
 
 fn combat(n: &Value, catalog: &Value) -> Result<()> {
     int_field(n, "round_limit", 1, i32::MAX as i64)?;
+    ensure!(
+        !has(n, "draw") || has(n, "round_limit"),
+        "僵持分支 draw 需要指定结束回合 round_limit"
+    );
     let limit = n["round_limit"].as_i64().unwrap_or(i32::MAX as i64);
     for (index, row) in array(&n["round_dialogues"]).iter().enumerate() {
         let label = format!("第 {} 条回合对白", index + 1);
@@ -1144,6 +1160,12 @@ fn mod_death_id(key: &str) -> bool {
 fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> Result<()> {
     if ntype == "render_priority" {
         crate::render_priority::validate(n)?;
+    }
+    if ntype == "battle_result" {
+        ensure!(
+            !has(n, "draw") || n["kind"] != "battle",
+            "战役结果类型不支持僵持分支 draw"
+        );
     }
     for (raw, _, category) in crate::content::gameplay_references(n) {
         ensure!(
@@ -1745,6 +1767,9 @@ fn targets(node: &Value) -> Vec<&str> {
     if ["combat", "battle", "battle_result"].contains(&kind) {
         result.extend([s(node, "win"), s(node, "lose")]);
     }
+    if matches!(kind, "combat" | "battle_result") && has(node, "draw") {
+        result.push(s(node, "draw"));
+    }
     if member("check_types", kind) || multiple {
         result.extend([s(node, "success"), s(node, "failure")]);
     }
@@ -2023,7 +2048,8 @@ fn story_inner(story: &Value, catalog: &Value, check_effect_names: bool) -> Resu
         for target in targets(node) {
             ensure!(
                 ids.contains(target),
-                "{label}: goto 指向不存在的节点 \"{target}\""
+                "{label}: {} 指向不存在的节点 \"{target}\"",
+                if node["draw"] == target { "字段 \"draw\" 的僵持分支" } else { "goto" }
             );
         }
         ensure!(

@@ -2649,6 +2649,13 @@ fn is_selector(kind: &str) -> bool {
         )
 }
 fn absent_label(node: &Value, key: &str, kind: &str) -> String {
+    if key == "draw" {
+        return crate::i18n::key(if node["type"] == "combat" {
+            "editor.combat.round_end_win"
+        } else {
+            "editor.combat.draw_unset"
+        });
+    }
     if node["type"] == "say" && key == "portrait" {
         return crate::i18n::key("editor.form.current_portrait");
     }
@@ -2755,6 +2762,9 @@ fn dim_target_buttons(ui: &mut Ui, node: &mut Value) -> bool {
 }
 
 fn field_visible(kind: &str, node: &Value, key: &str) -> bool {
+    if kind == "battle_result" && key == "draw" {
+        return node["kind"] != "battle" || node.get("draw").is_some();
+    }
     if kind == "choice" && key == "menu_title" {
         return lom_core::activity_menu::is_activity(node);
     }

@@ -60,6 +60,7 @@ pub fn edges(story: &Value) -> Vec<(String, String, String)> {
                 ("goto", "跳转"),
                 ("win", "胜利"),
                 ("lose", "失败"),
+                ("draw", "僵持"),
                 ("success", "条件成立"),
                 ("failure", "条件不成立"),
             ] {

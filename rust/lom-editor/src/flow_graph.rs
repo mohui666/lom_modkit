@@ -907,6 +907,7 @@ fn edge_label(label: &str, source: &Value, compact: bool) -> String {
                 "下一步" => "flow_graph.next",
                 "跳转" => "flow_graph.jump",
                 "胜利" => "flow_graph.win",
+                "僵持" => "flow_graph.draw",
                 "失败" => "flow_graph.failure",
                 "成功" => "flow_graph.success",
                 "条件成立" => {

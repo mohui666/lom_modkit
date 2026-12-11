@@ -396,6 +396,13 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         verify_delta_localization(entries, &stories)?;
     }
     ensure!(!stories.is_empty(), "包内没有 story/*.json");
+    if stories.values().any(validate::uses_combat_draw) {
+        let required = validate::COMBAT_DRAW_MIN_HOST;
+        ensure!(
+            !validate::host_below(manifest, "min_host_version", required)?,
+            "决斗僵持分支需要 Host {required}"
+        );
+    }
     if stories.values().any(crate::activity_menu::uses_feature) {
         ensure!(
             !validate::host_below(manifest, "min_host_version", crate::activity_menu::MIN_HOST)?,
@@ -1457,6 +1464,16 @@ fn pack_documents(
         .flatten()
     {
         ensure!(exists(&trigger["script"]), "自由模式触发指向不存在的章节");
+    }
+    if stories.values().any(validate::uses_combat_draw) {
+        let required = validate::COMBAT_DRAW_MIN_HOST;
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        validate::validate_manifest(&manifest)?;
     }
     if stories.values().any(crate::activity_menu::uses_feature) {
         let required = crate::activity_menu::MIN_HOST;

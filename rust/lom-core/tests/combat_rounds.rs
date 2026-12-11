@@ -1,4 +1,4 @@
-use lom_core::{codegen, localization, project::Project, validate};
+use lom_core::{analysis, codegen, editing, localization, project::Project, validate};
 use serde_json::json;
 
 #[test]
@@ -34,6 +34,58 @@ fn duel_round_dialogue_exports_with_localization_and_reopens() {
     story["nodes"][0]["round_limit"] = json!(2);
     let error = validate::validate_story(&story).unwrap_err();
     assert!(format!("{error:#}").contains("第 2 条回合对白晚于结束回合 2"));
+}
+
+#[test]
+fn duel_draw_round_exports_and_renames_an_independent_target() {
+    let story = json!({"story_schema":2,"id":"main","start":"duel","nodes":[
+        {"id":"duel","type":"combat","character":"artist1","win":"won","lose":"lost",
+         "round_limit":3,"draw":"result"},
+        {"id":"result","type":"battle_result","kind":"combat","win":"won","lose":"lost","draw":"tied"},
+        {"id":"won","type":"end"},{"id":"lost","type":"end"},{"id":"tied","type":"end"}
+    ]});
+    let lua = codegen::compile_story(&story, None, None, None).unwrap();
+    let payload = json!({"limit":3, "dialogues":[], "draw":"result"});
+    assert!(lua.contains(&codegen::lua_str(&payload.to_string())));
+    assert!(lua.contains("elseif gameplay_result == \"draw\" then return node_tied()"));
+    assert_eq!(analysis::successors(&story, 0), ["lost", "result", "won"]);
+    assert_eq!(analysis::successors(&story, 1), ["lost", "tied", "won"]);
+
+    let mut renamed = story.clone();
+    editing::retarget(&mut renamed, &[("tied".into(), "standoff".into())].into());
+    assert_eq!(renamed["nodes"][1]["draw"], "standoff");
+
+    let mut project = Project::new();
+    project.manifest["min_host_version"] = json!("1.6.14");
+    project.manifest["tested_host_version"] = json!("1.6.26");
+    project.stories.insert("main".into(), story.clone());
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("draw.lommod");
+    project.export(&path).unwrap();
+    let reopened = Project::open(&path).unwrap();
+    assert_eq!(reopened.manifest["min_host_version"], "1.6.27");
+    assert!(reopened.manifest.get("tested_host_version").is_none());
+    assert_eq!(reopened.stories, project.stories);
+
+    let mut invalid = story.clone();
+    invalid["nodes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("round_limit");
+    let error = validate::validate_story(&invalid).unwrap_err();
+    assert!(format!("{error:#}").contains("僵持分支 draw 需要指定结束回合"));
+    invalid = story.clone();
+    invalid["nodes"][0]["draw"] = json!("missing");
+    let error = validate::validate_story(&invalid).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("\"draw\" 的僵持分支") && message.contains("\"missing\""),
+        "{message}"
+    );
+    invalid = story;
+    invalid["nodes"][1]["kind"] = json!("battle");
+    let error = validate::validate_story(&invalid).unwrap_err();
+    assert!(format!("{error:#}").contains("战役结果类型不支持僵持分支 draw"));
 }
 
 #[test]

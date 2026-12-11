@@ -242,9 +242,9 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 决斗和战役节点的可选 `music` 使用原版曲目 ID（例如 `危險_002`），或本包中类型为音乐的 `user:` 音频。留空使用关卡音乐。选择曲目后由 Host 在进场时播放，战役开打后继续使用所选曲目。决斗胜利曲沿用原版。使用此字段导出的包要求 Host 1.6.8。
 
-决斗可选 `round_dialogues`，每条包含正整数 `round`、发言方 `speaker` 及 `text`。`speaker` 为 `player` 或 `enemy` 时由交战方发言。选择 `player_guest` 或 `enemy_guest` 时需填写 `character`（官方人物 ID 或本包 `user:` 角色），使用对应一侧的第三人对白框。对白在对应回合后按列表顺序播放，可用 `<节点 ID>.round_dialogues.<从 0 开始的序号>.text` 翻译。可选正整数 `round_limit`，双方存活至该回合并播完台词后走 `win`。若设了该字段，台词回合必须在结束回合以内。回合设置需要 Host 1.6.14，第三人对白需要 Host 1.6.16。
+决斗可选 `round_dialogues`，每条包含正整数 `round`、发言方 `speaker` 及 `text`。`speaker` 为 `player` 或 `enemy` 时由交战方发言。选择 `player_guest` 或 `enemy_guest` 时需填写 `character`（官方人物 ID 或本包 `user:` 角色），使用对应一侧的第三人对白框。对白在对应回合后按列表顺序播放，可用 `<节点 ID>.round_dialogues.<从 0 开始的序号>.text` 翻译。设置正整数 `round_limit` 后，台词回合必须在结束回合以内。双方完成该回合且仍存活时，播完该回合台词后跳到可选的同章 `draw` 目标。省略 `draw` 时走 `win`。回合设置需要 Host 1.6.14，第三人对白需要 Host 1.6.16，僵持分支需要 Host 1.6.27。
 
-| `battle_result` | `win`, `lose`；可选 `kind`("any"/"combat"/"battle"，默认 any) | 读取 Host 按完整包指纹和剧情 id 绑定的最后真实结果并分支。当前仅支持反编译确认的 win/lose；无结果、类型不符或伪造 draw/escape 都会 fail-closed。终止节点，不允许额外 goto |
+| `battle_result` | `win`, `lose`；可选 `kind`("any"/"combat"/"battle"，默认 any)，`any` 或 `combat` 可选 `draw` | 读取 Host 按完整包指纹和剧情 id 绑定的最后结果。决斗的限回合僵持使用 `draw`，需要 Host 1.6.27。无匹配结果或缺少对应目标时报错。终止节点，不允许额外 goto |
 | `reward` | `entries`(1~32)：`kind`=stat/affinity/talent/item/flag，`key`，非 flag 用 `amount`，item 另用 `category`=book/misc/special | 编译期展开为现有 `Player` / `Character` / `AddTalent` / `AddBook|Misc|Special` / `AddStory` 与 `modflags`，不发明奖励存档系统 |
 | `result_screen` | `title`（非空）、`entries`（同 reward）；可选 `text` | 先用原版 `mainui.DisplayMessageText` 显示作者填写的标题与说明，再按顺序执行 `reward` 的现有原子接口；这是作者友好的组合节点，不创建自定义结算 UI |
 | `custom_shop` | `items`(1~64)：`category`=book/misc/special、`item`(原版物品 id)、`count`(1~9999，默认1)，可选 `condition:{source,key,invert?}`；节点可选 `discount`(0/1，默认0) | Host 临时替换 `ShopDatabase` 三类库存并打开原版 `ShopPanel`，关闭或故障时恢复原库存。source=mod 读取本章 `modflags`，source=condition 调原版 `checkpointmanager.Condition`。discount=1 使用原版统一 50% 折扣；原版没有公开逐商品价格接口，`price` 字段会被拒绝 |

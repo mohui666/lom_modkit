@@ -2349,6 +2349,12 @@
           true
         ],
         [
+          "draw",
+          "僵持后",
+          "node_ref",
+          true
+        ],
+        [
           "round_dialogues",
           "回合对白",
           "combat_round_dialogues",
@@ -2831,6 +2837,12 @@
           "失败后",
           "node_ref",
           false
+        ],
+        [
+          "draw",
+          "僵持后",
+          "node_ref",
+          true
         ]
       ]
     },

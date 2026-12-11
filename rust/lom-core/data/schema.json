@@ -445,6 +445,7 @@
         "background": "str",
         "music": "str",
         "round_limit": "num",
+        "draw": "idstr",
         "round_dialogues": "list",
         "display_name": "str",
         "max_health": "num",
@@ -543,7 +544,8 @@
         "lose": "idstr"
       },
       "optional": {
-        "kind": "gameplay_kind"
+        "kind": "gameplay_kind",
+        "draw": "idstr"
       }
     },
     "reward": {

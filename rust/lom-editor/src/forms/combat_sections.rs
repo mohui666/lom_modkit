@@ -2,7 +2,7 @@
 use super::*;
 
 const GROUPS: [(&str, &[&str]); 6] = [
-    ("editor.combat.round_settings", &["round_limit", "round_dialogues"]),
+    ("editor.combat.round_settings", &["round_limit", "draw", "round_dialogues"]),
     (
         "usability.combat.opponent",
         &[
@@ -102,6 +102,9 @@ pub(super) fn show(
         match field[0].as_str() {
             Some("round_limit") => return round_limit(ui, node),
             Some("round_dialogues") => return round_dialogues(catalog, ui, node),
+            Some("draw") if node.get("round_limit").is_none() && node.get("draw").is_none() => {
+                return false;
+            }
             _ => {}
         }
         catalog.field(
@@ -184,9 +187,13 @@ fn round_limit(ui: &mut Ui, node: &mut Value) -> bool {
     if changed {
         if enabled {
             node["round_limit"] = json!(limit);
-        } else {
-            node.as_object_mut().unwrap().remove("round_limit");
+        } else if let Some(fields) = node.as_object_mut() {
+            fields.remove("round_limit");
+            fields.remove("draw");
         }
+    }
+    if enabled {
+        ui.small(key("editor.combat.round_end_hint"));
     }
     changed
 }

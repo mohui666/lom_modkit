@@ -5,7 +5,7 @@ using Mortal.Core;
 
 namespace MortalModHost
 {
-    /// <summary>只观察原版 CombatManager 的真实 bool 结果，不推测 draw/escape。</summary>
+    /// <summary>从原版 CombatManager.GameOver 记录真实胜负。限回合僵持由回合补丁记录。</summary>
     [HarmonyPatch(typeof(CombatManager), "GameOver", new System.Type[] { typeof(bool) })]
     internal static class CombatResultPatch
     {
@@ -33,7 +33,7 @@ namespace MortalModHost
     /// <summary>
     /// CombatManager.GameOver 是 iterator 工厂，且原版还有可能直接调用场景出口。
     /// 因此在真正的 SceneController.LoadNextScene 边界再次以双方死亡状态确认结果。
-    /// 没有任何一方死亡却离开 Combat 属于异常生命周期，必须阻止重跑同一 Story。
+    /// 已记录的结果可直接离场。待结算且双方存活时阻止无结果离场。
     /// </summary>
     [HarmonyPatch(typeof(SceneController), "LoadNextScene")]
     internal static class CombatNextSceneGuardPatch

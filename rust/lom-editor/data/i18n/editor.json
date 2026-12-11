@@ -1930,7 +1930,19 @@
     "chs": "回合对白与结束", "cht": "回合對白與結束", "en": "Round dialogue and ending", "ja": "回合の台詞と決着", "ko": "라운드 대사와 종료"
   },
   "editor.combat.round_limit": {
-    "chs": "指定回合结束后走胜利分支", "cht": "指定回合結束後走勝利分支", "en": "Win after round", "ja": "指定回合の終了後に勝利", "ko": "지정 라운드가 끝나면 승리"
+    "chs": "打满指定回合后结束", "cht": "打滿指定回合後結束", "en": "End after a set number of rounds", "ja": "指定ターン数で終了", "ko": "지정 라운드가 끝나면 종료"
+  },
+  "editor.combat.round_end_hint": {
+    "chs": "双方仍存活时，播完该回合对白后跳转。", "cht": "雙方仍存活時，播完該回合對白後跳轉。", "en": "If both fighters survive, continue after the final round dialogue.", "ja": "双方が生存している場合は、最終ターンの台詞の後に移動します。", "ko": "양쪽이 살아 있으면 마지막 라운드 대사 후에 이동합니다."
+  },
+  "editor.combat.round_end_win": {
+    "chs": "走胜利分支", "cht": "走勝利分支", "en": "Use the victory branch", "ja": "勝利分岐に進む", "ko": "승리 분기로 이동"
+  },
+  "editor.combat.draw_unset": {
+    "chs": "未设置", "cht": "未設定", "en": "Unset", "ja": "未設定", "ko": "설정 안 함"
+  },
+  "field.draw": {
+    "chs": "僵持后", "cht": "僵持後", "en": "After a draw", "ja": "引き分け後", "ko": "무승부 후"
   },
   "editor.combat.round_dialogue_hint": {
     "chs": "每条对白在对应回合结算后播放。同回合按列表顺序播放。",
