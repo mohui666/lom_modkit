@@ -24,8 +24,13 @@ namespace MortalModHost
             }
         }
 
-        private CombatRoundScript(int limit) { _limit = limit; }
+        private CombatRoundScript(int limit, string drawTarget)
+        {
+            _limit = limit;
+            DrawTarget = drawTarget;
+        }
 
+        internal string DrawTarget { get; }
         internal bool EndsAfter(int round) { return _limit > 0 && round >= _limit; }
 
         internal IReadOnlyList<Line> DialogueAfter(int round)
@@ -43,7 +48,15 @@ namespace MortalModHost
             if (config == null || !(config.TryGetValue("dialogues", out object raw)
                 && raw is List<object> dialogue))
                 throw new FormatException("决斗回合配置需要对白列表");
-            var result = new CombatRoundScript(ReadRound(config, "limit", 0));
+            int limit = ReadRound(config, "limit", 0);
+            string drawTarget = null;
+            if (config.TryGetValue("draw", out object rawDraw))
+            {
+                drawTarget = rawDraw as string;
+                if (limit == 0 || string.IsNullOrWhiteSpace(drawTarget))
+                    throw new FormatException("决斗僵持分支需要结束回合和有效的目标节点");
+            }
+            var result = new CombatRoundScript(limit, drawTarget);
             foreach (object entry in dialogue)
             {
                 var row = entry as Dictionary<string, object>;

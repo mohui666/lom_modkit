@@ -475,7 +475,7 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 
 ## 明确不支持
 
-- `draw` / `escape`：Combat 没有对应结果，Battle 虽有 `Timeout` 枚举但当前关卡逻辑按双方人数转成 FriendWin/EnemyWin。
+- 原版 Combat 的 `GameOver(bool)` 只提供胜负。Host 的限回合僵持使用自身的 `draw` 结果。Battle 的 `Timeout` 按当前关卡逻辑转成 FriendWin/EnemyWin。
 - 动态创建 Battle 地图、NPC Prefab、模型、AI、武学动画或战斗机制。
 - 把 `mission` 当 Mod Quest：它直接写 `MissionManagerData`，会污染原版任务命名空间。
 - 把包哈希、水印或作者自报字段当官方认证。
@@ -568,6 +568,8 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 旧版在 `Mortal.Combat.CombatManager.StartAction(CombatActionResult)` 协程内完成死亡判定和回合结束效果，再调用 `CombatRound.NextRound()` 和 `StartRound()`。Host 在递增前读取 `CurrentRounds`，使用 `CombatActionController.Say(string)` 播放该回合的对白。该入口调用原版 `CombatDialogUI.Say`、`WaitNextInput()` 和 `Hide()`。双方存活且到达设定的结束回合时走 `GameOver(true)`。初始化回合、普通胜负和未配置回合对白的决斗沿用原版入口。
 
 Steam Build 27203622 的 `CombatManager.StartAction(CombatActionResult)` 和 `IdleRound()` 都调用 `ResolveRoundEnd(int, float)`。本机该协程的 `MoveNext` 在死亡分支和回合结束效果之后，依次读取 `_round`、调用 `CombatRound.NextRound()`、调用 `CombatManager.StartRound()`。Host 按这段 IL 选择一个回合结束协程。新版使用 `ResolveRoundEnd`，旧版回退到包含同一序列的 `StartAction`。
+
+Steam Build 27232455 复核了上述回合结算序列。`CombatEventConditionRound.Check(CombatManager)` 以 `CurrentRounds` 判定条件，关卡事件的 `CombatEventActionLoadScene.Action(CombatManager)` 可直接调用 `LoadNextScene()` 或 `LoadNewScene(string)`。本机多个原版决斗事件将回合数条件与直接转场动作配对。`GameOver(bool)` 的 `WinResult` 和 `LoseResult` 各只有一组，`ApplyConditionResult()` 另外应用条件旗标。作品配置 `draw` 后，Host 在双方存活且限回合对白结束时先记录僵持、还原本场主角数值，再调用原版 `CombatManager.LoadNextScene()`。
 ## 议题面板
 
 安装游戏的 `Fungus.MenuDialog.AddOption` 与 `Mortal.Core.CustomMenuDialog.AddOption/UpdateOptions` 管理选项和回调。`BreakOptionButton.UpdateContent` 读取四段议题值，并按行动次数、个人贡献度决定能否选择。Host 通过原版 `choose` 等待选择，保留原版分支编号。自定义议题选中后使用 `PlayerStatManagerData.Stats.Add` 扣点。

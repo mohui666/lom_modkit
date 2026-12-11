@@ -1740,6 +1740,8 @@ namespace MortalModHost
                 "Combat 技能表必须原样保存在有所有者的会话中");
             Assert(GameplaySession.ConsumeResume(package, "main") == "",
                 "原版战斗尚未回报结果时不得提前续接");
+            Assert(!GameplaySession.RecordResult("combat", "draw"),
+                "未配置僵持分支的旧决斗不能记录 draw");
             Assert(GameplaySession.RecordResult("combat", "win"), "应接受原版 Combat win");
             Assert(GameplaySession.LastKind == "combat" && GameplaySession.LastResult == "win"
                     && GameplaySession.HasRecordedResult,
@@ -1792,6 +1794,7 @@ namespace MortalModHost
                     && friendPeople == 3,
                 "Battle 三方配置必须绑定 battle 会话");
             Assert(!GameplaySession.RecordResult("combat", "win")
+                    && !GameplaySession.RecordResult("battle", "draw")
                     && GameplaySession.RecordResult("battle", "lose"),
                 "battle 结果只能由匹配类型记录");
             Assert(GameplaySession.ConsumeResume(package, "main") == "enemy",
@@ -1961,7 +1964,7 @@ namespace MortalModHost
             GameplayCheckpointStore.Initialize(root);
             GameplaySession.Prepare(updatedPackage, "combat", "main", "fight1", "win", "lose");
             GameplaySession.Configure("combat", "character=brother4;background=night", roundScript:
-                "{\"limit\":3,\"dialogues\":[{\"round\":2,\"speaker\":\"player\",\"text\":\"山;路=远\"},"
+                "{\"limit\":3,\"draw\":\"stalemate\",\"dialogues\":[{\"round\":2,\"speaker\":\"player\",\"text\":\"山;路=远\"},"
                 + "{\"round\":2,\"speaker\":\"enemy\",\"text\":\"那就到此。\"}]}");
             GameplaySession.BindCombatCharacter("叶云舟", "combat/brother4/normal");
             CustomImageRuntime.ActiveBackgroundReference = "user:state_mod.courtyard";
@@ -1984,10 +1987,23 @@ namespace MortalModHost
             var lines = rounds.DialogueAfter(2);
             Assert(lines.Count == 2 && lines[0].Speaker == "player" && lines[0].Text == "山;路=远"
                     && lines[1].Speaker == "enemy" && rounds.DialogueAfter(1).Count == 0
-                    && !rounds.EndsAfter(2) && rounds.EndsAfter(3),
+                    && !rounds.EndsAfter(2) && rounds.EndsAfter(3) && rounds.DrawTarget == "stalemate",
                 "回合对白及结束回合必须按原顺序随决斗存档恢复");
+            Assert(GameplaySession.RecordResult("combat", "draw")
+                    && !GameplaySession.RecordResult("combat", "win"),
+                "已记录的僵持结果须优先保留");
+            GameplayCheckpointStore.Save(updatedPackage, autoSlot, secondSlot);
             GameplaySession.Reset();
             Assert(GameplaySession.CombatRounds == null, "下一场决斗不应沿用回合配置");
+            Assert(GameplayCheckpointStore.TryLoad(updatedPackage, autoSlot, out loaded)
+                    && loaded.Result == "draw",
+                "转场前保存的僵持结果必须能恢复");
+            GameplaySession.RestoreCheckpoint(updatedPackage, loaded);
+            Assert(GameplaySession.ConsumeResume(updatedPackage, "main") == "stalemate"
+                    && GameplaySession.ConsumeResume(updatedPackage, "main") == ""
+                    && GameplaySession.ReadLastResult(updatedPackage, "main", "combat") == "draw",
+                "僵持分支只续接一次，战斗结果节点仍能读取 draw");
+            GameplaySession.Reset();
             GameplayCheckpointStore.Clear(updatedPackage, autoSlot);
         }
 

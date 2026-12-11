@@ -1717,6 +1717,7 @@
           "background": "combat:back_combat_backmountain_1",
           "music": "user:showcase.lantern_theme",
           "round_limit": 3,
+          "draw": "draw_reaction",
           "round_dialogues": [
             {"round": 1, "speaker": "enemy", "text": "这一招算热身，再试两回合。"},
             {"round": 1, "speaker": "player_guest", "character": "brother1", "text": "我在旁边看着，你们只管出招。"},
@@ -1796,11 +1797,20 @@
           }
         },
         {
+          "id": "draw_reaction",
+          "type": "say",
+          "text": "三回合已过，两人各自收招。",
+          "portrait": "normal",
+          "mode": "narrative",
+          "goto": "battle_result1"
+        },
+        {
           "id": "battle_result1",
           "type": "battle_result",
           "kind": "combat",
           "win": "say1",
-          "lose": "say2"
+          "lose": "say2",
+          "draw": "say_draw"
         },
         {
           "id": "say1",
@@ -1819,10 +1829,18 @@
           "goto": "result_screen1"
         },
         {
+          "id": "say_draw",
+          "type": "say",
+          "text": "Combat 结果：draw。",
+          "portrait": "normal",
+          "mode": "narrative",
+          "goto": "result_screen1"
+        },
+        {
           "id": "result_screen1",
           "type": "result_screen",
           "title": "Combat 验收结束",
-          "text": "胜负结果已由 Host 验证并返回 Story。",
+          "text": "决斗结果已由 Host 验证并返回 Story。",
           "entries": [
             {
               "kind": "stat",

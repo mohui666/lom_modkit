@@ -2,11 +2,11 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.6.26 · Windows x64 · 只需一个 exe**
+**当前版本 1.6.27 · Windows x64 · 只需一个 exe**
 
-原版整章支持差量导出。作品包保存新增和修改的步骤，玩家的游戏提供未改的原版内容。编辑器可选用 39 首原版音乐。
+一对一决斗支持指定僵持去向。原版整章可以差量导出，作品包保存新增和修改的步骤，玩家的游戏提供未改的原版内容。编辑器可选用 39 首原版音乐。
 
-[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.26/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.6.26/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.26) · [全部文档](docs/README.md)
+[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.27/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.6.27/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.27) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -19,7 +19,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「重新配置游戏环境」同步 Host 1.6.26，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「重新配置游戏环境」同步 Host 1.6.27，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
@@ -32,7 +32,7 @@
 | 设置事件和任务 | [事件与任务](docs/chs/events_and_tasks.md) |
 | 新建或修改休憩议题、替换背景和人物 | [议题面板](docs/chs/software_usage.md#议题面板) |
 | 在游戏内查原版对白、事件、死亡 CG 和跳转测试 | [F8 MOD 工坊](docs/chs/software_usage.md#游戏内-mod-工坊与开发工具) |
-| 使用后山等原版决斗背景 | [查找背景](docs/chs/software_usage.md#查找官方背景) |
+| 设置决斗背景、回合对白和僵持分支 | [决斗设置](docs/chs/software_usage.md#决斗combat) |
 | 查看完整步骤示例 | [全节点样例](samples/showcase3/README.md) |
 | 查询功能和限制 | [当前能力](docs/chs/current_capabilities.md) |
 

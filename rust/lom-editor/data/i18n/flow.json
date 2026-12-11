@@ -59,6 +59,13 @@
     "ja": "勝利",
     "ko": "승리"
   },
+  "flow_graph.draw": {
+    "chs": "僵持",
+    "cht": "僵持",
+    "en": "Draw",
+    "ja": "引き分け",
+    "ko": "무승부"
+  },
   "flow_graph.failure": {
     "chs": "失败",
     "cht": "失敗",

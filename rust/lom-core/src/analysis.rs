@@ -109,6 +109,7 @@ pub fn successors(story: &Value, index: usize) -> Vec<String> {
         "combat" | "battle" | "battle_result" => {
             add(&node["win"]);
             add(&node["lose"]);
+            add(&node["draw"]);
         }
         kind if checks(kind) => {
             add(&node["success"]);

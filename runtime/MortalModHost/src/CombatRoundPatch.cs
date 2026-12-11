@@ -6,6 +6,7 @@ using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using Mortal.Combat;
+using UnityEngine;
 using UnityEngine.UI;
 
 namespace MortalModHost
@@ -90,12 +91,12 @@ namespace MortalModHost
             var enemy = manager.GetActionController(CombatCharacterType.敵方);
             if (player.IsDead || enemy.IsDead)
                 return Advance(manager);
-            return Play(manager, player, enemy, lines, ends);
+            return Play(manager, player, enemy, script, lines, ends);
         }
 
         private static IEnumerator Play(CombatManager manager,
             CombatActionController player, CombatActionController enemy,
-            IReadOnlyList<CombatRoundScript.Line> lines, bool ends)
+            CombatRoundScript script, IReadOnlyList<CombatRoundScript.Line> lines, bool ends)
         {
             foreach (CombatRoundScript.Line line in lines)
             {
@@ -112,7 +113,19 @@ namespace MortalModHost
                         break;
                 }
             }
-            yield return ends ? manager.GameOver(true) : Advance(manager);
+            if (GameplaySession.CombatRounds != script || GameplaySession.HasRecordedResult)
+                yield break;
+            if (!ends || player.IsDead || enemy.IsDead)
+                yield return Advance(manager);
+            else if (script.DrawTarget == null)
+                yield return manager.GameOver(true);
+            else if (GameplaySession.RecordResult("combat", "draw"))
+            {
+                CombatPlayerStatSession.Restore();
+                Time.timeScale = 1f;
+                LuaManagerPatch.Log?.LogInfo("Combat 僵持结算，已打满 " + manager.CurrentRounds + " 回合");
+                yield return manager.LoadNextScene();
+            }
         }
 
         private static IEnumerator SayAsOpponent(CombatActionController enemy, string text)

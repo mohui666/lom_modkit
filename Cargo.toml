@@ -4,7 +4,7 @@ exclude = ["vendor/egui-winit"]
 resolver = "2"
 
 [workspace.package]
-version = "1.6.26"
+version = "1.6.27"
 edition = "2021"
 license = "MIT"
 

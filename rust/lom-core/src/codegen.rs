@@ -1676,8 +1676,13 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                     "\telseif gameplay_result == \"lose\" then return node_{}()",
                     s(node, "lose")
                 ),
-                "\telse error(\"没有可供 battle_result 消费的已验证战斗结果\") end".into(),
             ]);
+            if let Some(target) = node["draw"].as_str() {
+                out.push(format!(
+                    "\telseif gameplay_result == \"draw\" then return node_{target}()"
+                ));
+            }
+            out.push("\telse error(\"没有可供 battle_result 消费的已验证战斗结果\") end".into());
         }
         "reward" => out = reward(arr(node, "entries"), node["show_message"].as_bool()),
         "result_screen" => {

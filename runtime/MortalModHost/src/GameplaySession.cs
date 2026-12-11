@@ -217,6 +217,8 @@ namespace MortalModHost
                 if (!PendingCombat)
                     throw new ArgumentException("只有一对一决斗支持回合对白和结束回合");
                 rounds = CombatRoundScript.Parse(roundScript);
+                if (rounds.DrawTarget != null)
+                    RequireSegment("draw", rounds.DrawTarget);
             }
             ClearConfig();
             if (encoded.Length == 0 && rounds == null) return;
@@ -288,7 +290,8 @@ namespace MortalModHost
             if (!HasPending || !string.Equals(_kind, kind, StringComparison.Ordinal))
                 return false;
             if (!string.Equals(result, "win", StringComparison.Ordinal)
-                && !string.Equals(result, "lose", StringComparison.Ordinal))
+                && !string.Equals(result, "lose", StringComparison.Ordinal)
+                && !(result == "draw" && PendingCombat && CombatRounds?.DrawTarget != null))
                 return false;
             if (_result.Length > 0)
                 return string.Equals(_result, result, StringComparison.Ordinal);
@@ -329,6 +332,7 @@ namespace MortalModHost
                 || !string.Equals(_story, story, StringComparison.Ordinal))
                 throw new InvalidOperationException("Gameplay 结果所有者或剧情不匹配，拒绝消费");
             if (_result.Length == 0) return "";
+            if (_result == "draw") return CombatRounds.DrawTarget;
             return string.Equals(_result, "win", StringComparison.Ordinal)
                 ? _winTarget : _loseTarget;
         }

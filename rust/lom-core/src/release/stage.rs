@@ -195,7 +195,7 @@ pub fn ensure_stage(story: &mut Value, node_id: &str) -> Option<Value> {
             continue;
         }
         // Includes every native control-flow edge, preserving target self-loops.
-        for key in ["goto", "win", "lose", "success", "failure"] {
+        for key in ["goto", "win", "lose", "draw", "success", "failure"] {
             if node[key] == node_id {
                 node[key] = json!(id);
             }
