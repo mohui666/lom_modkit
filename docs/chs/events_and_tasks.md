@@ -159,7 +159,7 @@ UI 测试保留原事件条件、概率与优先级，不会强制命中。默�
 
 1. 在「剧情安排」找到「支线事件日历」。先查看同一入口、同一旬的其他事件和任务时限。展开条件摘要，点「同时满足」「满足任一」或「不满足」中的目标条件，核对它属于哪一组。
 2. 对能明确表示日期的条件，把事件拖到目标旬。比较新旧日期和可能竞争的事件，确认后再保存。复杂条件直接在表单调整。
-3. 打开「测试事件触发」。先用「直接测入口」核对日期、当前值与门槛，再用「从前置章连续播放」核对实际来路。隔离测试中的临时数值只作用于这次测试。
+3. 打开「测试事件触发」，核对日期、当前值与门槛。只有「进入原版剧情时」的事件能切换「直接测入口」与「从前置章连续播放」。地点事件还要实际点击对应地点。隔离测试中的临时数值只作用于这次测试。
 4. 查看本期是否已经判定、是否抽中、是否有更高优先级的事件先进入。「未观测」表示这次没有走到对应检查。先从实际入口重测，再决定是否改条件。
 
 ![支线事件日历按旬列出同一天可能出现的事件](../assets/releases/v1.7.0/event.png)
@@ -168,11 +168,45 @@ UI 测试保留原事件条件、概率与优先级，不会强制命中。默�
 
 ### 播放原版前置再测试事件
 
-需要检查“原版 → MOD → 原版”的连续衔接时，使用 CLI `playtest-event`，SDK 对应 `cli.playtest_event(project, event_id, game, **options)`。对 `story_entry` 默认采用 `entry_mode="predecessor"`，实际播放 `source_script` 指定的原版前置章；省略时使用该事件的 `from`，两者都没有则要求明确起点。默认同时运行原版事件，仍按实际条件、概率、优先级和玩家选项推进，不强行跳到 `target`。
+在「剧情安排」选中触发方式为「进入原版剧情时」的事件（`story_entry`），打开「测试事件触发」。用同一组日期和条件值，分别检查两个问题。
 
-测试状态只建立指定的日期和数值，不重建更早的完整存档历史；前置章随后修改的时间和旗标沿用真实结果。显式选择 `entry_mode="boundary"` 才直接测试入口边界，不能同时指定 `source_script`。普通单章 `preview`、`render-preview` 和 F5 都不执行这段原版前置。
+| 想检查什么 | 编辑器操作 | CLI 请求中的 JSON 字段 |
+| --- | --- | --- |
+| 已经走到这个入口时，事件能否触发 | 选「直接测入口」，核对日期与数值 | `"entry_mode": "boundary"`，省略 `source_script` |
+| 从前一章出发，能否按预想路线进入事件 | 选「从前置章连续播放」，核对「原版前置章节编号」。这里填实际出发的章节 | `"entry_mode": "predecessor"`，用 `source_script` 指定前置章，省略时取事件的 `from` |
 
-离线 `prepare-event-playtest`／`cli.prepare_event_playtest(project, event_id, output, **options)` 只生成隔离测试包，不启动游戏，也不表示前置章已经执行。真实试玩返回 `request_id`，可用 `playtest-status` 区分请求发送、前置章进入、事件实际进入、未触发或失败；这些状态仍不等于人工确认画面衔接正确。请求、可设置的日期／数值及状态字段见 [CLI 参数](cli_parameters.md#原版前置章节与事件衔接试玩)。
+在编辑器里初次打开这个事件的测试面板，默认选中「直接测入口」。需要把原版事件一起纳入调度时，勾选「同时运行原版事件」，再点「用此状态进游戏测试」。如果前置剧情包含选项，按照玩家实际会走的路线选择。测试不会强行跳到目标章。
+
+CLI `playtest-event` 和 SDK `cli.playtest_event(project, event_id, game, **options)` 对 `story_entry` 默认从原版前置章播放，并同时运行原版事件。缺少 `source_script` 和 `from` 时需指定起点。对比编辑器与脚本的结果时，请先核对入口模式、前置章节和「同时运行原版事件」（`include_official_events`）是否一致。
+
+测试只设置指定的日期和数值，无法还原完整的存档历史。前置章随后修改的时间和旗标沿用实际结果。普通单章 `preview`、`render-preview` 和 `F5` 都不会先播放前置章。
+
+#### 用铁拳门样例核对起点
+
+打开[原版附加剧情样例](../../samples/event-addon/)，选中「二年三月起拜访铁拳门」。把测试日期设为第 2 年 3 月上旬。第一次选「直接测入口」，第二次选「从前置章连续播放」，把「原版前置章节编号」设为 `section_01_free_start_02`。两次都勾选「同时运行原版事件」。第二次要从崆峒地图进入铁拳巷，核对附加剧情是否在原版铁拳门章节 `section_01_free_03` 之前播放。
+
+想在启动游戏之前检查脚本参数，可以把完整的 `event-addon` 目录和 `lom-editor.exe` 放在同一目录。在旁边新建 `visit.json`，用 UTF-8 保存以下内容。
+
+```json
+{
+  "project": "event-addon",
+  "event_id": "iron_fist_visit",
+  "year": 2,
+  "month": 3,
+  "stage": 1,
+  "output": "visit.lommod"
+}
+```
+
+在这个目录打开 PowerShell，运行下面的命令。
+
+```powershell
+.\lom-editor.exe --cli prepare-event-playtest .\visit.json --json
+```
+
+返回结果的 `event_context` 中，`entry_mode` 应为 `predecessor`，`source_script` 应为 `section_01_free_start_02`，`include_official_events` 应为 `true`。若要对照第一次测试，在请求中加上 `"entry_mode": "boundary"` 和 `"include_official_events": true`，把输出文件名改成 `entry.lommod` 再运行。此时 `source_script` 为 `null`，事件本身的来源限制 `from` 仍然保留。
+
+离线命令 `prepare-event-playtest` 和 SDK 的 `cli.prepare_event_playtest(project, event_id, output, **options)` 只生成隔离测试包。要观察实际衔接，请在编辑器中试玩或使用 [CLI 真实试玩](cli_parameters.md#原版前置章节与事件衔接试玩)。用返回的 `request_id` 查询 `playtest-status`，区分前置章已进入、目标事件已进入、未触发或运行失败。画面是否连续还要在游戏里查看。
 
 ## 编辑器弹窗
 
