@@ -17,6 +17,15 @@ pub const EFFECT_CONTROL_FIELDS: &[&str] = &[
     "tag",
 ];
 
+/// Directed ShowMap calls observed in the installed Story scripts, Build 27232455.
+pub fn march_routes() -> &'static [[String; 2]] {
+    static ROUTES: OnceLock<Vec<[String; 2]>> = OnceLock::new();
+    ROUTES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../data/ref/march_routes.json"))
+            .unwrap_or_default()
+    })
+}
+
 pub fn node_schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     SCHEMA.get_or_init(|| {
@@ -611,6 +620,31 @@ pub(crate) fn uses_combat_rounds(node: &Value) -> bool {
         && (node.get("round_limit").is_some() || !array(&node["round_dialogues"]).is_empty())
 }
 
+pub(crate) const AUTHORING_MIN_HOST: &str = "1.7.0";
+const COMBAT_LAYOUT: &[&str] = &[
+    "enemy_width",
+    "enemy_height",
+    "enemy_scale",
+    "enemy_x",
+    "enemy_y",
+    "background_width",
+    "background_height",
+    "background_x",
+    "background_y",
+];
+
+pub(crate) fn needs_authoring_host(story: &Value) -> bool {
+    array(&story["nodes"])
+        .iter()
+        .any(|node| match s(node, "type") {
+            "combat" => COMBAT_LAYOUT.iter().any(|field| has(node, field)),
+            "dice" => has(node, "modifiers"),
+            "choice" => array(&node["options"]).iter().any(|o| has(o, "remember")),
+            "say" => has(node, "address") || has(node, "cues"),
+            _ => false,
+        })
+}
+
 pub(crate) const COMBAT_DRAW_MIN_HOST: &str = "1.6.27";
 
 pub(crate) fn uses_combat_draw(story: &Value) -> bool {
@@ -646,6 +680,20 @@ pub(crate) fn uses_extended_combat(node: &Value) -> bool {
 }
 
 fn combat(n: &Value, catalog: &Value) -> Result<()> {
+    for &field in COMBAT_LAYOUT {
+        if !has(n, field) {
+            continue;
+        }
+        ensure!(
+            !field.starts_with("enemy_") || user(&n["character"]),
+            "{field} 仅适用于自定义对手，请重置人物布局或选择自定义人物"
+        );
+        if field.ends_with("_x") || field.ends_with("_y") {
+            int_field(n, field, -200, 200)?;
+        } else {
+            int_field(n, field, 10, 400)?;
+        }
+    }
     int_field(n, "round_limit", 1, i32::MAX as i64)?;
     ensure!(
         !has(n, "draw") || has(n, "round_limit"),
@@ -980,7 +1028,95 @@ fn custom_shop(n: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn dice_modifiers(n: &Value, catalog: &Value) -> Result<()> {
+    let Some(rows) = n.get("modifiers") else {
+        return Ok(());
+    };
+    let rows = rows.as_array().context("加减明细 modifiers 必须是列表")?;
+    ensure!(
+        !has(n, "check"),
+        "旧检查点不能添加明细，请先改用直接参数检定"
+    );
+    ensure!(
+        rows.len() <= crate::dice::MAX_ROWS,
+        "骰子最多配置 8 项加减值"
+    );
+    for (i, row) in rows.iter().enumerate() {
+        let label = format!("第 {} 项骰子加减值", i + 1);
+        ensure!(
+            nonblank(&row["name"]) && s(row, "name").encode_utf16().count() <= 24,
+            "{label}：请填写 1~24 字的名称"
+        );
+        ensure!(
+            !has(row, "status")
+                || row["status"].is_string() && s(row, "status").encode_utf16().count() <= 32,
+            "{label}：说明最长 32 字"
+        );
+        ensure!(
+            int_range(&row["value"], -9999, 9999),
+            "{label}：加减值必须为 -9999~9999 的整数"
+        );
+        let source = s(row, "source");
+        if source == "fixed" {
+            allowed(row, &["source", "value", "name", "status"], &label)?;
+            continue;
+        }
+        allowed(
+            row,
+            &[
+                "source",
+                "key",
+                "op",
+                "threshold",
+                "value",
+                "name",
+                "status",
+            ],
+            &label,
+        )?;
+        ensure!(
+            matches!(s(row, "op"), ">=" | ">" | "<=" | "<" | "==" | "~="),
+            "{label}：请选择比较条件"
+        );
+        ensure!(
+            int_range(&row["threshold"], i32::MIN as i64, i32::MAX as i64),
+            "{label}：条件门槛必须是整数"
+        );
+        let id = s(row, "key");
+        let valid = match source {
+            "stat" => array(&catalog["stats"])
+                .iter()
+                .any(|entry| entry["id"] == id),
+            "talent" | "affinity" if user(&row["key"]) => {
+                user_ref(&row["key"], &label)?;
+                true
+            }
+            "talent" => array(&catalog["talents"])
+                .iter()
+                .any(|entry| entry["id"] == id),
+            "affinity" => id
+                .strip_prefix(crate::content::STORY_AFFINITY_PREFIX)
+                .map_or_else(
+                    || {
+                        array(&catalog["affinity_characters"])
+                            .iter()
+                            .any(|entry| entry == id || entry["id"] == id)
+                    },
+                    |actor| {
+                        array(&catalog["characters"])
+                            .iter()
+                            .any(|entry| entry["id"] == actor)
+                    },
+                ),
+            _ => anyhow::bail!("{label}：来源必须为 fixed、stat、talent 或 affinity"),
+        };
+        ensure!(valid, "{label}：找不到 {source} 的对象“{id}”，请重新选择");
+    }
+    Ok(())
+}
+
 fn dice(n: &Value, catalog: &Value) -> Result<()> {
+    dice_modifiers(n, catalog)?;
     let legacy = has(n, "check") || has(n, "options");
     let direct = has(n, "max") || has(n, "header") || has(n, "bands");
     ensure!(legacy!=direct,"必须使用直接参数 max/header/bands；旧 check/options 只作为导入兼容格式，不能与直接参数混用");
@@ -1024,7 +1160,7 @@ fn dice(n: &Value, catalog: &Value) -> Result<()> {
         (2..=4).contains(&bands.len()),
         "bands 必须有 2~4 个结果分段"
     );
-    let bonus = n["bonus"].as_i64().unwrap_or(0);
+    let (bonus, highest_bonus) = crate::dice::range(n);
     let maximum = n["max"].as_i64().unwrap();
     let mut previous = None;
     for (index, band) in bands.iter().enumerate() {
@@ -1043,9 +1179,9 @@ fn dice(n: &Value, catalog: &Value) -> Result<()> {
                 .as_i64()
                 .with_context(|| format!("{label}: upper 必须是整数"))?;
             ensure!(
-                upper >= bonus && upper < maximum + bonus,
+                upper >= bonus && upper < maximum + highest_bonus,
                 "{label}: upper 必须在可投出的总点数 {bonus}~{} 之间，且要给后一档留出点数",
-                maximum + bonus
+                maximum + highest_bonus
             );
             if let Some(old) = previous {
                 ensure!(upper > old, "{label}: upper 必须严格递增");
@@ -1396,6 +1532,14 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
         }
         "say" => {
             ensure!(nonblank(&n["text"]), "必填字段 \"text\" 不能为空或仅含空白");
+            crate::address::validate(n, catalog)?;
+            crate::cues::validate(n,catalog)?;
+            for (i,row) in array(&n["cues"]).iter().enumerate(){
+                let kind=s(row,"type");
+                if kind!="pause"{
+                    extra(row,kind,catalog,check_effect_names).with_context(||format!("第 {} 个演出点",i+1))?;
+                }
+            }
             range(n, "auto_wait_seconds", 0.0, 60.0)?;
             if let Some(characters) = n.get("highlight_characters") {
                 let mut unique = BTreeSet::new();
@@ -1490,7 +1634,13 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             } else {
                 (2, 4)
             };
-            options(n, min, max, &["text", "goto"], &["kind", "action", "contribution"])?;
+            options(n, min, max, &["text", "goto"], &["kind", "action", "contribution","remember"])?;
+            for (i,option) in array(&n["options"]).iter().enumerate(){
+                if let Some(value)=option.get("remember"){
+                    ensure!(value.as_str().is_some_and(|v|v.starts_with("echo_")&&v.len()>5&&SCRIPT_ID.is_match(v)),
+                        "第 {} 个选项的伏笔编号无效，请重新标记该选项",i+1);
+                }
+            }
             crate::activity_menu::validate_choice(n, catalog)?;
         }
         "dice" => dice(n, catalog)?,
@@ -1532,6 +1682,11 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
         ),
         "cg" => {
             int_field(n, "color", 0, 2)?;
+            if s(n, "kind") == "march" {
+                ensure!(n["action"] == "show", "行军结束后地图会自动收起，请将操作改为显示");
+                ensure!(march_routes().iter().any(|[from,to]| from == s(n,"key") && to == s(n,"key2")),
+                    "原版地图没有这条已确认的行军路线，请从行军路线中选择起点和终点");
+            }
             if crate::content::is_custom_event_picture(n) {
                 range(n, "image_x", -100.0, 100.0)?;
                 range(n, "image_y", -100.0, 100.0)?;
@@ -1557,7 +1712,7 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             );
             if s(n, "action") == "show" {
                 let keys: &[&str] = match s(n, "kind") {
-                    "map" => &["key", "key2"],
+                    "map" | "march" => &["key", "key2"],
                     "family" => &["key", "key2", "n1", "n2"],
                     _ => &["key"],
                 };

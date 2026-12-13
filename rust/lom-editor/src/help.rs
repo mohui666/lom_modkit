@@ -143,6 +143,7 @@ fn node_matches(kind: &str, query: &str) -> bool {
 fn related(kind: &str) -> Option<&'static str> {
     match kind {
         "parallel" => Some("parallel"),
+        "combat" | "dice" | "cg" | "stat_set" => Some("duel"),
         "transition" => Some("transition"),
         "say" | "show" | "portrait" | "mood" | "move" | "hide" | "hide_all" | "face" | "offset" => {
             Some("characters")
@@ -647,9 +648,18 @@ mod tests {
             .into_iter()
             .map(|a| a.id)
             .collect();
-        assert_eq!(ids.len(), 10);
+        assert_eq!(ids.len(), 13);
+        for id in ["writing", "duel", "review"] {
+            assert!(ids.iter().any(|name| name == id));
+        }
+        assert_eq!(related("combat"), Some("duel"));
+        assert_eq!(related("dice"), Some("duel"));
         for locale in i18n::LOCALES {
             let guide = parse(i18n::help_html(locale));
+            let review = guide.iter().find(|a| a.id == "review").unwrap();
+            for query in ["shift+f6", "shift+f10", ".lomvideo.json"] {
+                assert!(review.search_text.contains(query), "Missing {locale}/{query}");
+            }
             assert_eq!(
                 guide.iter().map(|a| &a.id).collect::<Vec<_>>(),
                 ids.iter().collect::<Vec<_>>(),

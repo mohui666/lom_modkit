@@ -50,11 +50,14 @@ impl App {
         self.play(true);
     }
     pub(super) fn play(&mut self, from_start: bool) {
+        self.play_mode(from_start, crate::playtest::Mode::Normal);
+    }
+    pub(super) fn play_mode(&mut self, from_start: bool, mode: crate::playtest::Mode) {
         if !self.apply_pending_drafts() {
             return;
         }
         if cfg!(windows) && !self.tools_panel.ready_to_play() {
-            self.tools_panel.refresh_game();
+            self.tools_panel.refresh_installation();
             if !self.tools_panel.ready_to_play() {
                 self.open_tool_page(ToolPage::Game);
                 self.status = tr("请先完成游戏配置，再返回剧情试玩。");
@@ -65,8 +68,31 @@ impl App {
         self.audio.stop();
         self.flush();
         let node = self.playtest_node(from_start);
-        self.tools_panel.play_from_current(&self.project, &self.current, &node);
+        let materialize = self.project_snapshot();
+        if let Some(observer) = self.tools_panel.play_from_current(
+            materialize,
+            &self.current,
+            &node,
+            mode.clone(),
+        ) {
+            self.review.begin(
+                &self.project,
+                &self.last,
+                self.document_revision,
+                mode,
+                observer,
+            );
+        }
     }
+    // Capture the same immutable revision used by the review log. Rebuilding
+    // the chapter JSON belongs on the playtest worker, after control returns.
+    pub(super) fn project_snapshot(&mut self) -> impl FnOnce() -> Project + Send + 'static {
+        self.track();
+        let snapshot = self.last.clone();
+        let metadata = background_save::ProjectMetadata::capture(&self.project);
+        move || background_save::project_from_snapshot(&snapshot, metadata)
+    }
+
     pub(super) fn playtest_node(&self, from_start: bool) -> String {
         let story = self.story();
         (if from_start {
@@ -126,7 +152,7 @@ impl App {
         let location = (self.current.clone(), self.selected);
         if self.preview_location != location {
             if self.preview_location.0 != self.current {
-                self.document_revision = self.document_revision.wrapping_add(1);
+                self.invalidate_document();
             }
             self.preview_audio.stop();
             self.preview_buffering = None;
@@ -141,7 +167,9 @@ impl App {
         if self.auto
             && !self.preview_waiting_branch
             && self.last_step.elapsed().as_secs_f64()
-                >= preview::playback_duration(&self.story()["nodes"][self.selected])
+                >= self.preview_pace.duration(self.trial_line.as_ref().unwrap_or(&self.story()["nodes"][self.selected]))
+            && !(self.preview_pace != preview::dialogue::Pace::Editor
+                && self.preview_sound && self.preview_audio.waiting_for_voice())
         {
             let story = self
                 .project
@@ -167,7 +195,7 @@ impl App {
             ];
             if branching.contains(&node["type"].as_str().unwrap_or("")) {
                 self.preview_waiting_branch = true;
-                self.preview_elapsed = Some(preview::playback_duration(node));
+                self.preview_elapsed = Some(self.preview_pace.duration(node));
                 self.status = "流程在条件或选项处分叉，等待选择后继续播放".into();
             } else {
                 let targets = lom_core::analysis::successors(&story, self.selected);
@@ -176,18 +204,19 @@ impl App {
                         .as_array()
                         .and_then(|nodes| nodes.iter().position(|n| n["id"] == targets[0]))
                     {
+                        self.preview.prefer_incoming(story,self.document_revision,node["id"].as_str().unwrap_or(""),&targets[0]);
                         self.selected = index;
                         self.preview_location = (self.current.clone(), index);
                         self.preview_elapsed = Some(0.0);
                     } else {
                         self.auto = false;
                         self.preview_audio.finish();
-                        self.preview_elapsed = Some(preview::playback_duration(node));
+                        self.preview_elapsed = Some(self.preview_pace.duration(node));
                     }
                 } else {
                     self.auto = false;
                     self.preview_audio.finish();
-                    self.preview_elapsed = Some(preview::playback_duration(node));
+                    self.preview_elapsed = Some(self.preview_pace.duration(node));
                 }
             }
             self.last_step = Instant::now();
@@ -200,6 +229,8 @@ impl App {
                 .iter()
                 .position(|node| node["id"].as_str() == Some(target))
         }) {
+            let from=story["nodes"][self.selected]["id"].as_str().unwrap_or("").to_owned();
+            self.preview.prefer_incoming(&self.project.stories[&self.current],self.document_revision,&from,target);
             // A choice is a playback transition, not manual editor navigation.
             // Preserve the user's play/pause state and start the target's clock.
             self.selected = index;
@@ -309,6 +340,7 @@ impl App {
                                 self.follow_scenario_link(link);
                             }
                             if self.center == Center::Events {
+                                self.review.latest_checks(ui,self.scenario_selection.event.as_deref());
                                 if let Some(spec) = crate::scenario_test::show(
                                     ui,
                                     &self.project,
@@ -318,15 +350,19 @@ impl App {
                                     if self.apply_pending_drafts()
                                         && self.check_before_run_or_export()
                                     {
-                                        self.tools_panel.refresh_game();
+                                        self.tools_panel.refresh_installation();
                                         if self.tools_panel.ready_to_play() {
-                                            match self.tools_panel.play_event(&self.project, &spec)
-                                            {
-                                                Ok(status) => self.status = status,
-                                                Err(error) => {
-                                                    self.error =
-                                                        Some(crate::error_ui::capture(error))
+                                            match crate::scenario_test::prepare_request(&self.project, &spec) {
+                                                Ok(prepared) => {
+                                                    let mode = if prepared.source_script.is_some() {
+                                                        crate::playtest::Mode::Predecessor
+                                                    } else { crate::playtest::Mode::Event };
+                                                    self.track();
+                                                    if let Some(observer) = self.tools_panel.play_event(prepared) {
+                                                        self.review.begin(&self.project, &self.last, self.document_revision, mode, observer);
+                                                    }
                                                 }
+                                                Err(error) => self.error = Some(crate::error_ui::capture(error)),
                                             }
                                         } else {
                                             self.open_tool_page(ToolPage::Game);
@@ -496,6 +532,18 @@ impl App {
                                         self.preview_buffering = None;
                                     }
                                 });
+                                ui.horizontal_wrapped(|ui| {
+                                    self.preview_pace.controls(ui);
+                                    ui.label(egui::RichText::new("ⓘ").small())
+                                        .on_hover_text(crate::i18n::key("timing.note"));
+                                });
+                                let playing_node = &story["nodes"][self.selected];
+                                if self.preview_pace != preview::dialogue::Pace::Editor
+                                    && playing_node["type"] == "say" && playing_node["auto_continue"] != true
+                                {
+                                    ui.small(crate::i18n::message("timing.wait", &[("seconds",
+                                        format!("{:.2}", self.preview_pace.dwell(playing_node)))]));
+                                }
                                 if self.preview_audio.buffering() {
                                     ui.horizontal(|ui| {
                                         ui.spinner();
@@ -558,6 +606,7 @@ impl App {
                         } else {
                             self.preview_elapsed
                         };
+                        self.preview.drop_rect=None;
                         let next = if trusted {
                             self.preview.show_versioned(
                                 ui,
@@ -576,6 +625,9 @@ impl App {
                                 elapsed,
                             )
                         };
+                        if let Some(rect)=self.preview.drop_rect.take(){
+                            super::file_drop::zone(ui,rect,self.selected,true);
+                        }
                         if let Some(next) = next {
                             target = Some(next);
                         }
@@ -599,12 +651,14 @@ impl App {
                         }
                     }
                     View::Graph => {
+                        let coverage = self.review.graph(ui, &self.project, &self.last, &self.current, self.document_revision);
                         if let Some(i) = preview::graph(
                             ui,
                             &self.project,
                             &story,
                             self.selected,
-                            self.document_revision,
+                            self.graph_layout_revision,
+                            coverage,
                         ) {
                             self.selected = i;
                             self.multiselect.clear();

@@ -359,6 +359,10 @@ impl App {
                     self.settings_open = false;
                     self.request(Pending::OpenCheckpoint(path), ctx);
                 }
+                Some(checkpoints::Action::Partial(path)) => {
+                    self.settings_open = false;
+                    self.start_partial_restore(&path);
+                }
                 Some(checkpoints::Action::Restore(path)) => {
                     self.settings_open = false;
                     self.restore_checkpoint(&path);

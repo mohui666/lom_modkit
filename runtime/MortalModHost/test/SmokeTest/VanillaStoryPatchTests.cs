@@ -40,6 +40,12 @@ namespace MortalModHost
             Check(ModRegistry.TryGetVanillaOverride("CH_DEMO",package=>ReferenceEquals(package,second),out registered)
                 && registered==second.GetRegisteredScriptName("main"), "Inactive packages must not intercept the selected campaign's chapter");
             Check(warnings.Count==1 && warnings[0].Contains("多个补丁"), "Conflicting chapter ownership must be visible");
+            ModRegistry.Rebuild(new[] { second });
+            Check(ModRegistry.TryGetVanillaOverride("ch_demo", ModPlayModeSession.Allows, out registered)
+                && registered==second.GetRegisteredScriptName("main"), "Disabling the first addon must reveal the second");
+            ModRegistry.Rebuild(new[] { first,second });
+            Check(ModRegistry.TryGetVanillaOverride("ch_demo", ModPlayModeSession.Allows, out registered)
+                && registered==first.GetRegisteredScriptName("main"), "Re-enabling the first addon must restore priority");
             ModPlayModeSession.Select(originalMode);
             ModRegistry.Rebuild(new ModPackage[0]);
             string root = Path.Combine(Path.GetTempPath(),"lom-bookmark-test-"+Guid.NewGuid().ToString("N"));

@@ -1,7 +1,8 @@
 # FFmpeg video encoder
 
 The Windows editor invokes FFmpeg as a separate executable to encode locally
-rendered game frames and audio. The encoder is not linked into LoM Modkit.
+rendered game frames and audio. It also decodes frames for review and joins
+video sections when re-recording an edit. LoM Modkit runs this tool in a separate process.
 
 The default bundled encoder is built from unmodified FFmpeg 9.0.2 and x264
 sources at the fixed commits below. It is distributed under GNU GPL version 3

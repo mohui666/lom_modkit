@@ -10,6 +10,7 @@ enum Channel {
     Music,
     Env,
     Sound,
+    Dialogue,
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
@@ -22,6 +23,7 @@ impl Key {
             Channel::Music => "music",
             Channel::Env => "env",
             Channel::Sound => "sound",
+            Channel::Dialogue => "voice",
         }
     }
 }
@@ -56,6 +58,13 @@ fn scheduled(node: &Value) -> Vec<Scheduled> {
             .map(|cue| Scheduled { at: 0.0, cue })
             .collect()
     };
+    if node["type"] == "say" && node.get("cues").is_some() {
+        for (at, action) in crate::preview::dialogue::timeline(node) {
+            if action["type"] == "sound" {
+                result.extend(cues(action).into_iter().map(|cue| Scheduled { at, cue }));
+            }
+        }
+    }
     // Stable order keeps the authored order for actions beginning together.
     result.sort_by(|left, right| left.at.total_cmp(&right.at));
     result
@@ -68,6 +77,19 @@ fn cues(node: &Value) -> Vec<Cue> {
             .into_iter()
             .flatten()
             .flat_map(cues)
+            .collect();
+    }
+    if node["type"] == "say" {
+        return node["voice"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(|name| {
+                Cue::Play(Key {
+                    channel: Channel::Dialogue,
+                    name: name.into(),
+                })
+            })
+            .into_iter()
             .collect();
     }
     let channel = match node["type"].as_str() {
@@ -120,7 +142,7 @@ fn restored(story: &Value, index: usize) -> Vec<Cue> {
         if let Some(node) = nodes.iter().find(|node| node["id"] == id) {
             for Scheduled { cue, .. } in scheduled(node) {
                 match cue {
-                    Cue::Play(key) if key.channel != Channel::Sound => {
+                    Cue::Play(key) if matches!(key.channel, Channel::Music | Channel::Env) => {
                         tracks.insert(key.channel, key);
                     }
                     Cue::StopAll => tracks.clear(),
@@ -160,6 +182,7 @@ pub(crate) struct Timeline {
     scheduled: Vec<Scheduled>,
     elapsed: f64,
     voices: Vec<Voice>,
+    voice_until: Option<f64>,
     last_tick: Option<Instant>,
     advancing: bool,
     warnings: Vec<String>,
@@ -179,6 +202,7 @@ impl Timeline {
         self.voices.clear();
         self.pending.clear();
         self.scheduled.clear();
+        self.voice_until = None;
         self.elapsed = 0.0;
         self.cache.clear();
         self.location = None;
@@ -215,6 +239,9 @@ impl Timeline {
                 && (!self.scheduled.is_empty()
                     || self.voices.iter().any(|voice| voice.fade.is_some())))
     }
+    pub(crate) fn waiting_for_voice(&self) -> bool {
+        self.voice_until.is_some_and(|until| self.elapsed < until)
+    }
     pub fn buffering(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -222,11 +249,19 @@ impl Timeline {
         self.location.as_ref()
     }
     pub fn begin(&mut self, chapter: &str, story: &Value, index: usize) {
+        self.begin_line(chapter, story, index, &story["nodes"][index]);
+    }
+    pub(crate) fn begin_line(&mut self, chapter: &str, story: &Value, index: usize, line: &Value) {
         self.stop();
         self.apply(restored(story, index));
-        self.enter(chapter, &story["nodes"][index]);
+        self.enter(chapter, line);
     }
     pub fn enter(&mut self, chapter: &str, node: &Value) {
+        self.voices
+            .retain(|voice| voice.key.channel != Channel::Dialogue);
+        self.pending
+            .retain(|item| item.key.channel != Channel::Dialogue);
+        self.voice_until = None;
         self.location = Some((chapter.into(), node["id"].as_str().unwrap_or("").into()));
         self.scheduled = scheduled(node);
         self.elapsed = 0.0;
@@ -234,7 +269,7 @@ impl Timeline {
         self.apply_due();
     }
     pub fn prefetch(&mut self, node: &Value) {
-        for cue in cues(node) {
+        for Scheduled { cue, .. } in scheduled(node) {
             if let Cue::Play(key) = cue {
                 self.cache.entry(key).or_default();
             }
@@ -389,7 +424,7 @@ impl Timeline {
         let bytes = std::fs::read(path).context("无法读取预览音频")?;
         let (sink, mut source) = rodio::Sink::new();
         sink.pause();
-        if key.channel == Channel::Sound {
+        if matches!(key.channel,Channel::Sound|Channel::Dialogue) {
             sink.append(rodio::Decoder::try_from(Cursor::new(bytes)).context("无法解码预览音效")?);
         } else {
             sink.append(
@@ -468,6 +503,15 @@ impl Timeline {
         self.advancing = advancing;
         #[cfg(windows)]
         self.voices.retain(|voice| !voice.sink.empty());
+        if self
+            .voices
+            .iter()
+            .any(|voice| voice.key.channel == Channel::Dialogue)
+        {
+            self.voice_until = Some(f64::INFINITY);
+        } else if self.voice_until == Some(f64::INFINITY) {
+            self.voice_until = Some(self.elapsed + 0.3);
+        }
         for voice in &mut self.voices {
             if advancing {
                 if let Some((elapsed, total, start)) = &mut voice.fade {

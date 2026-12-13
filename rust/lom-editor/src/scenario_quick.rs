@@ -3,8 +3,11 @@ use crate::{forms::Catalog, i18n::tr};
 use eframe::egui;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+#[path = "scenario_calendar.rs"]
+mod calendar;
 #[path = "scenario_dates.rs"]
 mod date_conditions;
+pub(crate) use calendar::show as calendar;
 use date_conditions::{Date, DateRange};
 #[path = "scenario_story_entry.rs"]
 mod original_entry;
@@ -113,7 +116,7 @@ impl Names {
     fn story(&self, id: &str) -> String {
         label(&self.stories, id, "尚未选择剧情")
     }
-    fn task(&self, id: &str) -> String {
+    pub(crate) fn task(&self, id: &str) -> String {
         label(&self.tasks, id, "找不到这个任务")
     }
     pub fn event(&self, e: &Value) -> String {

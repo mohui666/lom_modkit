@@ -51,6 +51,11 @@ impl App {
             });
             ui.add_space(8.0);
         }
+        if page == ToolPage::Game && self.tools_panel.needs_requirement(self.document_revision) {
+            let materialize = self.project_snapshot();
+            self.tools_panel
+                .check_requirement(materialize, self.document_revision);
+        }
         self.tools_panel.show(ui, &mut self.project);
         if self.tools_panel.take_export_request() {
             self.export();

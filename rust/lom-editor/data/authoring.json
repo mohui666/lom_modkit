@@ -367,6 +367,7 @@
         "map",
         "地图"
       ],
+      ["march", "大地图行军"],
       [
         "family",
         "家谱"
@@ -1509,6 +1510,8 @@
           "multiline",
           false
         ],
+        ["address", "当前称呼", "address_group", true],
+        ["cues", "台词演出", "dialogue_cues", true],
         [
           "text_speed",
           "文字显示速度（字/秒）",
@@ -2342,6 +2345,15 @@
           "music",
           true
         ],
+        ["enemy_width", "敌方区域宽度", "int", true],
+        ["enemy_height", "敌方区域高度", "int", true],
+        ["enemy_scale", "图片等比缩放", "int", true],
+        ["enemy_x", "人物水平偏移", "int", true],
+        ["enemy_y", "人物垂直偏移", "int", true],
+        ["background_width", "场景宽度", "int", true],
+        ["background_height", "场景高度", "int", true],
+        ["background_x", "背景水平偏移", "int", true],
+        ["background_y", "背景垂直偏移", "int", true],
         [
           "round_limit",
           "指定回合后结束",
@@ -3432,6 +3444,7 @@
           "line",
           true
         ],
+        ["modifiers", "加减明细", "dice_modifiers", true],
         [
           "bands",
           "结果分段",

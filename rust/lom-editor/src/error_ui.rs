@@ -91,6 +91,22 @@ pub fn text(message: &str) -> String {
 }
 
 fn readable_summary(message: &str) -> String {
+    // Keep the exact affected steps even when their IDs contain Latin letters.
+    if let Some(edges) = message.strip_prefix("跨章只能从章首进入，以下跳转需先调整\n") {
+        return format!("{}\n{edges}", crate::i18n::key("split.crossing"));
+    }
+    if let Some(step) = message.strip_suffix(" 含原生逻辑，无法确认局部变量与跨章去向") {
+        return crate::i18n::message("split.native", &[("step", step.to_owned())]);
+    }
+    if let Some(section) = message
+        .strip_prefix("分区 ")
+        .and_then(|name| name.strip_suffix(" 跨过拆分边界，先调整分区范围"))
+    {
+        return crate::i18n::message("split.section", &[("name", section.to_owned())]);
+    }
+    if let Some(edge) = message.strip_suffix(" 无法定位").filter(|s| s.contains(" → ")) {
+        return crate::i18n::message("split.missing", &[("edge", edge.to_owned())]);
+    }
     for prefix in [
         "本地作品素材文件数超过 ",
         "本地作品单个素材超过 ",

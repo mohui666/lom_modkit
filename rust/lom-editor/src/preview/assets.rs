@@ -29,7 +29,11 @@ impl Content {
 
     fn user_image(&self, character: bool, portrait: &str) -> Option<ImageLocation> {
         let main = self.metadata["files"]["main"].as_str();
-        let file = if character {
+        let file = if let Some(frame) = portrait.strip_prefix("@combat:").filter(|_| character) {
+            self.metadata[format!("combat_{frame}")].as_str()
+                .or_else(|| self.metadata["combat_idle"].as_str())
+                .or_else(|| self.metadata["portraits"]["normal"].as_str())
+        } else if character {
             self.metadata["portraits"][portrait]
                 .as_str()
                 .or_else(|| self.metadata["portraits"]["normal"].as_str())

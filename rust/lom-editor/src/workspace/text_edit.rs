@@ -23,6 +23,7 @@ pub(crate) fn retarget(value: &mut Value, map: &BTreeMap<String, String>) {
                     "goto"
                         | "win"
                         | "lose"
+                        | "draw"
                         | "success"
                         | "failure"
                         | "resume_node"

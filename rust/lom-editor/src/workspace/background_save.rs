@@ -7,6 +7,9 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) composing: bool,
+    last_success: Option<SystemTime>,
+    last_failure: bool,
     active: Option<Task>,
     queued: VecDeque<SaveRequest>,
     project_generation: u64,
@@ -104,6 +107,86 @@ pub(super) fn project_from_snapshot(snapshot: &Snapshot, metadata: ProjectMetada
 }
 
 impl App {
+    pub(super) fn watch_input_method(&mut self, ctx: &egui::Context) {
+        ctx.input(|input| {
+            for event in &input.events {
+                match event {
+                    egui::Event::Ime(egui::ImeEvent::Preedit(text)) => {
+                        self.background_save.composing = !text.is_empty()
+                    }
+                    egui::Event::Ime(egui::ImeEvent::Disabled | egui::ImeEvent::Commit(_))
+                    | egui::Event::WindowFocused(false) => self.background_save.composing = false,
+                    _ => {}
+                }
+            }
+        });
+    }
+    pub(super) fn save_indicator(&self, ui: &mut egui::Ui) {
+        use crate::i18n::{key, message};
+        let s = &self.background_save;
+        let writing = s.active.as_ref().is_some_and(|t| {
+            matches!(t.kind, TaskKind::Save { .. }) && t.generation == s.project_generation
+        });
+        let mut label = if writing {
+            key("save.writing")
+        } else if s.last_failure {
+            key("save.failed")
+        } else if self.save_target().is_none() {
+            key("save.first")
+        } else if self.dirty() {
+            tr("未保存")
+        } else {
+            tr("已保存")
+        };
+        if self.dirty() && !label.ends_with('*') {
+            label.push_str(" *");
+        }
+        if let Some(t) = s.last_success.and_then(|t| t.elapsed().ok()) {
+            let ago = if t.as_secs() < 60 {
+                "save.seconds"
+            } else {
+                "save.minutes"
+            };
+            let n = if t.as_secs() < 60 {
+                t.as_secs()
+            } else {
+                t.as_secs() / 60
+            };
+            label.push_str(" · ");
+            label.push_str(&message(ago, &[("n", n.to_string())]));
+        }
+        let hint = if self.save_target().is_none() {
+            key("save.first_hint")
+        } else {
+            message(
+                "save.interval",
+                &[
+                    ("seconds", self.auto_save_seconds.to_string()),
+                    (
+                        "state",
+                        key(if self.auto_save_project {
+                            "save.enabled"
+                        } else {
+                            "save.disabled"
+                        }),
+                    ),
+                ],
+            )
+        };
+        ui.label(
+            RichText::new(label)
+                .color(if s.last_failure {
+                    ui.visuals().error_fg_color
+                } else if self.dirty() {
+                    shell::accent_for(ui.ctx())
+                } else {
+                    ui.visuals().weak_text_color()
+                })
+                .small(),
+        )
+        .on_hover_text(hint);
+    }
+
     pub(super) fn saving(&self) -> bool {
         self.background_save.active.is_some() || !self.background_save.queued.is_empty()
     }
@@ -144,6 +227,9 @@ impl App {
     }
 
     pub(super) fn reset_save_project(&mut self) {
+        self.background_save.last_success = None;
+        self.background_save.last_failure = false;
+        self.background_save.composing = false;
         self.background_save.project_generation =
             self.background_save.project_generation.wrapping_add(1);
         self.background_save.queued.clear();
@@ -426,6 +512,8 @@ impl App {
                             self.saved = snapshot;
                             self.document_dirty = self.last != self.saved;
                             self.last_auto_save = Instant::now();
+                            self.background_save.last_success=Some(SystemTime::now());
+                            self.background_save.last_failure=false;
                             if !automatic || source_changed {
                                 self.remember_source();
                             }
@@ -463,6 +551,7 @@ impl App {
                         }
                         Err(error) => {
                             save_failed = true;
+                            self.background_save.last_failure=true;
                             self.error = Some(if automatic {
                                 crate::i18n::message(
                                     "editor.autosave.failed",

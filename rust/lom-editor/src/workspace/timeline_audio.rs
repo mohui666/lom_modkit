@@ -30,15 +30,16 @@ impl App {
                 .as_str()
                 .unwrap_or("")
                 .to_owned();
+            let line=self.trial_line.as_ref().unwrap_or(&story["nodes"][self.selected]);
             if self.preview_audio.location().is_none() {
                 self.audio.stop();
                 self.preview_audio
-                    .begin(&self.current, &story, self.selected);
+                    .begin_line(&self.current, story, self.selected, line);
             } else if self.preview_audio.location() != Some(&(self.current.clone(), id)) {
                 self.preview_audio
-                    .enter(&self.current, &story["nodes"][self.selected]);
+                    .enter(&self.current, line);
             }
-            let successors = lom_core::analysis::successors(&story, self.selected);
+            let successors = lom_core::analysis::successors(story, self.selected);
             if successors.len() == 1 {
                 if let Some(next) = story["nodes"]
                     .as_array()

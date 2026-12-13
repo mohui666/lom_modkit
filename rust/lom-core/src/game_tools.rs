@@ -138,37 +138,55 @@ pub fn installation_report(root: &Path) -> Result<Value> {
     Ok(json!({"healthy":healthy,"files":findings,"host_locations":duplicates,"game_tested":false}))
 }
 pub fn list_mods(root: &Path) -> Result<Value> {
+    let (rows, _) = scan_mods(root, false)?;
+    Ok(Value::Array(rows))
+}
+pub fn mods_with_conflicts(root: &Path) -> Result<(Vec<Value>, Vec<crate::conflicts::Finding>)> {
+    scan_mods(root, true)
+}
+fn scan_mods(root: &Path, analyze: bool) -> Result<(Vec<Value>, Vec<crate::conflicts::Finding>)> {
     validate_root(root)?;
     let mut result = vec![];
+    let mut index = crate::conflicts::Index::default();
     for enabled in [true, false] {
         let dir = plugin_dir(root).join(if enabled { "mods" } else { "mods_disabled" });
-        if !dir.exists() {
-            continue;
-        }
+        if !dir.exists() {continue;}
+        let mut paths = vec![];
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
-            if !entry.file_type()?.is_file()
-                || entry.path().extension().and_then(|s| s.to_str()) != Some("lommod")
-            {
-                continue;
+            if entry.file_type()?.is_file() && entry.path().extension().is_some_and(|s|s.eq_ignore_ascii_case("lommod")){
+                paths.push(entry.path());
             }
-            let path = entry.path();
-            match package::read_package(&path) {
-                Ok(entries) => {
-                    let manifest: Value = serde_json::from_slice(&entries["manifest.json"])?;
-                    result.push(json!({"path":path,"enabled":enabled,"manifest":manifest}));
+        }
+        // Match the Host's OrdinalIgnoreCase ordering before comparing edits.
+        paths.sort_by_cached_key(|p|p.to_string_lossy().to_uppercase().encode_utf16().collect::<Vec<_>>());
+        let preferred=if enabled && analyze{
+            paths.iter().find(|p|p.file_name().is_some_and(|s|s.eq_ignore_ascii_case("__lom_modkit_preview.lommod")))
+                .and_then(|p|package::open_project(p.clone()).ok())
+                .filter(|p|p.manifest["id"]=="lom_modkit_preview" && p.manifest["campaign_id"]=="lom_modkit_preview")
+        }else{None};
+        let mut preferred=preferred;
+        let has_preview=preferred.is_some();
+        for path in paths{
+            let actual=path.file_name().is_some_and(|s|s.eq_ignore_ascii_case("__lom_modkit_preview.lommod"));
+            let read = if actual && preferred.is_some(){preferred.take().context("缺少试玩包")}else{package::open_project(path.clone())};
+            match read{
+                Ok(p)=>{
+                    if enabled && analyze{
+                        let stale=has_preview && !actual && (p.manifest["id"]=="lom_modkit_preview" || p.manifest["campaign_id"]=="lom_modkit_preview");
+                        if stale{index.invalid(&path,"已忽略旧预览包，__lom_modkit_preview.lommod 优先");}
+                        else{index.push(&path,&p);}
+                    }
+                    result.push(json!({"path":path,"enabled":enabled,"manifest":p.manifest}));
                 }
-                Err(e) => result.push(json!({"path":path,"enabled":enabled,"error":e.to_string()})),
+                Err(e)=>{
+                    if enabled && analyze{index.invalid(&path,&e.to_string());}
+                    result.push(json!({"path":path,"enabled":enabled,"error":e.to_string()}));
+                }
             }
         }
     }
-    result.sort_by_key(|v| {
-        (
-            v["enabled"] != true,
-            v["path"].as_str().unwrap_or("").to_lowercase(),
-        )
-    });
-    Ok(Value::Array(result))
+    Ok((result, index.finish()))
 }
 pub fn install_mod(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf> {
     validate_root(root)?;
@@ -1235,9 +1253,54 @@ pub fn host_file_version(path: &Path) -> Result<String> {
     anyhow::bail!("游戏 Host 版本读取仅在 Windows 提供");
 }
 
+fn runtime_fresh(value: &Value, now: u64) -> bool {
+    value["format"] == 1
+        && value["ready"] == true
+        && value["session"]
+            .as_str()
+            .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        && value["host"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty() && v.len() <= 64)
+        && value["time_ms"]
+            .as_u64()
+            .and_then(|stamp| now.checked_sub(stamp))
+            .is_some_and(|age| age <= 20_000)
+}
+
+pub fn active_runtime(root: &Path) -> Option<Value> {
+    let path = confined(
+        root,
+        Path::new("BepInEx/plugins/MortalModHost/runtime-session.json"),
+    )
+    .ok()?;
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > 4096 {
+        return None;
+    }
+    let value = load_json(path).ok()?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    (runtime_fresh(&value, now) && is_game_running().unwrap_or(false)).then_some(value)
+}
+
+#[test]
+fn runtime_session_must_be_live_ready_and_from_current_time() {
+    let mut v =
+        json!({"format":1,"session":"ab".repeat(16),"ready":true,"host":"1.7.0","time_ms":50000});
+    assert!(runtime_fresh(&v, 54000));
+    assert!(!runtime_fresh(&v, 49999));
+    assert!(!runtime_fresh(&v, 71000));
+    v["ready"] = json!(false);
+    assert!(!runtime_fresh(&v, 50001));
+}
+
 pub fn diagnose_installation(root: &Path, bundle: &Path) -> Result<Value> {
     let mut report = installation_report(root)?;
     report["versions"] = json!({
+        "running": active_runtime(root),
         "editor": env!("CARGO_PKG_VERSION"),
         "bundled_host": host_file_version(&bundle.join("MortalModHost.dll")).unwrap_or_else(|error| error.to_string()),
         "installed_host": host_file_version(&plugin_dir(root).join("MortalModHost.dll")).unwrap_or_else(|error| error.to_string()),

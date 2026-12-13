@@ -2,15 +2,17 @@ use crate::i18n::tr;
 use eframe::egui::{self, Color32, RichText, Ui};
 use serde_json::{json, Value};
 
+mod branch_conditions;
 #[cfg(test)]
 mod camera_characters_tests;
-mod branch_conditions;
 mod combat_sections;
+mod dice;
 mod parameter_defaults;
 
 pub(crate) fn request_default_parameters(ctx: &egui::Context) {
     parameter_defaults::request_editor(ctx);
 }
+pub(crate) mod gallery;
 mod resource_picker;
 pub(crate) use resource_picker::{
     configure_resource_preferences, preview_story, resource_choice, set_preview_action,
@@ -18,7 +20,7 @@ pub(crate) use resource_picker::{
 };
 
 mod parallel_cards;
-pub(crate) use parallel_cards::reveal_parallel_action;
+pub(crate) use parallel_cards::{reveal_parallel_action, seek as seek_preview, take_parallel_seek};
 
 pub(crate) fn unavailable_game_flag_warning(ui: &mut Ui, id: &str) {
     if matches!(id, "50019" | "TC00002") {
@@ -43,7 +45,19 @@ pub struct Catalog {
     parameter_defaults: parameter_defaults::ParameterDefaults,
 }
 
+/// Row positions are part of translation keys. Keep the exact edit, including
+/// which copy of two identical rows was moved.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RowEdit {
+    Swap(&'static str, usize, usize),
+    Remove(&'static str, usize),
+    PromoteBonus,
+    UseAddress,
+    RemoveAddress,
+}
+
 pub struct NodeFormResponse {
+    pub(crate) translated_row: Option<RowEdit>,
     pub changed: bool,
     pub help: Option<String>,
     pub font_conversion: bool,
@@ -292,6 +306,11 @@ impl Catalog {
                             }
                         }
                         continue;
+                    }
+                    if let Ok(Some(number)) = lom_core::character_profile::lover_id(&meta) {
+                        if let Some(values) = self.data["lover_values"].as_array_mut() {
+                            values.push(json!({"id": number.to_string(), "name": meta["name"], "character": id}));
+                        }
                     }
                     entry["portraits"] = Value::Array(
                         meta["portraits"]
@@ -802,6 +821,17 @@ impl Catalog {
         node_ids: &[String],
         story_ids: &[String],
     ) -> NodeFormResponse {
+        self.node_form_in(ui, node, node_ids, story_ids, &Value::Null)
+    }
+
+    pub(crate) fn node_form_in(
+        &self,
+        ui: &mut Ui,
+        node: &mut Value,
+        node_ids: &[String],
+        story_ids: &[String],
+        story: &Value,
+    ) -> NodeFormResponse {
         let kind = node["type"].as_str().unwrap_or("").to_owned();
         let fields = self.schema["NODE_SCHEMAS"][&kind]["fields"]
             .as_array()
@@ -811,6 +841,7 @@ impl Catalog {
         let mut help_request = None;
         let mut font_conversion = false;
         let mut font_uniform = false;
+        let mut translated_row = None;
         ui.horizontal_wrapped(|ui| {
             ui.heading(self.node_label(node));
             let help_key = format!("help.{kind}");
@@ -872,6 +903,7 @@ impl Catalog {
                 );
             });
             return NodeFormResponse {
+                translated_row,
                 changed,
                 help: help_request,
                 font_conversion,
@@ -938,7 +970,7 @@ impl Catalog {
         }
         changed |= crate::native_forms::show(ui, node);
         if kind == "combat" {
-            changed |= combat_sections::show(self, ui, node, &fields, node_ids, story_ids);
+            changed |= combat_sections::show(self, ui, node, &fields, node_ids, story_ids, &mut translated_row);
         }
         if kind == "branch" {
             changed |= branch_conditions::show(self, ui, node, node_ids, story_ids);
@@ -947,6 +979,28 @@ impl Catalog {
             if let (Some(key), Some(label), Some(field_kind)) =
                 (field[0].as_str(), field[1].as_str(), field[2].as_str())
             {
+                if kind=="say" && matches!(key,"address"|"cues"){continue;}
+                if kind=="persistent_check" && node["_editor"]["echo"]==true && matches!(key,"key"|"value"|"op"){continue;}
+                if kind == "dice" {
+                    let direct = node.get("check").is_none() && node.get("options").is_none();
+                    if key == "modifiers" {
+                        if direct {
+                            changed |= dice::show(self, ui, node, story, node_ids, &mut translated_row);
+                        }
+                        continue;
+                    }
+                    if direct && (key == "bands" || key.starts_with("bonus")
+                        && node["modifiers"].as_array().is_some_and(|a| !a.is_empty()))
+                    {
+                        continue;
+                    }
+                }
+                if kind == "cg" && node["kind"] == "march" && matches!(key, "key" | "key2") {
+                    if key == "key" {
+                        changed |= march_route(ui, node);
+                    }
+                    continue;
+                }
                 if kind == "combat"
                     || kind == "say" && key == "mode"
                     || native_return && key == "wait_after"
@@ -972,6 +1026,35 @@ impl Catalog {
                         }
                         changed = true;
                     }
+                }
+                if kind == "choice" && key == "options" && node[key].is_array()
+                    && story["nodes"].is_array()
+                {
+                    let list = if lom_core::activity_menu::is_activity(node) {
+                        "activity_options"
+                    } else {
+                        "options"
+                    };
+                    let caption = if list == "options" {
+                        crate::i18n::key("choice.count")
+                    } else {
+                        crate::i18n::message("choice.activity_count", &[
+                            ("max", lom_core::activity_menu::MAX_ROWS.to_string()),
+                        ])
+                    };
+                    let title = requirement_label(caption, field_requirement(node, key, false));
+                    let field = ui.push_id(key, |ui| {
+                        ui.label(title);
+                        array_editor(self, ui, &mut node[key], list, node_ids, None, Some((story, &mut translated_row)))
+                    });
+                    if ui.ctx().data(|d| d.get_temp::<String>(egui::Id::new("problem-field")))
+                        .as_deref() == Some(key)
+                    {
+                        field.response.scroll_to_me(Some(egui::Align::Min));
+                        ui.ctx().data_mut(|d| d.remove::<String>(egui::Id::new("problem-field")));
+                    }
+                    changed |= field.inner;
+                    continue;
                 }
                 changed |= self.field(
                     ui,
@@ -1139,6 +1222,7 @@ impl Catalog {
             );
         }
         NodeFormResponse {
+            translated_row,
             changed,
             help: help_request,
             font_conversion,
@@ -1157,7 +1241,7 @@ impl Catalog {
             .and_then(|row| row["appearance_group"].as_str())
             .unwrap_or(id)
     }
-    fn appearance_options(&self, node: &Value) -> Vec<(String, String)> {
+    pub(crate) fn appearance_options(&self, node: &Value) -> Vec<(String, String)> {
         let root = self.character_group(node["character"].as_str().unwrap_or(""));
         let mut options: Vec<(String, String)> = Vec::new();
         for row in self.data["characters"].as_array().into_iter().flatten() {
@@ -1186,7 +1270,7 @@ impl Catalog {
         number_duplicate_labels(&mut options);
         options
     }
-    fn select_appearance(&self, node: &mut Value, selected: &str) {
+    pub(crate) fn select_appearance(&self, node: &mut Value, selected: &str) {
         let (character, appearance) = match selected {
             "@original" => ("player", Some("original")),
             "@beautified" => ("player", Some("beautified")),
@@ -1589,7 +1673,7 @@ impl Catalog {
                                     if !resource_matches(id, name, query) {
                                         continue;
                                     }
-                                    let number = id.parse::<i64>().expect("embedded lover number");
+                                    let Ok(number) = id.parse::<i64>() else { continue };
                                     if ui
                                         .selectable_label(
                                             value == number,
@@ -1613,6 +1697,11 @@ impl Catalog {
                     node[key] = json!(value);
                 }
             });
+            let matches = options.iter().filter(|(id, _)| id.parse::<i64>() == Ok(value)).count();
+            if matches != 1 {
+                let warning = if matches == 0 { "profile.lover_missing" } else { "profile.lover_duplicate" };
+                ui.colored_label(ui.visuals().warn_fg_color, crate::i18n::key(warning));
+            }
             return changed;
         }
         let specific = format!("field.{}.{}", node["type"].as_str().unwrap_or(""), key);
@@ -1897,13 +1986,18 @@ impl Catalog {
                         }
                         "multiline" | "code" => {
                             let mut s = value.as_str().unwrap_or("").to_owned();
-                            let c = ui
-                                .add(
-                                    egui::TextEdit::multiline(&mut s)
-                                        .desired_rows(if kind == "code" { 8 } else { 4 })
-                                        .desired_width(f32::INFINITY),
-                                )
-                                .changed();
+                            let edit=egui::TextEdit::multiline(&mut s)
+                                .desired_rows(if kind=="code"{8}else{4})
+                                .desired_width(f32::INFINITY).show(ui);
+                            let c=edit.response.changed();
+                            if node["type"]=="say" && key=="text" && edit.response.has_focus(){
+                                if let Some(cursor)=edit.cursor_range{
+                                    let [a,b]=cursor.sorted_cursors();
+                                    let start=s.char_indices().nth(a.index).map_or(s.len(),|x|x.0);
+                                    let end=s.char_indices().nth(b.index).map_or(s.len(),|x|x.0);
+                                    ui.data_mut(|d|d.insert_temp(egui::Id::new("line-selection"),(s.clone(),start,end)));
+                                }
+                            }
                             if c {
                                 reset |= optional && s.is_empty();
                                 value = s.into();
@@ -1923,7 +2017,7 @@ impl Catalog {
                         | "reward_entries"
                         | "reward_entries_optional"
                         | "custom_shop_items" => array_editor(self, ui, &mut value, kind, node_ids,
-                            (kind=="cases").then(||crate::game_flags::node_flag(node)).flatten()),
+                            (kind=="cases").then(||crate::game_flags::node_flag(node)).flatten(), None),
                         _ => {
                             let mut s = value.as_str().unwrap_or("").to_owned();
                             let mut c = false;
@@ -1980,7 +2074,10 @@ impl Catalog {
                                     tr("自定义")
                                 };
                                 let picker_id = ui.id().with("resource-browser");
-                                let popup = resource_combo(ui, "select", &display, |ui| {
+                                let preferred=if gallery::enabled(ui.ctx()){
+                                    match kind{"portrait"=>420.,"view"|"user_image"=>620.,_=>0.}
+                                }else{0.};
+                                let popup = resource_combo_width(ui,"select",&display,ui.available_width(),preferred,|ui| {
                                     if let Some(selection) = resource_picker::generic_selection(
                                         ui, node, key, kind, (present && !empty_optional_choice).then_some(s.as_str()), &options,
                                         optional.then_some(absent_label.as_str()), picker_id,
@@ -2314,6 +2411,7 @@ fn character_picker(
         let results = egui::Frame::group(ui.style()).show(ui, |ui| {
             picker.controls(ui);
             let options = picker.options(ui.ctx(), options);
+            let (options,ranks)=picker.ordered_people(ui.ctx(),options,resource_kind);
             keyboard_choice = adjacent_resource(
                 &options,
                 picker.current(selected).unwrap_or(""),
@@ -2344,17 +2442,23 @@ fn character_picker(
             egui::ScrollArea::vertical()
                 .max_height(220.0)
                 .show(ui, |ui| {
+                    let actors=gallery::actors(ui.ctx());
+                    let mut previous=None;
                     for (id, name) in &options {
                         if resource_matches(id, name, &query) {
-                            let result = picker.row(
-                                ui,
-                                id,
-                                name,
-                                keyboard_choice.as_ref().map_or(
-                                    picker.current(selected) == Some(id.as_str()),
-                                    |choice| choice == id,
-                                ),
-                            );
+                            let active=keyboard_choice.as_ref().map_or(picker.current(selected)==Some(id.as_str()),|choice|choice==id);
+                            let result=if let Some(&rank)=ranks.get(id){
+                                if previous!=Some(rank){
+                                    ui.strong(crate::i18n::key(["grid.staged","editor.picker.recent","editor.picker.all"][rank as usize]));
+                                    previous=Some(rank);
+                                }
+                                ui.horizontal(|ui|{
+                                    let (rect,_)=ui.allocate_exact_size(egui::Vec2::splat(32.),egui::Sense::hover());
+                                    let person=if id=="player"&&actors[id]["appearance"]=="beautified"{"player_beautified"}else{id.as_str()};
+                                    gallery::thumbnail(ui,rect,person,Some(actors[id]["portrait"].as_str().unwrap_or("normal")),true);
+                                    picker.row(ui,id,name,active)
+                                }).inner
+                            }else{picker.row(ui,id,name,active)};
                             if keyboard_choice.as_ref() == Some(id) {
                                 result.request_focus();
                                 result.scroll_to_me(Some(egui::Align::Center));
@@ -2418,7 +2522,7 @@ pub(crate) fn resource_combo<R>(
     selected: &str,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
-    resource_combo_width(ui, id_salt, selected, ui.available_width(), contents)
+    resource_combo_width(ui, id_salt, selected, ui.available_width(), 0., contents)
 }
 
 fn resource_combo_width<R>(
@@ -2426,6 +2530,7 @@ fn resource_combo_width<R>(
     id_salt: impl std::hash::Hash,
     selected: &str,
     width: f32,
+    preferred: f32,
     contents: impl FnOnce(&mut Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
     ui.push_id(id_salt, |ui| {
@@ -2444,8 +2549,9 @@ fn resource_combo_width<R>(
         });
         let screen = ui.ctx().content_rect();
         let max_size = (screen.size() - egui::Vec2::splat(16.0)).max(egui::Vec2::splat(1.0));
+        let width=response.rect.width().max(preferred.min(max_size.x));
         let popup = egui::Popup::menu(&response)
-            .width(response.rect.width())
+            .width(width)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         // Keep the top-left corner fixed while resizing, including menus opened
         // above their button. Otherwise a bottom pivot moves against the drag.
@@ -2467,7 +2573,7 @@ fn resource_combo_width<R>(
             egui::Resize::default()
                 .id_salt("resource-popup-size")
                 .default_size(egui::vec2(
-                    response.rect.width(),
+                    width,
                     (screen.height() * 0.55).clamp(260.0, 560.0),
                 ))
                 .min_size(egui::vec2(220.0, 160.0).min(max_size))
@@ -2540,7 +2646,7 @@ impl SearchCombo {
         contents: impl FnOnce(&mut Ui, &str) -> R,
     ) -> egui::InnerResponse<Option<R>> {
         let width = self.width.unwrap_or(ui.spacing().combo_width);
-        resource_combo_width(ui, self.id, &self.selected, width, |ui| {
+        resource_combo_width(ui, self.id, &self.selected, width, 0., |ui| {
             search_menu(ui, contents)
         })
     }
@@ -2758,6 +2864,35 @@ fn dim_target_buttons(ui: &mut Ui, node: &mut Value) -> bool {
     if all && automatic && !changed {
         ui.small(key("editor.form.dim_all_auto"));
     }
+    changed
+}
+
+fn march_route(ui: &mut Ui, node: &mut Value) -> bool {
+    use crate::i18n::key;
+    ui.label(key("march.route"));
+    let route = format!(
+        "{} → {}",
+        node["key"].as_str().unwrap_or(""),
+        node["key2"].as_str().unwrap_or("")
+    );
+    let mut changed = false;
+    resource_combo(ui, "march-route", &route, |ui| {
+        search_menu(ui, |ui, query| {
+            for [from, to] in lom_core::validate::march_routes() {
+                let name = format!("{from} → {to}");
+                if resource_matches(from, &name, query)
+                    && ui.selectable_label(route == name, name).clicked()
+                {
+                    node["action"] = json!("show");
+                    node["key"] = json!(from);
+                    node["key2"] = json!(to);
+                    changed = true;
+                    ui.close();
+                }
+            }
+        });
+    });
+    ui.small(key("march.hint"));
     changed
 }
 
@@ -2987,7 +3122,9 @@ fn array_editor(
     kind: &str,
     node_ids: &[String],
     game_flag: Option<&str>,
+    choice: Option<(&Value, &mut Option<RowEdit>)>,
 ) -> bool {
+    let story = choice.as_ref().map_or(&Value::Null, |(story, _)| *story);
     let Some(array) = value.as_array_mut() else {
         return value_editor(ui, "内容", value, 0);
     };
@@ -2997,11 +3134,25 @@ fn array_editor(
     for i in 0..array.len() {
         ui.push_id(i, |ui| {
             egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(crate::i18n::message(
+                ui.horizontal_wrapped(|ui| {
+                    let title=ui.strong(crate::i18n::message(
                         "editor.form.item",
                         &[("index", (i + 1).to_string())],
                     ));
+                    if matches!(kind,"options"|"activity_options")&&array[i]["goto"].is_string(){
+                        let active=array[i]["remember"].is_string();
+                        let caption=crate::i18n::key(if active{"echo.forget"}else{"echo.remember"});
+                        let mut toggle=ui.small_button(&caption).clicked();
+                        title.context_menu(|ui|{
+                            if ui.button(&caption).clicked(){toggle=true;ui.close();}
+                        });
+                        if toggle{
+                            if active{
+                                if let Some(o)=array[i].as_object_mut(){o.remove("remember");}
+                            }else{array[i]["remember"]=json!(format!("echo_{}",uuid::Uuid::new_v4().simple()));}
+                            changed=true;
+                        }
+                    }
                     if ui.small_button("↑").clicked() && i > 0 {
                         swap = Some((i, i - 1));
                     }
@@ -3037,9 +3188,28 @@ fn array_editor(
                         changed = true;
                     }
                 }
+                if matches!(kind, "options" | "activity_options") && array[i].is_object()
+                    && story["nodes"].is_array()
+                {
+                    let row = &mut array[i];
+                    if kind == "options" {
+                        ui.label(crate::i18n::key("choice.caption"));
+                        let mut text = row["text"].as_str().unwrap_or_default().to_owned();
+                        if ui.add(egui::TextEdit::singleline(&mut text)
+                            .desired_width(f32::INFINITY)).changed() {
+                            row["text"] = text.into();
+                            changed = true;
+                        }
+                    }
+                    changed |= dice::target(catalog, ui, row, story, node_ids);
+                    ui.collapsing(crate::i18n::key("dice.advanced"), |ui| {
+                        changed |= value_editor(ui, "options", row, 1);
+                    });
+                    return;
+                }
                 if let Some(obj) = array[i].as_object_mut() {
                     for (key, val) in obj.iter_mut() {
-                        if kind == "activity_options" && key != "goto"
+                        if key=="remember" || kind == "activity_options" && key != "goto"
                             || kind == "options" && matches!(key.as_str(), "kind" | "action" | "contribution")
                         {
                             continue;
@@ -3141,9 +3311,15 @@ fn array_editor(
     }
     if let Some(i) = remove {
         array.remove(i);
+        if let Some((_, edit)) = choice {
+            *edit = Some(RowEdit::Remove("options", i));
+        }
         changed = true;
     } else if let Some((a, b)) = swap {
         array.swap(a, b);
+        if let Some((_, edit)) = choice {
+            *edit = Some(RowEdit::Swap("options", a, b));
+        }
         changed = true;
     }
     let reference_kind = if kind == "skill_list" {
@@ -3809,6 +3985,66 @@ mod tests {
         assert_eq!(preview_story(&context, &story).as_ref(), &story);
     }
 
+    #[test]
+    fn portrait_gallery_keyboard_is_temporary_until_confirmed_and_escape_never_writes() {
+        for confirm in [false, true] {
+            let catalog = Catalog::new();
+            let ctx = egui::Context::default();
+            let mut g = gallery::Gallery::default();
+            g.begin(&ctx);
+            set_preview_scope(&ctx, "main", "enter");
+            let mut n = json!({"type":"show","id":"enter","character":"girl5","position":"L","portrait":"normal"});
+            let original = n.clone();
+            let options = catalog.options("portrait", &n, &[], &[]);
+            let first = options.iter().position(|(id, _)| id == "normal").unwrap();
+            let (output, _) = field_frame(&catalog, &ctx, &mut n, "portrait", "portrait", vec![]);
+            let events = click(&output, egui::accesskit::Role::ComboBox, &options[first].1);
+            field_frame(&catalog, &ctx, &mut n, "portrait", "portrait", events);
+            let press = |key| {
+                vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            };
+            let (_, changed) = field_frame(
+                &catalog,
+                &ctx,
+                &mut n,
+                "portrait",
+                "portrait",
+                press(egui::Key::ArrowDown),
+            );
+            assert!(!changed);
+            assert_eq!(n, original);
+            let story = json!({"id":"main","start":"enter","nodes":[n.clone()]});
+            assert_eq!(
+                preview_story(&ctx, &story)["nodes"][0]["portrait"],
+                options[first + 1].0
+            );
+            let (_, changed) = field_frame(
+                &catalog,
+                &ctx,
+                &mut n,
+                "portrait",
+                "portrait",
+                press(if confirm {
+                    egui::Key::Enter
+                } else {
+                    egui::Key::Escape
+                }),
+            );
+            assert_eq!(changed, confirm);
+            if confirm {
+                assert_eq!(n["portrait"], options[first + 1].0);
+            } else {
+                assert_eq!(n, original);
+            }
+            assert_eq!(preview_story(&ctx, &story).as_ref(), &story);
+        }
+    }
     #[test]
     fn portrait_arrow_keys_select_and_preview_without_closing_the_list() {
         let catalog = Catalog::new();
@@ -5931,6 +6167,63 @@ mod tests {
         }
     }
     #[test]
+    fn choice_form_shows_the_target_line_in_a_narrow_editor_and_changes_only_its_branch() {
+        use egui::accesskit::Role;
+        let catalog = Catalog::new();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let story = json!({"id":"main","title":"山中","start":"ask","nodes":[
+            {"id":"ask","type":"choice","options":[
+                {"text":"收下","goto":"accept","remember":"echo_umbrella"},
+                {"text":"让她留着","goto":"decline"}]},
+            {"id":"accept","type":"say","character":"sister1","text":"收伞到屋里来。"},
+            {"id":"decline","type":"say","character":"sister1","text":"还要走很远呢。"}
+        ]});
+        let ids = ["ask".to_owned(), "accept".to_owned(), "decline".to_owned()];
+        let mut node = story["nodes"][0].clone();
+        let draw = |node: &mut Value, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO, egui::vec2(280.0, 1320.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        catalog.node_form_in(ui, node, &ids, &[], &story);
+                    });
+                },
+            )
+        };
+        draw(&mut node, vec![]);
+        let output = draw(&mut node, vec![]);
+        let nodes = &output.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        let labels = nodes.iter().filter_map(|(_, widget)| {
+            let label = widget.value().or_else(|| widget.label())?;
+            if widget.role() == Role::ComboBox && label.contains('。') {
+                assert!(widget.bounds().unwrap().x1 <= 273.0);
+                Some(label)
+            } else {
+                None
+            }
+        }).collect::<Vec<_>>();
+        assert_eq!(labels.len(), 2);
+        let first = labels.iter().find(|label| label.contains("收伞")).unwrap();
+        assert!(labels.iter().any(|label| label.contains("还要走")));
+        assert_eq!(node, story["nodes"][0]);
+        let opened = draw(&mut node, click(&output, Role::ComboBox, first));
+        let target = opened.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+            .find_map(|(_, n)| n.label().filter(|s| n.role() == Role::Button && s.contains("还要走")))
+            .expect("second target should be selectable");
+        draw(&mut node, click(&opened, Role::Button, target));
+        let mut expected = story["nodes"][0].clone();
+        expected["options"][0]["goto"] = json!("decline");
+        assert_eq!(node, expected);
+    }
+
+    #[test]
     fn choice_targets_use_one_selector_and_preserve_invalid_json() {
         use egui::accesskit::Role;
         let catalog = Catalog::new();
@@ -5957,6 +6250,7 @@ mod tests {
                             value,
                             "options",
                             &["end1".into(), "end2".into()],
+                            None,
                             None,
                         );
                     });
@@ -6212,7 +6506,12 @@ fn localized_rows(value: &Value, category: &str) -> Vec<(String, String)> {
         })
         .collect()
 }
-fn pick(
+pub(crate) fn body_range(ctx: &egui::Context, node: &Value) -> Option<std::ops::Range<usize>> {
+    let (text, a, b) =
+        ctx.data(|d| d.get_temp::<(String, usize, usize)>(egui::Id::new("line-selection")))?;
+    (node["text"] == text && text.get(a..b).is_some()).then_some(a..b)
+}
+pub(crate) fn pick(
     ui: &mut Ui,
     row: &mut Value,
     key: &str,

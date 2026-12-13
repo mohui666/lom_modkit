@@ -62,19 +62,29 @@ fn original_chapter_edit_soak() {
             let nodes = app.story()["nodes"].as_array().unwrap();
             let len = nodes.len();
             let pivot = (len / 2 + edits * 17) % (len - 1);
-            let index = (pivot..len - 1)
-                .chain(1..pivot)
+            // Inserting after an old adjacent goto normalizes it to ordinary
+            // fallthrough. Exercise all old links, then keep editing the result.
+            let mut candidates = (pivot..len - 1).chain(0..pivot);
+            let index = candidates
+                .clone()
                 .find(|&index| {
                     nodes[index]["goto"].is_string()
                         && nodes[index]["goto"] == nodes[index + 1]["id"]
                 })
-                .unwrap();
+                .or_else(|| candidates.find(|&index| lom_core::analysis::follows_next(&nodes[index])))
+                .expect("chapter should still contain an editable linear edge");
+            let continuation = nodes[index + 1]["id"].clone();
             app.selected = index;
             app.center = Center::Node;
             let start = Instant::now();
             app.paste();
             slowest_insert = slowest_insert.max(start.elapsed());
             assert!(app.error.is_none(), "{:?}", app.error);
+            let story = app.story();
+            assert_eq!(story["nodes"][index + 2]["id"], continuation);
+            let inserted = story["nodes"][index + 1]["id"].as_str().unwrap();
+            assert!(lom_core::analysis::successors(story, index).iter().any(|id| id == inserted));
+            assert_eq!(lom_core::analysis::successors(story, index + 1), [continuation.as_str().unwrap()]);
             edits += 1;
             edit_at = tick + Duration::from_millis(4750);
         }
@@ -257,6 +267,22 @@ fn release_editor_stress_profile() {
         }
         app.install(project);
         println!("STRESS project chapters=10 nodes_per_chapter={per_chapter} total_nodes={} media_mib=64 debug={}", per_chapter * 10, cfg!(debug_assertions));
+        // Measure just the UI part of dispatch, with neither full project
+        // destruction nor game startup charged to the two capture paths.
+        let mut deep_copy = Vec::new();
+        let mut freeze = Vec::new();
+        for _ in 0..7 {
+            let started = Instant::now();
+            let full = std::hint::black_box(app.project.clone());
+            deep_copy.push(started.elapsed().as_secs_f64() * 1000.);
+            let started = Instant::now();
+            let snapshot = std::hint::black_box(app.project_snapshot());
+            freeze.push(started.elapsed().as_secs_f64() * 1000.);
+            drop(snapshot);
+            drop(full);
+        }
+        report(&format!("{per_chapter}_f5_copy"), &mut deep_copy);
+        report(&format!("{per_chapter}_f5_snapshot"), &mut freeze);
         let ctx = egui::Context::default();
         let draw = |app: &mut App, mode: usize| {
             let mut parts = [0.0; 4];
@@ -389,5 +415,99 @@ fn release_editor_stress_profile() {
         let reopened = Project::open(saved.path()).unwrap();
         assert_eq!(reopened.stories, app.project.stories);
         assert_eq!(reopened.assets.len(), app.project.assets.len());
+    }
+}
+
+/// Drive the same form update, revision tracking and complete egui frame as
+/// a normal edit. The component benchmark above deliberately covers raw writes.
+#[test]
+#[ignore = "manual release-build comparison of full editor frames"]
+fn profile_whole_editor_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut draw = |app: &mut App| {
+        std::hint::black_box(ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1580., 960.),
+                )),
+                ..Default::default()
+            },
+            |ctx| eframe::App::update(app, ctx, &mut frame),
+        ));
+    };
+    for count in [500, 2000, 10000] {
+        let mut app = app();
+        app.recovery_dir = temp.path().join(format!("recovery-{count}"));
+        app.frame = 2;
+        let mut project = Project::new();
+        let nodes = (0..count)
+            .map(|i| {
+                if i % 13 == 5 && i + 2 < count {
+                    json!({"id":format!("s{i}"),"type":"choice","options":[
+                        {"text":"收下","goto":format!("s{}",i+1)},
+                        {"text":"还给她","goto":format!("s{}",i+2)}]})
+                } else {
+                    json!({"id":format!("s{i}"),"type":"say","mode":"narrative",
+                        "text":format!("走到屋檐下的第 {i} 步，雨还没有停。")})
+                }
+            })
+            .collect::<Vec<_>>();
+        project.stories.insert(
+            "main".into(),
+            json!({"story_schema":2,"id":"main","title":"夜雨","start":"s0","nodes":nodes}),
+        );
+        app.install(project);
+        app.current = "main".into();
+        app.center = Center::Node;
+        app.selected = count - 1;
+        for (view, label) in [(View::Stage, "stage"), (View::Graph, "graph")] {
+            app.view = view;
+            let start = Instant::now();
+            draw(&mut app);
+            let first = start.elapsed().as_secs_f64() * 1000.;
+            for _ in 0..3 {
+                draw(&mut app);
+            }
+            let mut line = app.story()["nodes"][count - 1].clone();
+            let mut tick = 0;
+            for edit in [false, true] {
+                let mut samples = Vec::new();
+                for _ in 0..36 {
+                    let started = Instant::now();
+                    if edit {
+                        tick += 1;
+                        line["text"] = format!("屋檐下的雨声 {label} {tick}").into();
+                        app.replace_authored_step(line.clone(), None);
+                    }
+                    draw(&mut app);
+                    samples.push(started.elapsed().as_secs_f64() * 1000.);
+                    assert_eq!(app.story()["nodes"][count - 1], line);
+                    assert_eq!(app.selected, count - 1);
+                    assert!(app.error.is_none(), "{:?}", app.error);
+                }
+                samples.sort_by(f64::total_cmp);
+                println!(
+                    "FRAME count={count} view={label} edit={edit} open_ms={first:.3} median_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+                    samples[18], samples[34], samples[35]
+                );
+            }
+            app.flush();
+            let started = Instant::now();
+            for _ in 0..20 {
+                std::hint::black_box(app.history_label(false));
+            }
+            println!(
+                "UNDO_LABEL count={count} view={label} mean_ms={:.3}",
+                started.elapsed().as_secs_f64() * 50.
+            );
+            assert!(app.dirty());
+            app.undo();
+            assert_ne!(app.story()["nodes"][count - 1], line);
+            app.redo();
+            assert_eq!(app.story()["nodes"][count - 1], line);
+        }
     }
 }

@@ -19,6 +19,7 @@ namespace MortalModHost
         public string AvatarFile;
         public string SocialThumbnailFile;
         public int InitialAffinity;
+        public int? LoverId;
         public float Scale = 100f;
         public string Extends;
         public string ArtFacing;

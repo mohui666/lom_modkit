@@ -128,7 +128,7 @@ namespace MortalModHost
                     current.EndNotReached(location);
                     return true;
                 }
-                if (!current.Recording)
+                if (!current.InScope)
                 {
                     if (node != current.Request.EntryNode) return false;
                     try { current.StartSegment(); }
@@ -136,7 +136,7 @@ namespace MortalModHost
                 }
                 current.SegmentEndEntered = node == current.Request.EndNode;
             }
-            current.NodeChanged();
+            if (!current.NodeChanged(story, node, kind)) return true;
             if (current.Request.Terminals.Contains(location))
             {
                 if (current.Request.EndNode != null && !current.SegmentEndEntered)
@@ -156,6 +156,15 @@ namespace MortalModHost
                 return true;
             }
             return false;
+        }
+
+        // Writer.ProcessTokens runs after the new line has cleared the old
+        // text. Entering a say node alone is several frames too early.
+        internal static void LineStarted(Writer writer)
+        {
+            var session = _session;
+            if (session != null && session.WaitForLine)
+                session.ReturnDialog = writer.GetComponent<SayDialog>();
         }
 
         internal static void Fail(string reason)
@@ -190,7 +199,13 @@ namespace MortalModHost
             internal readonly VideoRenderRequest Request;
             internal bool Running, Staged, End, TerminalCard;
             internal bool SegmentEndEntered;
-            internal bool Recording { get { return Request.EndNode == null || _segmentStarted; } }
+            internal bool InScope { get { return Request.EndNode == null || _segmentStarted; } }
+            private bool Recording { get { return InScope && _visits.Count >= Request.SkipVisits + 1; } }
+            private readonly List<object> _visits = new List<object>();
+            private int _prefix;
+            private bool _cutAtReturn;
+            internal bool WaitForLine;
+            internal SayDialog ReturnDialog;
             internal string Failure;
             internal EndGamePanel CardPanel;
             private readonly int _width, _height, _refresh, _captureFps, _vSync, _targetFps;
@@ -278,7 +293,7 @@ namespace MortalModHost
                 Check(AkSoundEngine.SetOfflineRenderingFrameTime(1f / Request.Fps), "设置原生音频帧率");
                 VideoAudioMixer.Begin(FileAt("custom.wav"), Request.Fps);
                 Running = true;
-                if (Recording) Status(Directory, "running", 0, 0, "正在生成游戏原生视频");
+                if (InScope) Status(Directory, "running", 0, 0, "正在生成游戏原生视频");
                 _owner.StartCoroutine(Capture());
             }
 
@@ -295,7 +310,26 @@ namespace MortalModHost
                     + Request.EntryStory + "/" + Request.EndNode + "。请检查起止步骤和预设选项。";
             }
 
-            internal void NodeChanged() { _choiceLocation = null; _choiceElapsed = 0; }
+            internal bool NodeChanged(string story, string node, string kind)
+            {
+                _choiceLocation = null; _choiceElapsed = 0;
+                if (_visits.Count == 0 && (story != Request.EntryStory || node != Request.EntryNode))
+                    return true; // Editor-generated stage prelude.
+                if (_visits.Count >= 200000)
+                {
+                    Failure = "执行次数超过视频索引上限，请检查循环或缩小录制范围";
+                    return false;
+                }
+                int frame = _prefix + _frames;
+                ReturnDialog = null;
+                WaitForLine = kind == "say" && Request.ReturnLocation != null && _visits.Count == Request.ReturnVisit
+                    && Request.ReturnLocation == story + "/" + node && _frames == Request.ReturnLength;
+                _visits.Add(new Dictionary<string, object>
+                {
+                    {"story", story}, {"node", node}, {"kind", kind}, {"frame", frame}
+                });
+                return true;
+            }
 
             internal void Tick()
             {
@@ -304,7 +338,7 @@ namespace MortalModHost
                 // end-of-frame callbacks, so cancellation must also live here.
                 if (File.Exists(FileAt("cancel"))) { Finish("cancelled", "视频生成已取消"); return; }
                 if (Failure != null) { Finish("error", Failure); return; }
-                if (!Running || !Recording)
+                if (!Running || !InScope || _visits.Count == 0)
                 {
                     if (Time.realtimeSinceStartup - _preparedAt > 60)
                         Finish("error", Running ? "等待片段起点超时：" + Request.EntryStory + "/" + Request.EntryNode : "游戏演出启动超时");
@@ -375,6 +409,17 @@ namespace MortalModHost
                         if (!Ready()) throw new InvalidOperationException("生成期间游戏窗口尺寸发生变化，请保持游戏窗口尺寸");
                         if (!Recording)
                         {
+                            if (End) throw new InvalidOperationException("未到达重录起点，请重新生成完整视频");
+                            // Advance through the exact same story and audio clocks.
+                            // No frames are read back, encoded or written for this prefix.
+                            if (InScope && _visits.Count > 0)
+                            {
+                                _prefix++;
+                                if (_prefix % Request.Fps == 0)
+                                    Status(Directory, "running", 0, 0, "正在还原舞台：" + RuntimeTrace.CurrentStory + "/" + RuntimeTrace.CurrentNode);
+                                if (_prefix >= Request.MaxSeconds * Request.Fps)
+                                    throw new InvalidOperationException("未能在时限内到达重录起点");
+                            }
                             // Advance the audio clocks so looping prelude tracks
                             // continue into the clip, while discarding their lead-in.
                             _nativeAudio.Frame(false);
@@ -408,10 +453,19 @@ namespace MortalModHost
                         _nativeAudio.Frame();
                         VideoAudioMixer.Frame();
                         _frames++;
+                        // Capture the change of speaker as well. Reuse only after
+                        // the new dialogue itself is visible. A shorter line, a
+                        // different path or a delayed writer keeps recording.
+                        if (WaitForLine && ReturnDialog != null && ReturnDialog.StoryTextObject != null
+                            && !string.IsNullOrWhiteSpace(ReturnDialog.StoryTextObject.text)
+                            && _frames - Request.ReturnLength >= Request.Fps / 5)
+                        {
+                            _cutAtReturn = End = true;
+                        }
                         if (_frames % Request.Fps == 0)
                             Status(Directory, "running", _frames, (double)_frames / Request.Fps,
                                 "正在生成：" + RuntimeTrace.CurrentStory + "/" + RuntimeTrace.CurrentNode);
-                        if ((double)_frames / Request.Fps >= Request.MaxSeconds)
+                        if ((double)(_prefix + _frames) / Request.Fps >= Request.MaxSeconds)
                             throw new InvalidOperationException("视频超过最长生成时间，停止于 " + RuntimeTrace.CurrentStory + "/" + RuntimeTrace.CurrentNode);
                     }
                     catch (Exception error) { Finish("error", error.Message); yield break; }
@@ -484,6 +538,10 @@ namespace MortalModHost
                             }
                             if (!File.Exists(FileAt("video.mp4")) || new FileInfo(FileAt("video.mp4")).Length == 0)
                                 throw new InvalidOperationException("视频编码器没有生成成片");
+                            File.WriteAllText(FileAt("timeline.json"), ScenarioState.ToJson(new Dictionary<string, object>
+                            {
+                                {"visits", _visits}, {"prefix", _prefix}, {"frames", _frames}, {"cut", _cutAtReturn}
+                            }), new UTF8Encoding(false));
                         }
                         if (File.Exists(FileAt("cancel"))) { state = "cancelled"; message = "视频生成已取消"; }
                     }

@@ -41,6 +41,7 @@ pub(crate) fn set_preview_scope(ctx: &egui::Context, story_id: &str, node_id: &s
             .as_ref()
             .is_none_or(|old| old.story != next.story || old.node != next.node)
         {
+            data.remove::<(String,usize,usize)>(egui::Id::new("line-selection"));
             data.remove::<PreviewDraft>(draft_id());
         }
         data.insert_temp(scope_id(), next);
@@ -271,6 +272,9 @@ struct Cursor {
     order: Vec<String>,
     order_tab: Option<u8>,
     character_recent_revision: u64,
+    plain_list: bool,
+    continuous: bool,
+    guided: bool,
     manual_id: Option<egui::Id>,
 }
 
@@ -338,6 +342,227 @@ impl<'a> Picker<'a> {
         }
     }
 
+    pub(super) fn ordered_people(
+        &self,
+        ctx: &egui::Context,
+        options: Vec<(String, String)>,
+        kind: &str,
+    ) -> (Vec<(String, String)>, BTreeMap<String, u8>) {
+        let mut group = BTreeMap::new();
+        if !gallery::enabled(ctx)
+            || self.cursor.tab != 0
+            || !matches!(kind, "character" | "character_group" | "mood_character")
+        {
+            return (options, group);
+        }
+        let actors = gallery::actors(ctx);
+        let recent = preferences(ctx)
+            .preferences
+            .recent
+            .get("character")
+            .cloned()
+            .unwrap_or_default();
+        let mut rows = options;
+        let source = lom_core::validate::editor_data()["characters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| Some((r["id"].as_str()?, r)))
+            .collect::<BTreeMap<_, _>>();
+        if kind == "character_group" {
+            for cid in actors
+                .as_object()
+                .into_iter()
+                .flat_map(|o| o.keys())
+                .chain(recent.iter())
+            {
+                if rows.iter().any(|(k, _)| k == cid) {
+                    continue;
+                }
+                if let Some(info) = source.get(cid.as_str()) {
+                    if let Some(name) = rows
+                        .iter()
+                        .find(|(k, _)| info["appearance_group"] == *k)
+                        .map(|p| p.1.clone())
+                    {
+                        rows.push((cid.clone(), name));
+                    }
+                }
+            }
+        }
+        for (id, label) in &mut rows {
+            let rank = if actors.get(id.as_str()).is_some() {
+                0
+            } else if recent.contains(id) {
+                1
+            } else {
+                2
+            };
+            group.insert(id.clone(), rank);
+            let role = source
+                .get(id.as_str())
+                .and_then(|n| n["appearance_name"].as_str())
+                .map(tr);
+            let style = if actors[id.as_str()]["appearance"] == "beautified" {
+                Some(tr("美颜"))
+            } else {
+                role
+            };
+            if let Some(style) = style.filter(|s| !s.is_empty() && !label.contains(s)) {
+                label.push_str(&format!(" · {style}"));
+            }
+            let mark = if id.starts_with("user:") {
+                "grid.project"
+            } else {
+                "grid.official"
+            };
+            label.push_str(&format!(" · {}", crate::i18n::key(mark)));
+        }
+        rows.sort_by_key(|(id, _)| {
+            let rank = group[id];
+            (
+                rank,
+                if rank == 1 {
+                    recent.iter().position(|v| v == id).unwrap_or(0)
+                } else {
+                    0
+                },
+            )
+        });
+        (rows, group)
+    }
+    fn tiles(
+        &mut self,
+        ui: &mut Ui,
+        selected: Option<&str>,
+        items: &[(String, String)],
+        query: &str,
+        keyboard: Option<&String>,
+        face: bool,
+    ) -> Option<String> {
+        let mut groups = Vec::<(Option<String>, Vec<usize>)>::new();
+        let mut by_place = BTreeMap::new();
+        let mut rest = vec![];
+        let mut result = None;
+        let lower = query.to_lowercase();
+        for (index, (id, label)) in items.iter().enumerate() {
+            if face {
+                if resource_matches(id, label, &lower) {
+                    rest.push(index);
+                }
+            } else if let Some(location) = gallery::place(id, label) {
+                let group = *by_place.entry(location.clone()).or_insert_with(|| {
+                    groups.push((Some(location), vec![]));
+                    groups.len() - 1
+                });
+                groups[group].1.push(index);
+            } else if resource_matches(id, label, &lower) {
+                rest.push(index);
+            }
+        }
+        if !rest.is_empty() {
+            groups.push((None, rest));
+        }
+        let width = ui.available_width();
+        let columns = ((width / if face { 92. } else { 190. }).floor() as usize)
+            .clamp(1, if face { 6 } else { 3 });
+        for (group, indices) in groups {
+            if let Some(place) = group {
+                if !resource_matches("", &place, &lower)
+                    && !indices
+                        .iter()
+                        .any(|&i| resource_matches(&items[i].0, &items[i].1, &lower))
+                {
+                    continue;
+                }
+                let title = if crate::i18n::locale() == "chs" {
+                    crate::i18n::simplified_label(&place)
+                } else {
+                    tr(&place)
+                };
+                ui.strong(title);
+            } else if !face {
+                ui.strong(crate::i18n::key("grid.unknown"));
+            }
+            let cols = if face {
+                columns
+            } else {
+                columns.min(indices.len().max(1))
+            };
+            let tile_width =
+                ((width - ui.spacing().item_spacing.x * (cols - 1) as f32) / cols as f32).max(55.);
+            for row in indices.chunks(cols) {
+                ui.horizontal(|ui| {
+                    for &i in row {
+                        let (id, name) = &items[i];
+                        ui.push_id(id, |ui| {
+                            ui.vertical(|ui| {
+                                ui.set_width(tile_width);
+                                let h = if face {
+                                    tile_width.min(145.)
+                                } else {
+                                    (tile_width * 0.5625).min(205.)
+                                };
+                                let (rect, r) = ui.allocate_exact_size(
+                                    egui::vec2(tile_width, h),
+                                    egui::Sense::click(),
+                                );
+                                let active = self.current(selected) == Some(id.as_str());
+                                let lookup = self.source["character"].as_str().unwrap_or("");
+                                let lookup = if lookup == "player"
+                                    && self.source["appearance"] == "beautified"
+                                {
+                                    "player_beautified"
+                                } else {
+                                    lookup
+                                };
+                                gallery::thumbnail(
+                                    ui,
+                                    rect.shrink(2.),
+                                    if face { lookup } else { id },
+                                    face.then_some(id.as_str()),
+                                    face,
+                                );
+                                if active || r.hovered() {
+                                    ui.painter().rect_stroke(
+                                        rect,
+                                        4,
+                                        egui::Stroke::new(
+                                            2.0_f32,
+                                            crate::shell::accent_for(ui.ctx()),
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                }
+                                let button = self.row(ui, id, name, active);
+                                if keyboard == Some(id) {
+                                    button.request_focus();
+                                    button.scroll_to_me(Some(egui::Align::Center));
+                                }
+                                if r.clicked() || button.clicked() {
+                                    if face {
+                                        self.record(ui.ctx(), Some(id));
+                                        self.cancel(ui.ctx());
+                                        result = Some(id.clone());
+                                        ui.close();
+                                    } else {
+                                        self.choose(ui, Some(id.clone()));
+                                    }
+                                } else if (r.hovered() || button.hovered())
+                                    && keyboard.is_none()
+                                    && !active
+                                    && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
+                                {
+                                    self.choose(ui, Some(id.clone()));
+                                }
+                            })
+                        });
+                    }
+                });
+            }
+        }
+        result
+    }
     pub(super) fn current<'b>(&'b self, selected: Option<&'b str>) -> Option<&'b str> {
         if self.browse {
             if let Some(candidate) = &self.cursor.candidate {
@@ -360,15 +585,17 @@ impl<'a> Picker<'a> {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            let mut browse = self.browse;
-            if ui
-                .checkbox(&mut browse, crate::i18n::key("editor.picker.browse"))
-                .on_hover_text(crate::i18n::key("editor.picker.browse_hint"))
-                .changed()
-            {
-                self.browse = browse;
-                self.cancel(ui.ctx());
-                update_preferences(ui.ctx(), |preferences| preferences.browse_preview = browse);
+            if !self.cursor.guided {
+                let mut browse = self.browse;
+                if ui
+                    .checkbox(&mut browse, crate::i18n::key("editor.picker.browse"))
+                    .on_hover_text(crate::i18n::key("editor.picker.browse_hint"))
+                    .changed()
+                {
+                    self.browse = browse;
+                    self.cancel(ui.ctx());
+                    update_preferences(ui.ctx(), |preferences| preferences.browse_preview = browse);
+                }
             }
             if tabs {
                 for (tab, label) in [
@@ -674,6 +901,59 @@ pub(super) fn generic_selection(
     owner: egui::Id,
 ) -> Option<Option<String>> {
     let mut picker = Picker::with_id(ui, node, key, kind, selected, owner);
+    let enhanced = gallery::enabled(ui.ctx());
+    let face = kind == "portrait";
+    let visuals = enhanced
+        && (face || kind == "view" || kind == "user_image" && node["type"] == "background");
+    let audio = enhanced && matches!(kind, "music" | "sound_name" | "voice");
+    if visuals {
+        let mut grid = !picker.cursor.plain_list;
+        if ui
+            .checkbox(
+                &mut grid,
+                crate::i18n::key(if face { "grid.faces" } else { "grid.locations" }),
+            )
+            .changed()
+        {
+            picker.cancel(ui.ctx());
+            picker.cursor.plain_list = !grid;
+        }
+    }
+    if audio {
+        if ui
+            .checkbox(
+                &mut picker.cursor.continuous,
+                crate::i18n::key("grid.continuous"),
+            )
+            .changed()
+        {
+            picker.cancel(ui.ctx());
+        }
+        gallery::sound_list(ui);
+    }
+    let grid = visuals && !picker.cursor.plain_list;
+    picker.cursor.guided = grid || audio && picker.cursor.continuous;
+    if picker.cursor.guided {
+        picker.browse = true;
+        if key_for_picker(
+            ui,
+            ui.id().with("search"),
+            picker.cursor.manual_id,
+            egui::Key::Escape,
+        ) {
+            picker.cancel(ui.ctx());
+            picker.save(ui);
+            ui.close();
+            return None;
+        }
+        ui.small(crate::i18n::key(if face {
+            "grid.hover"
+        } else if grid {
+            "grid.try"
+        } else {
+            "grid.listen_tip"
+        }));
+    }
     picker.controls(ui);
     let options = picker.options(ui.ctx(), options);
     let search_id = ui.id().with("search");
@@ -694,6 +974,9 @@ pub(super) fn generic_selection(
     let current = picker.current(selected).unwrap_or("").to_owned();
     let keyboard_choice = adjacent_resource(&options, &current, &search.to_lowercase(), direction);
     if let Some(choice) = &keyboard_choice {
+        if audio && picker.cursor.continuous {
+            gallery::audition(ui, node, choice);
+        }
         if picker.choose(ui, Some(choice.clone())) && selected != Some(choice.as_str()) {
             selection = Some(Some(choice.clone()));
         }
@@ -722,17 +1005,47 @@ pub(super) fn generic_selection(
             }
             ui.separator();
         }
-        for (id, name) in &options {
-            if resource_matches(id, name, &search.to_lowercase()) {
+        if grid {
+            if let Some(id) = picker.tiles(
+                ui,
+                selected,
+                &options,
+                &search,
+                keyboard_choice.as_ref(),
+                face,
+            ) {
+                selection = Some(Some(id));
+            }
+        } else {
+            let lower = search.to_lowercase();
+            for (id, name) in &options {
+                if !resource_matches(id, name, &lower) {
+                    continue;
+                }
                 let active = picker.current(selected) == Some(id.as_str());
-                let response = picker.row(ui, id, name, active);
+                let response = if audio {
+                    ui.horizontal(|ui| {
+                        if ui.small_button(crate::i18n::key("grid.listen")).clicked() {
+                            gallery::audition(ui, node, id);
+                        }
+                        picker.row(ui, id, name, active)
+                    })
+                    .inner
+                } else {
+                    picker.row(ui, id, name, active)
+                };
                 if keyboard_choice.as_ref() == Some(id) {
                     response.request_focus();
                     response.scroll_to_me(Some(egui::Align::Center));
                 }
-                if response.clicked() && picker.choose(ui, Some(id.clone())) {
-                    selection = Some(Some(id.clone()));
-                    ui.close();
+                if response.clicked() {
+                    if audio && picker.cursor.continuous {
+                        gallery::audition(ui, node, id);
+                    }
+                    if picker.choose(ui, Some(id.clone())) {
+                        selection = Some(Some(id.clone()));
+                        ui.close();
+                    }
                 }
             }
         }
@@ -778,6 +1091,44 @@ pub(super) fn cancel_generic(ui: &Ui, owner: egui::Id) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranked_people_keep_the_staged_variant_and_never_cross_scope() {
+        let ctx = egui::Context::default();
+        let mut gallery = gallery::Gallery::default();
+        gallery.begin(&ctx);
+        let node = json!({"id":"s","type":"say","character":"player"});
+        set_preview_scope(&ctx, "a", "s");
+        update_preferences(&ctx, |prefs| {
+            prefs
+                .recent
+                .insert("character".into(), vec!["player".into()]);
+        });
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default()
+                .show(ctx, |ui| {
+                    let picker =
+                        Picker::new(ui, &node, "character", "character_group", Some("player"));
+                    let list = vec![
+                        ("user:demo.girl".into(), "虞小梅".into()),
+                        ("player".into(), "赵活".into()),
+                        ("girl5".into(), "虞小梅".into()),
+                    ];
+                    gallery::set_stage(ctx, &json!({"girl5_9":{"portrait":"normal"}}));
+                    let (rows, ranks) = picker.ordered_people(ctx, list.clone(), "character_group");
+                    assert_eq!(rows[0].0, "girl5_9");
+                    assert_eq!(rows[1].0, "player");
+                    assert_eq!(ranks["user:demo.girl"], 2);
+                    assert!(rows[0].1.contains("入魔"));
+                    gallery::set_stage(ctx, &Value::Null);
+                    let (rows, ranks) = picker.ordered_people(ctx, list, "character_group");
+                    assert!(!ranks.contains_key("girl5_9"));
+                    assert!(!ranks.values().any(|n| *n == 0));
+                    assert!(rows.iter().any(|(k, _)| k == "girl5"));
+                })
+                .inner
+        });
+    }
 
     fn history_frame(
         ctx: &egui::Context,

@@ -261,6 +261,12 @@ class Asset:
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Asset needs a display name")
         allowed = {"audio_kind", "character", "extends", "intro", "title", "scale", "art_facing", "mood_x", "mood_y", "portrait_layouts", "portrait_reference", "combat_idle", "combat_attack", "combat_hurt", "combat_defence", "description", "category", "cost", "levels", "trigger", "chance", "uses", "effects", "use_in", "action", "power", "stamina_cost", "accuracy", "cooldown", "ai_chance", "animation"}
+        if type == "character" and not settings.get("extends"):
+            allowed.add("lover_id")
+            if "lover_id" in settings:
+                lover = settings["lover_id"]
+                if isinstance(lover, bool) or not isinstance(lover, int) or not 9 <= lover <= 98:
+                    raise ValueError("lover_id must be an integer from 9 to 98")
         if set(settings) - allowed:
             raise TypeError(f"Unknown asset fields: {sorted(set(settings) - allowed)}")
         self.sources = {}

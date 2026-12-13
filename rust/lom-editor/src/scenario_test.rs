@@ -90,6 +90,36 @@ pub fn show(
         .open(reveal.then_some(true));
     panel.show(ui, |ui| {
         ui.small(i18n::key("editor.event_test.hint"));
+        if event["trigger"] == "story_entry" {
+            let mut predecessor = draft["entry_mode"] == "predecessor";
+            ui.radio_value(&mut predecessor,false,i18n::key("review.event"));
+            ui.radio_value(&mut predecessor,true,i18n::key("review.predecessor"));
+            draft["entry_mode"]=json!(if predecessor {"predecessor"}else{"boundary"});
+            if predecessor {
+                let mut source = draft["source_script"].as_str().or_else(||event["from"].as_str()).unwrap_or("").to_owned();
+                ui.label(i18n::key("schedule.before"));
+                ui.text_edit_singleline(&mut source);
+                draft["source_script"]=json!(source);
+            } else if let Some(map) = draft.as_object_mut() {
+                map.remove("source_script");
+            }
+        } else if let Some(map) = draft.as_object_mut() {
+            map.remove("source_script");
+            map.remove("entry_mode");
+        }
+        if ui.button(i18n::key("schedule.suggest")).clicked() {
+            if let Some(trial)=crate::scenario_advice::suggestion(&event["when"],&draft,config) {
+                draft=trial;
+            } else { ui.ctx().data_mut(|d| d.insert_temp(id.with("unsolved"),true)); }
+        }
+        match crate::scenario_advice::evaluate(&event["when"],&draft) {
+            Some(true)=>{ui.label(i18n::key("schedule.possible"));ui.ctx().data_mut(|d|d.remove::<bool>(id.with("unsolved")));},
+            Some(false)=>{ui.label(i18n::key("schedule.blocked"));},
+            None=>{ui.label(i18n::key("schedule.review"));},
+        }
+        if ui.ctx().data(|d|d.get_temp::<bool>(id.with("unsolved")))==Some(true){
+            ui.small(i18n::key("schedule.manual"));
+        }
         let mut original = draft["include_official_events"].as_bool().unwrap_or(false);
         ui.checkbox(
             &mut original,

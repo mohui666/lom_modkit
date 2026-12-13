@@ -1128,3 +1128,115 @@ fn deleting_nodes_repairs_sections_groups_and_localizations_without_rewriting_li
         "乙"
     );
 }
+
+#[test]
+fn dragging_a_parallel_track_is_one_undoable_edit_and_roundtrips() {
+    let mut editor = app();
+    let mut project = Project::new();
+    let original = json!({"id":"gesture","type":"parallel","actions":[
+        {"type":"move","character":"player","from":"L1","to":"LM1","duration":1.6},
+        {"type":"face","character":"sister1","facing":"right","start_delay":0.36},
+        {"type":"sound","name":"重物掉落_001","kind":"sound","op":"play","start_delay":0.9},
+        {"type":"transition","phase":"in","dir":"lr","start_delay":1.65}
+    ]});
+    let story = project.stories.get_mut("main").unwrap();
+    story["start"] = json!("gesture");
+    story["nodes"] = json!([original, {"id":"done","type":"end"}]);
+    editor.install(project);
+    let ctx = egui::Context::default();
+    let frame = |app: &mut App, events| {
+        let mut step = app.story()["nodes"][0].clone();
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900., 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.catalog.node_form(
+                        ui,
+                        &mut step,
+                        &["gesture".into(), "done".into()],
+                        &["main".into()],
+                    );
+                });
+            },
+        );
+        if step != app.story()["nodes"][0] {
+            app.project.stories.get_mut("main").unwrap()["nodes"][0] = step;
+            app.track();
+        }
+        output
+    };
+    let block = |app: &mut App| {
+        frame(app, vec![])
+            .shapes
+            .into_iter()
+            .find_map(|shape| {
+                let egui::Shape::Rect(rect) = shape.shape else {
+                    return None;
+                };
+                (rect.rect.width() > 125.
+                    && (rect.rect.height() - 21.).abs() < 0.1
+                    && [
+                        Color32::from_rgb(83, 99, 131),
+                        Color32::from_rgb(45, 86, 175),
+                    ]
+                    .contains(&rect.fill))
+                .then_some(rect.rect)
+            })
+            .expect("visible movement track")
+    };
+    let drag = |app: &mut App, start: egui::Pos2| {
+        let before = app.story()["nodes"][0].clone();
+        let end = start + egui::vec2(46., 0.);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: Default::default(),
+        };
+        frame(
+            app,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
+        frame(app, vec![egui::Event::PointerMoved(end)]);
+        assert_eq!(app.story()["nodes"][0], before);
+        frame(app, vec![button(end, false)]);
+        app.flush();
+    };
+    frame(&mut editor, vec![]);
+    let movement = block(&mut editor);
+    drag(&mut editor, movement.center());
+    let moved = editor.story()["nodes"][0].clone();
+    assert!(moved["actions"][0]["start_delay"].as_f64().unwrap() > 0.);
+    assert_eq!(moved["actions"][0]["duration"], 1.6);
+    let movement = block(&mut editor);
+    drag(&mut editor, movement.right_center() - egui::vec2(2., 0.));
+    let resized = editor.story()["nodes"][0].clone();
+    assert!(resized["actions"][0]["duration"].as_f64().unwrap() > 1.6);
+    for i in 1..4 {
+        assert_eq!(resized["actions"][i], original["actions"][i]);
+    }
+    editor.undo();
+    assert_eq!(editor.story()["nodes"][0], moved);
+    editor.undo();
+    assert_eq!(editor.story()["nodes"][0], original);
+    editor.redo();
+    editor.redo();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("stage");
+    editor.project.save_to(&path).unwrap();
+    let loaded = Project::open(&path).unwrap();
+    assert_eq!(loaded.stories["main"]["nodes"][0], resized);
+    let output = dir.path().join("stage.lommod");
+    loaded.export(&output).unwrap();
+    assert_eq!(
+        Project::open(&output).unwrap().stories["main"]["nodes"][0],
+        resized
+    );
+}

@@ -208,6 +208,7 @@ struct Link {
     target: String,
     label: String,
     points: Vec<Pos2>,
+    bounds: Rect,
     label_at: Pos2,
     label_width: f32,
     backward: bool,
@@ -480,6 +481,10 @@ fn layout_graph(nodes: &[&str], start: &str, raw: Vec<(String, String, String)>)
             to,
             target,
             label,
+            bounds: Rect::from_points(&points).union(Rect::from_min_size(
+                label_at - Vec2::new(0.0, 20.0),
+                Vec2::new(label_width, 24.0),
+            )),
             points,
             label_at,
             label_width,
@@ -516,6 +521,7 @@ fn layout_graph(nodes: &[&str], start: &str, raw: Vec<(String, String, String)>)
 
 #[derive(Clone)]
 struct ViewState {
+    focused: Option<(String, String)>,
     zoom: f32,
     full: bool,
     selected: Option<String>,
@@ -531,6 +537,7 @@ struct CachedLayout {
 impl Default for ViewState {
     fn default() -> Self {
         Self {
+            focused: None,
             zoom: 1.0,
             full: false,
             selected: None,
@@ -979,14 +986,25 @@ pub(super) fn show(
     story: &Value,
     selected: usize,
     revision: u64,
+    coverage: Option<&crate::playtest::Coverage>,
 ) -> Option<usize> {
     let nodes = story["nodes"].as_array()?;
-    let state_id = ui.id().with(("flow-view", text(story, "id")));
+    let campaign = text(&project.manifest, "campaign_id");
+    let state_id = ui.id().with(("flow-view", campaign, text(story, "id")));
     let mut state = ui
         .data_mut(|data| data.get_temp::<ViewState>(state_id))
         .unwrap_or_default();
     let selected_id = nodes.get(selected).map(|node| text(node, "id").to_owned());
-    let mut locate = selected_id != state.selected;
+    let previous = ui.id().with(("last-flow", campaign));
+    let returning = ui.data_mut(|data| {
+        let last = data.get_temp::<String>(previous);
+        data.insert_temp(previous, text(story, "id").to_string());
+        last.is_some_and(|id| id != text(story, "id")) && state.layout.is_some()
+    });
+    let mut locate = !returning && selected_id != state.selected;
+    if locate {
+        state.focused = None;
+    }
     let mut fit = state.layout.is_none();
     ui.horizontal_wrapped(|ui| {
         if ui.button("−").on_hover_text(key("flow.zoom_out")).clicked() {
@@ -1077,6 +1095,48 @@ pub(super) fn show(
             ("links", layout.links.len().to_string()),
         ],
     ));
+    let source_id = |link: &Link| {
+        let from = cached.members[link.from]
+            .last()
+            .copied()
+            .unwrap_or(link.from);
+        text(&nodes[from], "id")
+    };
+    let endpoints = |link: &Link| (source_id(link).to_owned(), link.target.clone());
+    let matches_edge = |link: &Link, edge: &(String, String)| {
+        link.target == edge.1 && source_id(link) == edge.0
+    };
+    let focused = state
+        .focused
+        .as_ref()
+        .and_then(|edge| layout.links.iter().find(|link| matches_edge(link, edge)));
+    if let Some(link) = focused {
+        let (from, to) = endpoints(link);
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("{from} → {to}"));
+            ui.label(edge_label(
+                &link.label,
+                &nodes[cached.members[link.from][0]],
+                false,
+            ));
+            if ui
+                .button(if link.to.is_some() {
+                    key("edge.insert")
+                } else {
+                    key("edge.repair")
+                })
+                .clicked()
+            {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new("flow-edit-request"), (from, to)));
+            }
+            if ui.button("×").clicked() {
+                state.focused = None;
+            }
+        });
+    } else {
+        state.focused = None;
+    }
     let classic = ui.visuals().panel_fill == Color32::TRANSPARENT;
     if layout.links.iter().any(|link| link.to.is_none()) {
         let missing: BTreeSet<_> = layout
@@ -1102,7 +1162,7 @@ pub(super) fn show(
     }
     ui.separator();
     egui::ScrollArea::both()
-        .id_salt(("flow-canvas", text(story, "id")))
+        .id_salt(("flow-canvas", campaign, text(story, "id")))
         .auto_shrink([false, false])
         .animated(false)
         .show(ui, |ui| {
@@ -1118,31 +1178,40 @@ pub(super) fn show(
             let painter = ui.painter().clone();
             let clip = ui.clip_rect().expand(20.0);
             let mut labels = Vec::new();
-            let mut links: Vec<_> = layout.links.iter().collect();
+            // Cull in graph coordinates before sorting, translating choice
+            // labels or allocating hover text. Bounds include the label too.
+            let visible = Rect::from_min_max(
+                ((clip.min - canvas.min) / zoom).to_pos2(),
+                ((clip.max - canvas.min) / zoom).to_pos2(),
+            );
+            let mut links: Vec<_> = layout
+                .links
+                .iter()
+                .filter(|link| link.bounds.intersects(visible))
+                .collect();
+            let hotspot = state_id.with("plus");
+            let mut plus = ui.data_mut(|d| d.remove_temp::<(Pos2,(String,String))>(hotspot))
+                .filter(|(center,edge)| ui.input(|i|i.pointer.hover_pos().is_some_and(|p| p.distance(*center)<13.))
+                    && layout.links.iter().any(|link| matches_edge(link, edge)));
             links.sort_by_key(|link| {
-                Some(link.from) == selected_card
-                    || link.to == selected_card && selected_card.is_some()
+                if let Some(selected) = focused { std::ptr::eq(*link, selected) }
+                else { Some(link.from) == selected_card || link.to == selected_card && selected_card.is_some() }
             });
             for link in links {
                 let source = &nodes[cached.members[link.from][0]];
                 let detail = edge_label(&link.label, source, false);
-                let bounds = Rect::from_points(&link.points);
-                let bounds = Rect::from_min_max(transform(bounds.min), transform(bounds.max));
-                let label_bounds = Rect::from_min_size(
-                    transform(link.label_at) - Vec2::new(0.0, 20.0 * zoom),
-                    Vec2::new(link.label_width, 24.0) * zoom,
-                );
-                if !bounds.union(label_bounds).intersects(clip) {
-                    continue;
-                }
-                let active = Some(link.from) == selected_card
-                    || link.to == selected_card && selected_card.is_some();
+                let active = focused.map_or_else(|| Some(link.from) == selected_card
+                    || link.to == selected_card && selected_card.is_some(), |marked|std::ptr::eq(marked,link));
+                let tested = coverage.and_then(|c| cached.members[link.from].iter().find_map(|&i|
+                    c.edges.get(&(text(&nodes[i], "id").to_owned(), link.target.clone())).copied()));
                 let color = if link.to.is_none() {
                     if classic {
                         Color32::DARK_RED
                     } else {
                         ui.visuals().error_fg_color
                     }
+                } else if let Some(ok) = tested {
+                    if ok { Color32::from_rgb(52, 133, 224) } else { ui.visuals().warn_fg_color }
                 } else if active {
                     crate::shell::accent_for(ui.ctx())
                 } else if link.backward {
@@ -1156,7 +1225,8 @@ pub(super) fn show(
                 } else {
                     ui.visuals().weak_text_color()
                 };
-                let stroke = Stroke::new(if active { 1.8 } else { 1.2 } * zoom.max(0.6), color);
+                let color = if focused.is_some() && !active { color.gamma_multiply(0.23) } else { color };
+                let stroke = Stroke::new(if active && focused.is_some() { 3.6 } else if tested.is_some() { 3.2 } else if active { 1.8 } else { 1.2 } * zoom.max(0.6), color);
                 let points: Vec<_> = link.points.iter().copied().map(transform).collect();
                 crate::graph_edges::paint(
                     &painter,
@@ -1168,13 +1238,16 @@ pub(super) fn show(
                 );
                 for (segment_index, segment) in link.points.windows(2).enumerate() {
                     let (a, b) = (transform(segment[0]), transform(segment[1]));
-                    ui.interact(
-                        Rect::from_two_pos(a, b).expand(4.0),
-                        ui.id()
-                            .with(("flow-edge", link.from, &link.target, segment_index)),
-                        egui::Sense::hover(),
-                    )
-                    .on_hover_text(&detail);
+                    let response = ui.interact(
+                        Rect::from_two_pos(a, b).expand(7.0),
+                        ui.id().with(("flow-edge", link.from, &link.target, segment_index)),
+                        egui::Sense::click(),
+                    ).on_hover_text(&detail);
+                    if response.clicked() { state.focused = Some(endpoints(link)); }
+                    if (response.hovered() || active && focused.is_some()) && link.to.is_some() && a.distance(b)>26. {
+                        let center=a.lerp(b,0.5);
+                        if response.hovered() || plus.is_none() { plus=Some((center,endpoints(link))); }
+                    }
                 }
                 let plain_forward = link.label == "跳转"
                     && !link.backward
@@ -1210,7 +1283,8 @@ pub(super) fn show(
                     egui::Sense::click(),
                 );
                 let reached = layout.reachable.contains(&index);
-                let fill = if Some(index) == selected_card {
+                let highlighted = focused.map_or(Some(index)==selected_card, |link|link.from==index || link.to==Some(index));
+                let fill = if highlighted {
                     if classic {
                         Color32::from_rgb(224, 239, 250)
                     } else {
@@ -1232,12 +1306,12 @@ pub(super) fn show(
                     card,
                     6.0,
                     Stroke::new(
-                        if Some(index) == selected_card {
+                        if highlighted {
                             2.0_f32
                         } else {
                             1.0_f32
                         },
-                        if Some(index) == selected_card {
+                        if highlighted {
                             crate::shell::accent_for(ui.ctx())
                         } else if classic {
                             Color32::from_gray(177)
@@ -1247,6 +1321,15 @@ pub(super) fn show(
                     ),
                     egui::StrokeKind::Inside,
                 );
+                if let Some(covered) = coverage {
+                    let mark = members.iter().filter_map(|&i| covered.nodes.get(text(&nodes[i], "id"))).min();
+                    if let Some(&ok) = mark {
+                        let c = if ok { Color32::from_rgb(52, 133, 224) } else { ui.visuals().warn_fg_color };
+                        painter.line_segment([card.left_top()+Vec2::new(5.,1.),card.right_top()+Vec2::new(-5.,1.)], Stroke::new(3.0_f32,c));
+                        painter.text(card.right_top()+Vec2::new(-3.,1.), egui::Align2::RIGHT_TOP,
+                            if ok { "✓" } else { "↻" }, FontId::proportional(14.), c);
+                    }
+                }
                 let label_key = format!("node.{}", text(node, "type"));
                 let translated = crate::i18n::key(&label_key);
                 let kind = if translated == label_key {
@@ -1377,12 +1460,25 @@ pub(super) fn show(
                     },
                 );
                 painter.galley(at, galley, color);
-                ui.interact(
+                let response = ui.interact(
                     bounds,
                     ui.id().with(("flow-label", link.from, &link.target)),
-                    egui::Sense::hover(),
-                )
-                .on_hover_text(detail);
+                    egui::Sense::click(),
+                ).on_hover_text(detail);
+                if response.clicked(){state.focused=Some(endpoints(link));}
+                if response.hovered() && link.to.is_some(){plus=Some((bounds.right_center()+Vec2::new(10.,0.),endpoints(link)));}
+
+            }
+            if let Some((center,edge))=plus {
+                ui.data_mut(|d| d.insert_temp(hotspot,(center,edge.clone())));
+                let hit=Rect::from_center_size(center,Vec2::splat(23.));
+                let add=ui.interact(hit,ui.id().with(("insert-edge",&edge)),egui::Sense::click()).on_hover_text(key("edge.insert"));
+                painter.circle_filled(center,10.,crate::shell::accent_for(ui.ctx()));
+                painter.text(center,egui::Align2::CENTER_CENTER,"+",FontId::proportional(16.),Color32::WHITE);
+                if add.clicked(){
+                    state.focused=Some(edge.clone());
+                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("flow-edit-request"),edge));
+                }
             }
             if locate {
                 if let Some(selected) = selected_card {
@@ -1662,10 +1758,10 @@ mod tests {
                 },
                 |context| {
                     egui::CentralPanel::default().show(context, |ui| {
-                        chosen = show(ui, &project, &story, selected, 0);
+                        chosen = show(ui, &project, &story, selected, 0, None);
                         full = ui
                             .data_mut(|data| {
-                                data.get_temp::<ViewState>(ui.id().with(("flow-view", "main")))
+                                data.get_temp::<ViewState>(ui.id().with(("flow-view", text(&project.manifest, "campaign_id"), "main")))
                             })
                             .unwrap()
                             .full;
@@ -1944,7 +2040,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        chosen = show(ui, &project, &story, 56, 0);
+                        chosen = show(ui, &project, &story, 56, 0, None);
                     });
                 },
             );

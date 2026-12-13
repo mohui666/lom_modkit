@@ -38,7 +38,29 @@ pub fn page_operation(node: &Value) -> bool {
     )
 }
 
+/// Custom characters use only the unmapped part of GameStat.lover. Native
+/// entries 0..=8 and 99 keep ownership of both their name and their icon.
+pub const LOVER_IDS: std::ops::RangeInclusive<i64> = 9..=98;
+
+pub fn lover_id(raw: &Value) -> Result<Option<i64>> {
+    let Some(value) = raw.get("lover_id") else {
+        return Ok(None);
+    };
+    ensure!(
+        raw["type"] == "character" && raw["extends"].as_str().is_none_or(str::is_empty),
+        "心系编号只适用于独立人物，请在原版人物扩展中移除 lover_id"
+    );
+    let id = value
+        .as_i64()
+        .filter(|n| LOVER_IDS.contains(n))
+        .context("心系编号 lover_id 必须是 9～98 的整数，0～8 与 99 留给原版")?;
+    Ok(Some(id))
+}
+
 pub fn normalize_metadata(raw: &Value, normalized: &mut Value) -> Result<()> {
+    if let Some(id) = lover_id(raw)? {
+        normalized["lover_id"] = json!(id);
+    }
     if let Some(known) = raw.get("initially_known") {
         ensure!(
             known.is_boolean(),
@@ -93,6 +115,7 @@ pub fn has_biography(metadata: &Value) -> bool {
 
 pub fn has_profile(metadata: &Value) -> bool {
     has_biography(metadata)
+        || metadata.get("lover_id").is_some()
         || metadata.get("initially_known").is_some()
         || metadata["social_thumbnail"]
             .as_str()

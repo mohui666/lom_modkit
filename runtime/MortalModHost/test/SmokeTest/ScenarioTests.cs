@@ -14,7 +14,8 @@ namespace MortalModHost
             public int Month {get;set;}=7;
             public int Stage {get;set;}=1;
             public int Action {get;set;}=3;
-            public object Read(string source,string key) {if(source=="stat" && key=="money")return 80;throw new InvalidOperationException("missing fixture value");}
+            public int Affinity=48;
+            public object Read(string source,string key) {if(source=="affinity" && key=="Sister")return Affinity;if(source=="stat" && key=="money")return 80;throw new InvalidOperationException("missing fixture value");}
         }
         private static void Check(bool ok,string message) {Assertions++;if(!ok)throw new Exception("Scenario test: "+message);}
         private static void Throws(Action action,string message) {try{action();}catch{Assertions++;return;}throw new Exception("Expected scenario failure: "+message);}
@@ -54,10 +55,37 @@ namespace MortalModHost
                 catch(Exception ex){valid=false;error=ex.Message;}
                 Check(valid==ScenarioJson.Bool(c,"valid",false),ScenarioJson.Text(c,"name")+": "+error);cases++;
             }
-            TestModes();TestRepeatAndRestore();TestChanceAndCadence();TestPriorityAndWeight();TestResultsAndAtomicState();TestTransitions();TestStoryEntry();TestPresentation();TestPackagedSamples();
+            TestModes();TestObservedDecision();TestRepeatAndRestore();TestChanceAndCadence();TestPriorityAndWeight();TestResultsAndAtomicState();TestTransitions();TestStoryEntry();TestPresentation();TestPackagedSamples();
             Config(c=>Patch(c,"/events/1/outcomes/completed/actions",Json("[{\"type\":\"item\",\"kind\":\"consumable\",\"key\":\"user:demo.tonic\",\"op\":\"add\",\"value\":2}]")));
             Throws(()=>Config(c=>Patch(c,"/events/1/outcomes/completed/actions",Json("[{\"type\":\"item\",\"kind\":\"consumable\",\"key\":\"user:../bad\",\"op\":\"add\",\"value\":2}]"))),"result item path escape");
             Console.WriteLine("PASS scenario: "+cases+" shared contract cases, "+Assertions+" assertions; game execution=false");
+        }
+        private static void TestObservedDecision()
+        {
+            var config=Single(c=>{
+                Patch(c,"/events/1/check","month");
+                Patch(c,"/events/1/chance",30);
+                Patch(c,"/events/1/when",Json("{\"source\":\"affinity\",\"key\":\"Sister\",\"op\":\"ge\",\"value\":50}"));
+            });
+            var state=new ScenarioState();
+            var context=new Context();
+            int draws=0;
+            var engine=new ScenarioEngine(config,state,context,()=>++draws==1 ? 0.68 : 0.25);
+            engine.ObserveId=config.Events[1].Id;
+            Check(engine.Select("position","Center")==null && draws==0 &&
+                engine.Checks.Exists(c=>c["source"].Equals("affinity") && c["actual"].Equals(48) && c["pass"].Equals(false)),
+                "affinity 48 below 50; no draw");
+            context.Affinity=50;
+            Check(engine.Select("position","Center")==null && draws==1 &&
+                engine.Checks.Exists(c=>c["source"].Equals("chance") && c["pass"].Equals(false)),
+                "eligible but missed the single draw");
+            Check(engine.Select("position","Center")==null && draws==1 &&
+                engine.Checks.Exists(c=>c["source"].Equals("period") && c["pass"].Equals(false)),
+                "cannot reroll in same month");
+            context.Month++;
+            Check(engine.Select("position","Center")!=null && draws==2 &&
+                engine.Checks.Exists(c=>c["source"].Equals("selected") && c["pass"].Equals(true)),
+                "selected at next period");
         }
         private static void TestModes()
         {

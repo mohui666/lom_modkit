@@ -1,7 +1,10 @@
 //! Native-game video jobs use the same isolated development package as playtest.
 use anyhow::{ensure, Context, Result};
 use lom_core::{game_tools, project::Project};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+mod splice;
+pub(crate) mod timeline;
 use std::{
     collections::BTreeMap,
     fs,
@@ -13,7 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Scope {
     #[default]
     Chapter,
@@ -22,7 +26,7 @@ pub(crate) enum Scope {
     Segment,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Settings {
     pub scope: Scope,
     pub end_node: Option<String>,
@@ -52,6 +56,8 @@ impl Default for Settings {
 }
 
 pub(crate) struct Prepared {
+    original: Project,
+    pub reuse_from: Option<PathBuf>,
     project: Project,
     script: String,
     node: String,
@@ -268,6 +274,8 @@ pub(crate) fn prepare(
                                 && lom_core::vanilla_import::resume_index(story, index).is_some()))
                 } else {
                     kind == "end"
+                        && !(node["resume_original"] == true
+                            && lom_core::vanilla_import::resume_index(story, index).is_some())
                         && ((settings.scope == Scope::Chapter && id == script)
                             || node["next_script"].as_str().is_none_or(str::is_empty))
                 };
@@ -282,6 +290,8 @@ pub(crate) fn prepare(
     }
     let preview = crate::tools_panel::prepare_preview(project, script, node)?;
     Ok(Prepared {
+        original: project.clone(),
+        reuse_from: None,
         project: preview,
         script: script.into(),
         node: node.into(),
@@ -400,6 +410,25 @@ fn finish_worker(worker: &mut crate::video_worker::VideoWorker, directory: &Path
     fs::remove_dir_all(root).context("无法清理本次后台渲染的临时组件与素材")
 }
 
+pub(crate) use splice::picture;
+fn encoder() -> Result<PathBuf> {
+    let components =
+        crate::components::root()?.context("缺少内置视频编码器，请使用完整的 Windows 编辑器")?;
+    let encoder = components.join("video-encoder/ffmpeg.exe");
+    ensure!(
+        encoder.is_file(),
+        "内置视频编码器缺失，请使用包含视频功能的 Windows 编辑器"
+    );
+    Ok(encoder)
+}
+
+struct Capture {
+    id: String,
+    native: PathBuf,
+    frames: u32,
+    warning: Option<String>,
+}
+
 pub(crate) fn render(
     prepared: Prepared,
     game: &Path,
@@ -416,13 +445,8 @@ pub(crate) fn render(
             .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4")),
         "输出文件需要使用 .mp4 扩展名"
     );
-    let components =
-        crate::components::root()?.context("缺少内置视频编码器，请使用完整的 Windows 编辑器")?;
-    let encoder = components.join("video-encoder/ffmpeg.exe");
-    ensure!(
-        encoder.is_file(),
-        "内置视频编码器缺失，请使用包含视频功能的 Windows 编辑器"
-    );
+    validate_output(output, overwrite)?;
+    let encoder = encoder()?;
     let root = job_root();
     fs::create_dir_all(&root)?;
     let lock = fs::OpenOptions::new()
@@ -433,6 +457,96 @@ pub(crate) fn render(
         .open(root.join(".render.lock"))?;
     lock.try_lock()
         .context("另一个编辑器窗口正在生成视频，请等待完成或先取消该任务")?;
+    let mut plan = timeline::Plan::new(&prepared, game, output)?;
+    ensure!(!cancel.load(Ordering::Relaxed), "视频生成已取消");
+    if let Some(old) = plan.copy() {
+        return plan.publish(old.index.clone(), &old.path, output, false);
+    }
+    let mut fallback = None;
+    loop {
+        let cut = plan.request();
+        let raw = capture(
+            &prepared,
+            game,
+            runtime,
+            &root,
+            &encoder,
+            cut.as_ref(),
+            &cancel,
+            &progress,
+        );
+        let take = match raw {
+            Ok(take) => take,
+            Err(e)
+                if cut.is_some()
+                    && !cancel.load(Ordering::Relaxed)
+                    && e.to_string().contains("重录起点") =>
+            {
+                plan.expand();
+                fallback = Some(e.to_string());
+                progress(json!({"message":crate::i18n::key("movie.expand")}));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        let check = plan.complete(
+            &prepared,
+            &take.native.with_file_name("timeline.json"),
+            take.frames,
+        );
+        let index = match check {
+            Ok(index) => index,
+            Err(e) if cut.is_some() && !cancel.load(Ordering::Relaxed) => {
+                fs::remove_file(&take.native)?;
+                plan.expand();
+                fallback = Some(e.to_string());
+                progress(json!({"message":crate::i18n::key("movie.expand")}));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        ensure!(!cancel.load(Ordering::Relaxed), "视频生成已取消");
+        let staging = lom_core::workdir::create()?;
+        let joined = staging.path().join("video.mp4");
+        let media = if index.reused_prefix > 0 || index.reused_suffix > 0 {
+            let old = plan.previous.as_ref().context("旧片位置丢失")?;
+            progress(json!({"message":crate::i18n::key("movie.join")}));
+            splice::join(&encoder, &old.path, &take.native, &joined, &index, &cancel)?;
+            &joined
+        } else {
+            &take.native
+        };
+        ensure!(!cancel.load(Ordering::Relaxed), "视频生成已取消");
+        let mut result =
+            plan.publish(index, media, output, overwrite && plan.previous.is_none())?;
+        result["job_id"] = json!(take.id);
+        if let Some(message) = fallback {
+            result["fallback"] = json!(message);
+        }
+        if let Some(end) = &prepared.settings.end_node {
+            result["end_node"] = json!(end);
+        }
+        if let Some(warning) = take.warning {
+            result["worker_cleanup_warning"] = json!(warning);
+        }
+        if let Err(e) = fs::remove_file(&take.native) {
+            result["cleanup_warning"] = json!(format!("视频已导出，临时成片未能清理：{e}"));
+        }
+        return Ok(result);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture(
+    prepared: &Prepared,
+    game: &Path,
+    runtime: &Path,
+    root: &Path,
+    encoder: &Path,
+    cut: Option<&Value>,
+    cancel: &AtomicBool,
+    progress: &impl Fn(Value),
+) -> Result<Capture> {
     let identity = Project::new();
     let id = identity.manifest["campaign_id"]
         .as_str()
@@ -440,9 +554,13 @@ pub(crate) fn render(
         .context("无法创建视频任务编号")?;
     let directory = root.join(id);
     fs::create_dir_all(&directory)?;
+    let mut request = specification(prepared, encoder);
+    if let Some(cut) = cut {
+        request["retake"] = cut.clone();
+    }
     lom_core::project::atomic_write(
         &directory.join("request.json"),
-        &lom_core::stable_json(&specification(&prepared, &encoder))?,
+        &lom_core::stable_json(&request)?,
     )?;
     let staging = lom_core::workdir::create()?;
     let package = staging.path().join("__lom_modkit_preview.lommod");
@@ -450,7 +568,7 @@ pub(crate) fn render(
     prepared.project.export(&package)?;
     ensure!(!cancel.load(Ordering::Relaxed), "视频生成已取消");
     let mut worker = if prepared.settings.background {
-        let worker = start_worker(game, runtime, &directory, id, &package, &prepared)?;
+        let worker = start_worker(game, runtime, &directory, id, &package, prepared)?;
         progress(
             json!({"job_id":id,"worker_pid":worker.pid(),"background":true,"message":crate::i18n::key("video.progress.background")}),
         );
@@ -492,28 +610,20 @@ pub(crate) fn render(
                 Some("complete") => {
                     ensure!(!cancelled, "视频生成已取消，未写入输出文件");
                     let native = directory.join("video.mp4");
-                    publish(&native, output, overwrite)?;
-                    let mut result = json!({"ok":true,"output":output,"frames":status["frames"],
-                        "seconds":status["seconds"],
-                        "job_id":id,"renderer":"native-game","script":prepared.script,"node":prepared.node,
-                        "width":prepared.settings.width,"height":prepared.settings.height,"fps":prepared.settings.fps,
-                        "background":prepared.settings.background,
-                        "visual_review_performed":false,
-                        "message":crate::i18n::key("video.progress.complete")});
-                    if let Some(end) = &prepared.settings.end_node {
-                        result["end_node"] = json!(end);
-                    }
-                    if let Err(error) = fs::remove_file(&native) {
-                        result["cleanup_warning"] =
-                            json!(format!("视频已导出，临时成片未能清理：{error}"));
-                    }
-                    if let Some(worker) = worker.as_mut() {
-                        if let Err(error) = finish_worker(worker, &directory) {
-                            result["worker_cleanup_warning"] =
-                                json!(format!("视频已导出，后台临时资源清理未完成：{error:#}"));
-                        }
-                    }
-                    return Ok(result);
+                    let warning = worker
+                        .as_mut()
+                        .and_then(|worker| finish_worker(worker, &directory).err())
+                        .map(|e| format!("视频已导出，后台临时资源清理未完成：{e:#}"));
+                    let frames = status["frames"]
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .context("未收到帧数")?;
+                    return Ok(Capture {
+                        id: id.into(),
+                        native,
+                        warning,
+                        frames,
+                    });
                 }
                 Some("error" | "cancelled") => anyhow::bail!(
                     "{}",

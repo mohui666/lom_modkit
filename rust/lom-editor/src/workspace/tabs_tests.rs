@@ -112,6 +112,103 @@ fn switching_projects_preserves_independent_history_and_widget_drafts() {
 }
 
 #[test]
+fn playtest_marker_switches_to_its_own_tab_and_exact_duplicate_line() {
+    let ctx = egui::Context::default();
+    let root = tempfile::tempdir().unwrap();
+    let mut work = workspace(&ctx, &root.path().join("workspace.json"));
+    let mut project = Project::new();
+    project.stories.insert("main".into(), json!({
+        "story_schema":2, "id":"main", "start":"ask", "nodes":[
+            {"id":"ask","type":"choice","options":[
+                {"text":"收下","goto":"first"},{"text":"让她留着","goto":"second"}]},
+            {"id":"first","type":"say","mode":"narrative","text":"多谢。","goto":"finish"},
+            {"id":"second","type":"say","mode":"narrative","text":"多谢。","goto":"finish"},
+            {"id":"finish","type":"end"}]
+    }));
+    let app = &mut work.tabs[0].app;
+    app.install(project);
+    let (observer, sender) = crate::playtest::Observer::new();
+    app.review.begin(
+        &app.project, &app.last, app.document_revision, crate::playtest::Mode::Normal, observer
+    );
+    work.open(Pending::NewAddon, &ctx);
+    assert_eq!(work.active, 1);
+    let other = snapshot(&work.tabs[1].app.project);
+    let statuses = lom_core::game_tools::plugin_dir(root.path()).join("playtest-status");
+    std::fs::create_dir_all(&statuses).unwrap();
+    let events = [("enter", "ask"), ("enter", "second"), ("mark", "second"), ("exit", "second")];
+    let mut data = String::new();
+    for (i, (kind, node)) in events.iter().enumerate() {
+        let item = json!({
+            "request_id":"tab_test","seq":i+1,"kind":kind,"script":"main","node":node
+        });
+        data.push_str(&item.to_string());
+        data.push('\n');
+    }
+    std::fs::write(statuses.join("tab_test.route"), data).unwrap();
+    let receipt = json!({"request_id":"tab_test","state":"sent","script_id":"main","node_id":"ask"});
+    crate::playtest::observe(root.path().to_owned(), &receipt, Instant::now(), sender);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut frame = eframe::Frame::_new_kittest();
+    while work.active == 1 && Instant::now() < deadline {
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO, egui::vec2(1280.0, 760.0)
+            )),
+            ..Default::default()
+        }, |ctx| eframe::App::update(&mut work, ctx, &mut frame));
+    }
+    assert_eq!(work.active, 0);
+    assert_eq!(work.tabs[0].app.selected, 2);
+    assert_eq!(work.tabs[0].app.story()["nodes"][2]["id"], "second");
+    assert!(snapshot(&work.tabs[1].app.project) == other);
+}
+
+#[test]
+fn history_labels_follow_the_active_project_and_describe_moves_and_dialogue_batches() {
+    let ctx = egui::Context::default();
+    let root = tempfile::tempdir().unwrap();
+    let mut work = workspace(&ctx, &root.path().join("workspace.json"));
+    let mut project = Project::new();
+    project.stories.insert("main".into(), json!({
+        "story_schema":2,"id":"main","start":"walk","nodes":[
+            {"id":"walk","type":"move","character":"sister1","from":"L1","to":"LM1"},
+            {"id":"end","type":"end"}]
+    }));
+    let actor = preview::character_display_name(&project, "sister1");
+    let movement = crate::i18n::message("history.move", &[("actor", actor)]);
+    let app = &mut work.tabs[0].app;
+    app.install(project);
+    let mut step = app.story()["nodes"][0].clone();
+    step["to"] = json!("R1");
+    app.replace_authored_step(step, None);
+    app.flush();
+    assert!(app.history_label(false).contains(&movement));
+    work.open(Pending::NewAddon, &ctx);
+    let app = &mut work.tabs[work.active].app;
+    app.clipboard = (0..12).map(|i| json!({
+        "id":format!("line{i}"),"type":"say","mode":"narrative","text":"雨停了。"
+    })).collect();
+    app.paste();
+    app.track();
+    app.flush();
+    let batch = crate::i18n::message("history.lines", &[("n", "12".into())]);
+    assert!(app.history_label(false).contains(&batch));
+    app.undo();
+    assert!(app.history_label(true).contains(&batch));
+    work.switch(&ctx, 0);
+    let app = &mut work.tabs[work.active].app;
+    assert!(app.history_label(false).contains(&movement));
+    app.undo();
+    assert!(app.history_label(true).contains(&movement));
+    work.switch(&ctx, 1);
+    let app = &mut work.tabs[work.active].app;
+    assert!(app.history_label(true).contains(&batch));
+    app.redo();
+    assert!(app.history_label(false).contains(&batch));
+}
+
+#[test]
 fn saved_tabs_restore_selection_then_edit_save_export_and_reopen() {
     let ctx = egui::Context::default();
     let root = tempfile::tempdir().unwrap();

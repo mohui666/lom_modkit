@@ -58,6 +58,41 @@ fn segment_picker(ui: &mut egui::Ui, chapters: &[(String, String)], selected: &m
     ui.small_button(key("vanilla.segment_new")).clicked()
 }
 
+/// The local project keeps a stable text occurrence as well as the search
+/// fields. These are UI details, never part of the released addon.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(crate) struct SourceView {
+    pub target: String,
+    pub filter: String,
+    pub chapter_filter: String,
+    pub selected: usize,
+    pub hit: usize,
+    pub scroll: f32,
+    pub anchor: String,
+    find: String,
+    occurrence: usize,
+    navigation_filter: String,
+}
+impl SourceView {
+    pub fn from_story(story: &Value) -> Option<Self> {
+        let view: Self = serde_json::from_value(story["_editor"]["source_view"].clone()).ok()?;
+        let target = lom_core::vanilla_import::target(story)?;
+        view.target.eq_ignore_ascii_case(target).then_some(view)
+    }
+    pub fn save(&self, story: &mut Value) {
+        if story["_editor"].is_null() || story["_editor"].is_object() {
+            story["_editor"]["source_view"] = json!(self);
+        }
+    }
+    fn position(&self, source: &Source) -> Option<usize> {
+        source
+            .sites
+            .iter()
+            .position(|site| site.find == self.find && site.occurrence == self.occurrence)
+    }
+}
+
 pub(crate) struct SegmentInsertion {
     pub story: Value,
     pub anchor: String,
@@ -101,6 +136,10 @@ fn segment_request(
         .and_then(|node| node["id"].as_str())
         .context("这句位于不能单独拆分的原版逻辑块内，请选择相邻的可编辑原句")?
         .to_owned();
+    if let Some(mut view) = SourceView::from_story(story) {
+        view.anchor = anchor.clone();
+        view.save(&mut imported);
+    }
     Ok(SegmentInsertion {
         story: imported,
         anchor,
@@ -216,6 +255,10 @@ pub struct Panel {
     job_target: Option<String>,
     error: Option<String>,
     active_target: String,
+    views: BTreeMap<String, SourceView>,
+    restore_view: bool,
+    selected_scroll: f32,
+    center_hit: bool,
     chapter_filter: String,
     filter: String,
     selected: usize,
@@ -236,6 +279,8 @@ pub struct Panel {
     segment_chapters: Vec<(String, String)>,
     segment_chapter: String,
     segment_request: Option<SegmentInsertion>,
+    compose: Option<SegmentInsertion>,
+    migrate: bool,
     content_position: ContentPosition,
     before_chapter: Option<(String, String)>,
     new_segment: bool,
@@ -259,6 +304,12 @@ impl Panel {
                 .unwrap_or_default();
         }
         self.segment_chapters = chapters;
+    }
+    pub fn take_migrate(&mut self) -> bool {
+        std::mem::take(&mut self.migrate)
+    }
+    pub fn take_compose(&mut self) -> Option<SegmentInsertion> {
+        self.compose.take()
     }
     pub fn take_segment_insertion(&mut self) -> Option<SegmentInsertion> {
         self.segment_request.take()
@@ -291,7 +342,7 @@ impl Panel {
             self.routes_attempted = false;
             self.job = None;
             self.job_target = None;
-            self.active_target.clear();
+            self.active_target.clear(); self.views.clear();
         }
         self.focus = Some(bookmark);
         self.filter.clear();
@@ -305,6 +356,9 @@ impl Panel {
             return;
         }
         self.active_target = target.clone();
+        self.restore_view = true;
+        self.selected_scroll = 0.;
+        self.center_hit = false;
         self.selected = 0;
         self.filter.clear();
         self.navigation_status = None;
@@ -692,7 +746,7 @@ impl Panel {
                         self.chapters.clear();
                         self.sources.clear();
                         self.attempted.clear();
-                        self.active_target.clear();
+                        self.active_target.clear(); self.views.clear();
                         self.catalog_attempted = false;
                         self.routes = None;
                         self.graph = None;
@@ -754,6 +808,7 @@ impl Panel {
         }
         if !patch.edits.is_empty() || !patch.menus.is_empty() {
             ui.small(key("vanilla.chapter_has_edits"));
+            if !patch.edits.is_empty() && ui.button(key("migrate.title")).clicked(){self.migrate=true;}
         }
         ui.strong(key("vanilla.content_position"));
         ui.horizontal_wrapped(|ui| {
@@ -824,6 +879,22 @@ impl Panel {
             }
             return;
         };
+        if std::mem::take(&mut self.restore_view) && self.focus.is_none() {
+            if let Some(view) = self
+                .views
+                .get(&self.active_target)
+                .cloned()
+                .or_else(|| SourceView::from_story(story))
+            {
+                if let Some(index) = view.position(source) {
+                    self.filter = view.filter;
+                    self.navigation_filter = view.navigation_filter;
+                    self.chapter_filter = view.chapter_filter;
+                    self.selected = index;
+                    self.selected_scroll = view.scroll.max(0.);
+                }
+            }
+        }
         if self.content_position == ContentPosition::ActivityMenus {
             let menus = source.menus.get_or_init(|| lom_core::activity_menu::menu_sites(&source.text));
             if crate::activity_menu_ui::original_menus(
@@ -845,6 +916,15 @@ impl Panel {
             {
                 Ok(mut imported) => {
                     lom_core::native_instructions::split_imported_actions(&mut imported);
+                    if let Some(view) = self.views.get(&self.active_target) {
+                        if let Some(site)=source.sites.get(view.selected).filter(|s|s.kind=="say") {
+                            if let Ok(request)=segment_request(story,source,site,"",false) {
+                                let mut view=view.clone();
+                                view.anchor=request.anchor;
+                                view.save(&mut imported);
+                            }
+                        }
+                    }
                     *story = imported;
                     self.imported = true;
                 }
@@ -862,21 +942,20 @@ impl Panel {
             .take()
             .filter(|mark| mark.script.eq_ignore_ascii_case(&patch.target))
         {
-            let matches: Vec<_> = source
-                .sites
-                .iter()
-                .enumerate()
-                .filter(|(_, site)| {
-                    (!mark.text_key.is_empty()
-                        && site.key.as_deref() == Some(mark.text_key.as_str()))
-                        || (!mark.text.is_empty() && source.display(site) == mark.text)
-                })
-                .map(|(i, _)| i)
-                .collect();
+            let mut matches: Vec<_> = source.sites.iter().enumerate()
+                .filter(|(_, site)| !mark.text_key.is_empty() && site.key.as_deref() == Some(&mark.text_key))
+                .map(|(i,_)|i).collect();
+            let by_key=!matches.is_empty();
+            if !by_key {
+                matches=source.sites.iter().enumerate()
+                    .filter(|(_,site)| !mark.text.is_empty() && source.display(site)==mark.text)
+                    .map(|(i,_)|i).collect();
+            }
             if let Some(&index) = matches.first() {
                 self.selected = index;
+                self.center_hit = true;
                 if matches.len() > 1 {
-                    self.filter = mark.text_key.clone();
+                    self.filter = if by_key {mark.text_key.clone()} else {mark.text.clone()};
                 }
                 self.navigation_status = Some(if matches.len() == 1 {
                     "vanilla.located_line".into()
@@ -896,76 +975,164 @@ impl Panel {
         self.selected = self.selected.min(source.sites.len().saturating_sub(1));
         ui.separator();
         ui.strong(key("vanilla.find_original"));
-        ui.add(
+        if ui.add(
             egui::TextEdit::singleline(&mut self.filter)
                 .desired_width(f32::INFINITY)
                 .hint_text(key("vanilla.text_search")),
-        );
-        ui.small(message(
-            "vanilla.text_stats",
-            &[
-                ("count", source.sites.len().to_string()),
-                ("edited", patch.edits.len().to_string()),
-            ],
-        ));
-        egui::ScrollArea::vertical()
-            .id_salt("vanilla-dialogue-list")
-            .max_height((ui.ctx().content_rect().height() * 0.28).clamp(180.0, 320.0))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let mut visible = 0;
-                for (index, site) in source.sites.iter().enumerate() {
-                    let text = source.display(site);
-                    if !format!("{text} {}", site.original)
+        ).changed() {
+            self.selected_scroll = 0.;
+            self.center_hit=true;
+        }
+        let query = crate::i18n::simplified_label(&self.filter).to_lowercase();
+        let hits = source
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(index, site)| {
+                let label = source.display(site);
+                let text = format!(
+                    "{label} {} {}",
+                    site.original,
+                    site.key.as_deref().unwrap_or("")
+                );
+                (query.is_empty()
+                    || crate::i18n::simplified_label(&text)
                         .to_lowercase()
-                        .contains(&self.filter.to_lowercase())
-                    {
-                        continue;
-                    }
-                    visible += 1;
+                        .contains(&query))
+                .then_some((index, label))
+            })
+            .collect::<Vec<_>>();
+        let mut hit = hits
+            .iter()
+            .position(|(n, _)| *n == self.selected)
+            .unwrap_or(0);
+        if let Some((n, _)) = hits.get(hit) {
+            self.selected = *n;
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.small(message(
+                "vanilla.text_stats",
+                &[
+                    ("count", source.sites.len().to_string()),
+                    ("edited", patch.edits.len().to_string()),
+                ],
+            ));
+            if !hits.is_empty() {
+                if ui
+                    .small_button("‹")
+                    .on_hover_text(key("context.prev"))
+                    .clicked()
+                {
+                    hit = (hit + hits.len() - 1) % hits.len();
+                    self.center_hit = true;
+                }
+                ui.label(format!("{}/{}", hit + 1, hits.len()));
+                if ui
+                    .small_button("›")
+                    .on_hover_text(key("context.next"))
+                    .clicked()
+                {
+                    hit = (hit + 1) % hits.len();
+                    self.center_hit = true;
+                }
+                self.selected = hits[hit].0;
+            }
+        });
+        let mut compose = false;
+        let line_height = ui.spacing().interact_size.y;
+        let height = (ui.ctx().content_rect().height() * 0.28).clamp(180., 320.);
+        if std::mem::take(&mut self.center_hit) {
+            self.selected_scroll =
+                (hit as f32 * (line_height + ui.spacing().item_spacing.y) - height * 0.45).max(0.);
+        }
+        let result = egui::ScrollArea::vertical()
+            .id_salt(("vanilla-dialogue-list", &self.active_target))
+            .max_height(height)
+            .vertical_scroll_offset(self.selected_scroll)
+            .auto_shrink([false, false])
+            .show_rows(ui, line_height, hits.len(), |ui, rows| {
+                for row in rows {
+                    let (index, label) = &hits[row];
+                    let site = &source.sites[*index];
                     let edited = patch
                         .edits
                         .iter()
-                        .any(|edit| edit.find == site.find && edit.occurrence == site.occurrence);
-                    let excerpt: String = text.chars().take(54).collect();
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), ui.spacing().interact_size.y],
-                            egui::Button::selectable(
-                                self.selected == index,
-                                (
-                                    format!(
-                                        "{} {}{}",
-                                        if site.kind == "say" {
-                                            key("vanilla.dialogue")
-                                        } else {
-                                            key("vanilla.option")
-                                        },
-                                        if edited { "● " } else { "" },
-                                        excerpt
-                                    ),
-                                    egui::Atom::grow(),
-                                ),
-                            )
-                            .truncate(),
-                        )
-                        .on_hover_text(&text)
-                        .clicked()
-                    {
-                        self.selected = index;
-                    }
-                }
-                if visible == 0 && !source.sites.is_empty() {
-                    ui.label(key("vanilla.no_matches"));
-                    if ui.button(key("vanilla.clear_search")).clicked() {
-                        self.filter.clear();
-                    }
+                        .any(|e| e.find == site.find && e.occurrence == site.occurrence);
+                    ui.push_id(index, |ui| {
+                        ui.horizontal(|ui| {
+                            let icon = if site.kind == "say" {
+                                key("vanilla.dialogue")
+                            } else {
+                                key("vanilla.option")
+                            };
+                            ui.weak((row + 1).to_string());
+                            let text =
+                                format!("{} {}{}", icon, if edited { "● " } else { "" }, label);
+                            if ui
+                                .add_sized(
+                                    [(ui.available_width() - 38.).max(34.), line_height],
+                                    egui::Button::selectable(
+                                        self.selected == *index,
+                                        (text, egui::Atom::grow()),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(label)
+                                .clicked()
+                            {
+                                self.selected = *index;
+                                hit = row;
+                            }
+                            if site.kind == "say"
+                                && ui
+                                    .add_enabled(
+                                        patch.menus.is_empty(),
+                                        egui::Button::new("＋").small(),
+                                    )
+                                    .on_hover_text(key("context.add"))
+                                    .clicked()
+                            {
+                                self.selected = *index;
+                                hit = row;
+                                compose = true;
+                            }
+                        })
+                    });
                 }
             });
+        self.selected_scroll = result.state.offset.y;
+        if hits.is_empty() && !source.sites.is_empty() {
+            ui.label(key("vanilla.no_matches"));
+            if ui.button(key("vanilla.clear_search")).clicked() {
+                self.filter.clear();
+            }
+            return;
+        }
         let Some(site) = source.sites.get(self.selected) else {
             ui.label(key("vanilla.no_text_sites"));
             return;
         };
+        let view = SourceView {
+            target: patch.target.clone(),
+            filter: self.filter.clone(),
+            chapter_filter: self.chapter_filter.clone(),
+            navigation_filter: self.navigation_filter.clone(),
+            selected: self.selected,
+            hit,
+            scroll: self.selected_scroll,
+            find: site.find.clone(),
+            occurrence: site.occurrence,
+            anchor: String::new(),
+        };
+        self.views.insert(self.active_target.clone(), view.clone());
+        if compose {
+            let mut local = story.clone();
+            view.save(&mut local);
+            match segment_request(&local, source, site, "", false) {
+                Ok(request) => self.compose = Some(request),
+                Err(e) => self.error = Some(crate::error_ui::capture(e)),
+            }
+        }
         let existing = patch
             .edits
             .iter()
@@ -984,7 +1151,17 @@ impl Panel {
         let original = source.display(site);
         ui.separator();
         ui.strong(key("vanilla.edit_original"));
-        ui.label(&original);
+        if let Some(previous) = self
+            .selected
+            .checked_sub(1)
+            .and_then(|n| source.sites.get(n))
+        {
+            ui.weak(source.display(previous));
+        }
+        ui.strong(&original);
+        if let Some(next) = source.sites.get(self.selected + 1) {
+            ui.weak(source.display(next));
+        }
         let mut replace = edit.text.is_some();
         if ui
             .checkbox(&mut replace, key("vanilla.replace_original"))
@@ -1054,6 +1231,7 @@ impl Panel {
                 if let Some(before) = side {
                     let mut current = story.clone();
                     current["vanilla_patch"] = json!(patch);
+                    view.save(&mut current);
                     match segment_request(&current, source, site, &self.segment_chapter, before) {
                         Ok(request) => self.segment_request = Some(request),
                         Err(error) => self.error = Some(crate::error_ui::capture(error)),
@@ -1088,6 +1266,11 @@ impl Panel {
             if remove {
                 patch.edits.retain(|edit| edit != &orphan);
             }
+        }
+        if story["vanilla_patch"]["edits"] != json!(patch.edits) {
+            view.save(story);
+            let current = lom_core::patch_context::catalog(&source.text, &source.translations);
+            lom_core::patch_context::remember(story, &patch.edits, &current, false);
         }
         story["vanilla_patch"] = json!(patch);
         if let Err(error) = vanilla_patch::parse(story) {

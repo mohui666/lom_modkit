@@ -201,21 +201,27 @@ pub fn bookmark_node(story: &Value, key: &str, text: &str, mod_id: &str) -> Opti
     let imported = parse(story).ok()??;
     let nodes = story["nodes"].as_array()?;
     let associations = imported.associations(nodes);
-    nodes.iter().zip(associations).position(|(node, origin)| {
-        let native_key = origin
-            .into_iter()
-            .flat_map(|origin| crate::vanilla_patch::text_sites(&origin.code))
-            .any(|site| !key.is_empty() && site.key.as_deref() == Some(key));
-        native_key
-            || (!key.is_empty()
-                && key
+    // Identical dialogue can appear on multiple branches. Only consult text
+    // after exhausting native and generated keys, not before a later key match.
+    if !key.is_empty() {
+        if let Some(index) = nodes.iter().zip(associations).position(|(node, origin)| {
+            origin
+                .into_iter()
+                .flat_map(|origin| crate::vanilla_patch::text_sites(&origin.code))
+                .any(|site| site.key.as_deref() == Some(key))
+                || key
                     == format!(
                         "MOD_{mod_id}_{}_{}",
                         story["id"].as_str().unwrap_or(""),
                         node["id"].as_str().unwrap_or("")
-                    ))
-            || (!text.is_empty() && node["text"].as_str() == Some(text))
-    })
+                    )
+        }) {
+            return Some(index);
+        }
+    }
+    nodes
+        .iter()
+        .position(|node| !text.is_empty() && node["text"].as_str() == Some(text))
 }
 
 pub fn target(story: &Value) -> Option<&str> {

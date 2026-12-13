@@ -105,7 +105,58 @@ fn snap_delta(bounds: Rect, stage: Rect) -> (Vec2, [Option<f32>; 2]) {
     (delta, guides)
 }
 
-pub(super) fn snap(drag: &mut LayoutDrag, stage: Rect, painter: &egui::Painter) {
+type AxisGuides = [Option<f32>; 2];
+type GapGuides = [Option<(f32, f32)>; 2];
+
+// All rectangles are measured from visible pixels, after mirroring and rotation.
+fn peer_guides(bounds: Rect, stage: Rect, peers: &[Rect]) -> (Vec2, AxisGuides, GapGuides) {
+    let (mut delta, mut guides) = snap_delta(bounds, stage);
+    let mut gaps = [None, None];
+    for axis in 0..2 {
+        let other = 1 - axis;
+        let mut near = if guides[axis].is_some() {
+            delta[axis].abs()
+        } else {
+            6.
+        };
+        let mut first = f32::NEG_INFINITY;
+        let mut last = f32::INFINITY;
+        for r in peers.iter().filter(|r| r.is_finite() && r.is_positive()) {
+            for a in [bounds.min[axis], bounds.center()[axis], bounds.max[axis]] {
+                for b in [r.min[axis], r.center()[axis], r.max[axis]] {
+                    if (a - b).abs() <= near {
+                        near = (a - b).abs();
+                        delta[axis] = b - a;
+                        guides[axis] = Some(b);
+                    }
+                }
+            }
+            if r.min[other] >= bounds.max[other] || r.max[other] <= bounds.min[other] {
+                continue;
+            }
+            if r.max[axis] <= bounds.min[axis] {
+                first = first.max(r.max[axis]);
+            }
+            if r.min[axis] >= bounds.max[axis] {
+                last = last.min(r.min[axis]);
+            }
+        }
+        let offset = (first + last) * 0.5 - bounds.center()[axis];
+        if offset.abs() <= 6. && last - first > bounds.size()[axis] {
+            gaps[axis] = Some((first, last));
+            delta[axis] = offset;
+            guides[axis] = None;
+        }
+    }
+    (delta, guides, gaps)
+}
+
+pub(super) fn snap(
+    drag: &mut LayoutDrag,
+    stage: Rect,
+    objects: &[LayoutObject],
+    painter: &egui::Painter,
+) {
     let stage = if drag.object.target == LayoutTarget::EventPicture {
         event_book_rects(stage).1
     } else {
@@ -115,7 +166,12 @@ pub(super) fn snap(drag: &mut LayoutDrag, stage: Rect, painter: &egui::Painter) 
         .object
         .visible_bounds()
         .translate(drag.object.displacement(&drag.next));
-    let (delta, guides) = snap_delta(bounds, stage);
+    let peers = objects
+        .iter()
+        .filter(|o| o.target != drag.object.target)
+        .map(LayoutObject::visible_bounds)
+        .collect::<Vec<_>>();
+    let (delta, guides, gaps) = peer_guides(bounds, stage, &peers);
     drag.next = drag.object.translated(&drag.next, delta);
     if drag.next.target.position_in_percent() {
         drag.next.x = drag.next.x.clamp(-100.0, 100.0);
@@ -126,6 +182,42 @@ pub(super) fn snap(drag: &mut LayoutDrag, stage: Rect, painter: &egui::Painter) 
         .visible_bounds()
         .translate(drag.object.displacement(&drag.next));
     let expected = bounds.translate(delta);
+    for (axis, gap) in gaps.into_iter().enumerate() {
+        if let Some((left, right)) =
+            gap.filter(|_| (actual.min[axis] - expected.min[axis]).abs() < 0.1)
+        {
+            let color = Color32::from_rgb(252, 160, 58);
+            let point = |a: f32, b: f32| {
+                if axis == 0 {
+                    Pos2::new(a, b)
+                } else {
+                    Pos2::new(b, a)
+                }
+            };
+            let at = actual.center()[1 - axis];
+            for (a, b) in [(left, actual.min[axis]), (actual.max[axis], right)] {
+                painter.line_segment([point(a, at), point(b, at)], Stroke::new(1.5_f32, color));
+                for pos in [a, b] {
+                    painter.line_segment(
+                        [point(pos, at - 4.), point(pos, at + 4.)],
+                        Stroke::new(1.5_f32, color),
+                    );
+                }
+                let text = if b - a > 52. {
+                    format!("{:.1}%", 100. * (b - a) / stage.size()[axis])
+                } else {
+                    "=".into()
+                };
+                painter.text(
+                    point((a + b) * 0.5, at - 10.),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    FontId::proportional(12.),
+                    color,
+                );
+            }
+        }
+    }
     for (axis, guide) in guides.into_iter().enumerate() {
         if let Some(guide) = guide.filter(|_| (actual.min[axis] - expected.min[axis]).abs() < 0.1) {
             let line = if axis == 0 {
@@ -147,57 +239,62 @@ pub(super) fn snap(drag: &mut LayoutDrag, stage: Rect, painter: &egui::Painter) 
 impl Preview {
     pub(in crate::preview) fn alignment_toolbar(&mut self, ui: &mut egui::Ui, state: &Value) {
         use crate::i18n::tr;
-        ui.add_enabled_ui(self.layout_selected.is_some(), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (alignment, label) in [
-                    (Align::Left, "靠左"),
-                    (Align::CenterX, "水平居中"),
-                    (Align::Right, "靠右"),
-                    (Align::Top, "靠上"),
-                    (Align::CenterY, "垂直居中"),
-                    (Align::Bottom, "贴底"),
-                ] {
+        ui.add_enabled_ui(
+            self.layout_selected
+                .as_ref()
+                .is_some_and(|t| !self.layer_locked(t)),
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (alignment, label) in [
+                        (Align::Left, "靠左"),
+                        (Align::CenterX, "水平居中"),
+                        (Align::Right, "靠右"),
+                        (Align::Top, "靠上"),
+                        (Align::CenterY, "垂直居中"),
+                        (Align::Bottom, "贴底"),
+                    ] {
+                        if ui
+                            .small_button(tr(label))
+                            .on_hover_text(crate::i18n::key("common.layout.visible_edges"))
+                            .clicked()
+                        {
+                            self.layout_command = Some(Command::Align(alignment));
+                        }
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
                     if ui
-                        .small_button(tr(label))
-                        .on_hover_text(crate::i18n::key("common.layout.visible_edges"))
+                        .small_button(crate::i18n::key("common.layout.copy"))
                         .clicked()
                     {
-                        self.layout_command = Some(Command::Align(alignment));
+                        self.layout_command = Some(Command::Copy);
                     }
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .small_button(crate::i18n::key("common.layout.copy"))
-                    .clicked()
-                {
-                    self.layout_command = Some(Command::Copy);
-                }
-                let compatible = self
-                    .layout_selected
-                    .as_ref()
-                    .zip(self.layout_clipboard.as_ref())
-                    .is_some_and(|(target, clipboard)| {
-                        std::mem::discriminant(target)
-                            == std::mem::discriminant(&clipboard.value.target)
-                            && screen_space(state, target) == clipboard.screen
-                    });
-                if ui
-                    .add_enabled(
-                        compatible,
-                        egui::Button::new(crate::i18n::key("common.layout.paste")).small(),
-                    )
-                    .on_hover_text(crate::i18n::key("common.layout.paste_hint"))
-                    .clicked()
-                {
-                    self.layout_command = Some(Command::Paste);
-                }
-                ui.checkbox(
-                    &mut self.layout_snap,
-                    crate::i18n::key("common.layout.snap"),
-                );
-            });
-        });
+                    let compatible = self
+                        .layout_selected
+                        .as_ref()
+                        .zip(self.layout_clipboard.as_ref())
+                        .is_some_and(|(target, clipboard)| {
+                            std::mem::discriminant(target)
+                                == std::mem::discriminant(&clipboard.value.target)
+                                && screen_space(state, target) == clipboard.screen
+                        });
+                    if ui
+                        .add_enabled(
+                            compatible,
+                            egui::Button::new(crate::i18n::key("common.layout.paste")).small(),
+                        )
+                        .on_hover_text(crate::i18n::key("common.layout.paste_hint"))
+                        .clicked()
+                    {
+                        self.layout_command = Some(Command::Paste);
+                    }
+                    ui.checkbox(
+                        &mut self.layout_snap,
+                        crate::i18n::key("common.layout.snap"),
+                    );
+                });
+            },
+        );
         ui.small(crate::i18n::key("common.layout.controls"));
     }
 
@@ -209,10 +306,9 @@ impl Preview {
         state: &Value,
         response: &egui::Response,
     ) {
-        let Some(object) = objects
-            .iter()
-            .find(|o| Some(&o.target) == self.layout_selected.as_ref())
-        else {
+        let Some(object) = objects.iter().find(|o| {
+            Some(&o.target) == self.layout_selected.as_ref() && !self.layer_locked(&o.target)
+        }) else {
             self.layout_command = None;
             return;
         };
@@ -542,6 +638,30 @@ mod tests {
                 .translate(object.displacement(&centered));
             assert!((bounds.center().x - stage.center().x).abs() < 0.001);
         }
+    }
+    #[test]
+    fn equal_spacing_uses_two_neighbor_edges_even_when_neighbors_are_locked() {
+        let mut p = Preview::new(Path::new("."));
+        let left = LayoutTarget::Overlay("left".into());
+        let right = LayoutTarget::Overlay("right".into());
+        let center = LayoutTarget::Overlay("middle".into());
+        p.set_layer_locked(left.clone(), true);
+        p.set_layer_locked(right.clone(), true);
+        assert!(p.layer_locked(&left) && p.layer_locked(&right) && !p.layer_locked(&center));
+        for scale in [1.0, 0.5] {
+            let rect =
+                |x, w| Rect::from_min_size(Pos2::new(x * scale, 35.), Vec2::new(w * scale, 50.));
+            let (delta, guides, gaps) = peer_guides(
+                rect(125., 30.),
+                Rect::from_min_size(Pos2::ZERO, Vec2::new(340. * scale, 140.)),
+                &[rect(20., 40.), rect(210., 90.)],
+            );
+            assert_eq!(delta.x, -5. * scale);
+            assert_eq!(guides[1], Some(85.));
+            assert_eq!(gaps[0], Some((60. * scale, 210. * scale)));
+        }
+        p.layout_context.0 = "another".into();
+        assert!(!p.layer_locked(&left));
     }
     #[test]
     fn snapping_only_applies_near_the_corresponding_edge_or_center() {

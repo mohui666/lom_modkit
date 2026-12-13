@@ -17,6 +17,11 @@ namespace MortalModHost
         }
         internal static void Run(string root)
         {
+            Check(Parse("{\"lover_id\":9}").LoverId == 9 && Parse("{\"lover_id\":98}").HasProfile,
+                "only explicit custom lover IDs opt in");
+            Check(!Parse("{}").LoverId.HasValue, "old characters have no implicit numeric assignment");
+            foreach (var invalid in new[] {"8", "99", "9.5", "true", "\"9\""})
+                Reject(() => Parse("{\"lover_id\":" + invalid + "}"), "invalid or reserved lover ID");
             var legacy=Parse("{}","旧稿原样\n保留");
             Check(!legacy.InitiallyKnown && legacy.BiographyPages.Count==1 && legacy.BiographyPages[0].UnlockLevel==0
                 && legacy.BiographyPages[0].Text=="旧稿原样\n保留","legacy biography remains a level-zero page, knowledge is separate");
@@ -35,6 +40,15 @@ namespace MortalModHost
             Check(!CharacterProfilePolicy.CanRead(false,100,0,1),"manual page unlock does not implicitly meet a person");
             Check(!CharacterProfilePolicy.CanRead(true,39,4,0) && CharacterProfilePolicy.CanRead(true,40,4,0),"native level threshold boundary");
             Check(CharacterProfilePolicy.CanRead(true,0,10,1) && !CharacterProfilePolicy.CanRead(true,100,0,-1),"manual unlock and lock override affinity rules");
+            Check(CharacterProfilePolicy.SelectPage(definition, 2, 0) == 2
+                && CharacterProfilePolicy.SelectPage(definition, 12, 0) == 4,
+                "skip locked pages and readable empty drafts when opening");
+            Check(CharacterProfilePolicy.SelectPage(definition, 12, 3) == 3
+                && CharacterProfilePolicy.SelectPage(definition, 4, 1) == 3,
+                "keep a selected blank page but leave a newly locked one");
+            Check(CharacterProfilePolicy.SelectPage(definition, 0, 4) == 1
+                && CharacterProfilePolicy.SelectPage(Parse("{}"), 0, 0) == 1,
+                "known without a manuscript and fully locked profiles stay in bounds");
             Reject(()=>CharacterProfilePolicy.PageBit(0),"zero page");
             Reject(()=>CharacterProfilePolicy.PageBit(5),"fifth page");
 

@@ -18,6 +18,7 @@ namespace MortalModHost
             internal bool PredecessorEntered, EventSelected, EventEntered, EventNodeEntered, OriginalTargetEntered;
             internal bool SelectedEventMatches;
             internal string SelectedModId, SelectedEventId;
+            internal List<Dictionary<string,object>> Checks;
             internal bool EventTracking { get { return Request.EventScript != null; } }
             internal bool Finished { get { return State == "failed" || State == "event_not_triggered"
                 || (EventTracking ? EventNodeEntered : State == "node_entered"); } }
@@ -80,6 +81,19 @@ namespace MortalModHost
             if (_active.State == "node_entered") return;
             if (modId == "lom_modkit_preview" && _active.Request.ScriptId == scriptId && _active.Request.NodeId == nodeId)
                 Write("node_entered", "游戏已进入目标章节和步骤", "node_trace", scriptId, nodeId);
+        }
+
+        internal static string WatchEvent(string modId)
+        {
+            return ProgressAllowed() && _active.EventTracking && !_active.EventEntered && modId=="lom_modkit_preview"
+                ? _active.Request.EventId : null;
+        }
+
+        internal static void EventChecks(string modId, ScenarioEngine engine)
+        {
+            if (engine.Checks == null || engine.ObserveId == null || WatchEvent(modId)!=engine.ObserveId) return;
+            _active.Checks = engine.Checks;
+            Write(_active.State, "已记录目标事件的本次判定，等待实际进入", "event_checks", null, null, true);
         }
 
         internal static void EventSelected(string modId, string eventId)
@@ -169,6 +183,7 @@ namespace MortalModHost
                 {"event_entered",_active.EventEntered}, {"event_node_entered",_active.EventNodeEntered},
                 {"original_target_entered",_active.OriginalTargetEntered},
                 {"selected_mod_id",_active.SelectedModId}, {"selected_event_id",_active.SelectedEventId},
+                {"checks",_active.Checks},
                 {"updated_at",DateTimeOffset.UtcNow.ToUnixTimeSeconds()}
             };
             // Status I/O must not prevent the existing gameplay abort/cleanup.

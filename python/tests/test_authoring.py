@@ -58,6 +58,51 @@ class AuthoringTests(unittest.TestCase):
                 kinds.add(node["type"])
         self.assertEqual(set(schema["nodes"]), kinds)
 
+    def test_letter_choice_and_custom_actor_survive_sdk_export(self):
+        a = self.api
+        png = ROOT / "samples/showcase3/assets/user/character/showcase.lin_deng/normal.png"
+        actor = dict(id="demo.lamp", name="林灯", main=png, portraits={"normal": png})
+        lin = a.CharacterAsset(**actor, lover_id=9)
+        for invalid in [8, 99, 9.5, True, None]:
+            with self.assertRaises(ValueError):
+                a.CharacterAsset(**actor, lover_id=invalid)
+        with self.assertRaises(TypeError):
+            a.CharacterAsset(**actor, extends="sister1", lover_id=9)
+        with self.assertRaises(TypeError):
+            a.Say(text="【当前称呼】", address=[])
+        for invalid in ["echo_", "old", "echo_?", "echo_" + "a" * 60]:
+            with self.assertRaises(ValueError):
+                a.Option(text="送信", goto="reply", remember=invalid)
+        ordinary = a.Option(text="请人转交", goto="reply")
+        self.assertEqual(ordinary.to_dict(), {"text": "请人转交", "goto": "reply"})
+        chapter = a.Chapter(id="main", title="送信", nodes=[
+            a.Choice(id="letter", dialog="Options", options=[
+                a.Option(text="替林灯送信", goto="reply", remember="echo_letter"), ordinary]),
+            a.Say(id="reply", character=lin.ref, portrait="normal", text="【当前称呼】，听。",
+                  address={"name": "来客", "fallback": "客官",
+                           "rules": [{"choice": "echo_letter", "text": "恩公"}]},
+                  cues=[{"type": "pause", "at": 7, "word": "听", "duration": 0.3}]),
+            a.StatSet(id="heart", key="lover", value=9),
+            a.End(id="done")])
+        root = Path(self.temp.name) / "letter"
+        self.cli.build(a.Project(id="letter", name="送信", chapters=[chapter], assets=[lin]), root)
+        output = root.with_suffix(".lommod")
+        self.cli.export(root, output)
+        work = a.Project.open(self.cli, output)
+        self.assertEqual(work.stories["main"]["nodes"], chapter.to_dict()["nodes"])
+        self.assertEqual(work.manifest["min_host_version"], "1.7.0")
+
+    def test_video_review_paths_resolve_before_writing_the_temporary_request(self):
+        def read_request(command, path):
+            return json.loads(Path(path).read_text(encoding="utf-8"))
+
+        with patch.object(self.cli, "run", side_effect=read_request):
+            movie = Path("成片/送信.mp4")
+            req = self.cli.operation("video-seek", video=movie, seconds=1)
+            self.assertEqual(req["video"], str(movie.resolve()))
+            req = self.cli.render_video("work", "game", "next.mp4", reuse_from=str(movie))
+            self.assertEqual(req["reuse_from"], str(movie.resolve()))
+
     def test_optional_staging_returns_existing_nodes_and_restores_explicit_placement(self):
         a = self.api
         ids = a.NodeIds(["show1", {"id": "show3"}])

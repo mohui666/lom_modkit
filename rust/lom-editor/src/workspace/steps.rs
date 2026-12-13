@@ -110,6 +110,7 @@ impl App {
         }
         self.flush();
         let mut clones = self.clipboard.clone();
+        echo::rekey(&mut clones);
         let story = self.story();
         let imported = story.get("vanilla_import").is_some();
         if imported
@@ -151,6 +152,7 @@ impl App {
             n["id"] = id.into();
             if let Some(editor) = n.get_mut("_editor").and_then(Value::as_object_mut) {
                 editor.remove("vanilla_origin");
+                editor.remove("review_id");
             }
             if !imported {
                 n.as_object_mut().unwrap().remove("inherit_dialog");
@@ -189,6 +191,15 @@ impl App {
             .iter()
             .filter_map(|i| old_nodes.get(*i)?.get("id")?.as_str().map(str::to_owned))
             .collect();
+        if let Some(error) = echo::removing(
+            &self.project,
+            &self.current,
+            selected.iter().filter_map(|i| old_nodes.get(*i)),
+            None,
+        ) {
+            self.error = Some(error);
+            return;
+        }
         if original["vanilla_import"]["schema"] == 2 {
             let plan = step_deletion::StepDeletion::plan(original, removed, &self.catalog);
             if plan.needs_confirmation() {

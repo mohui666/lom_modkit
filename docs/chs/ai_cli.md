@@ -1,6 +1,6 @@
 # Python 对象 API 与 Rust CLI
 
-本文对应 1.6.11。查签名与字段：[Python 接口参考](python_api.md)；查命令输入输出：[CLI 参数参考](cli_parameters.md)；AI 工作流：[lom-modkit-authoring skill](https://github.com/mohui666/lom_modkit/blob/v1.6.11/skills/lom-modkit-authoring/SKILL.md)。SDK 导出后本文为根目录 `README.md`，两份参考文档与它同目录，skill 位于 `skill/lom-modkit-authoring/`，可复制到自己的 Codex skills 目录。
+本文对应 1.7.0。查签名与字段：[Python 接口参考](python_api.md)；查命令输入输出：[CLI 参数参考](cli_parameters.md)；AI 工作流：[lom-modkit-authoring skill](https://github.com/mohui666/lom_modkit/blob/v1.7.0/skills/lom-modkit-authoring/SKILL.md)。SDK 导出后本文为根目录 `README.md`，两份参考文档与它同目录，skill 位于 `skill/lom-modkit-authoring/`，可复制到自己的 Codex skills 目录。
 
 推荐用户和 AI 使用 [Python 节点构造函数](#主要入口python-构造函数)批量制作剧本：每个节点是对象，构造时检查参数，生成失败抛出含完整诊断的异常。安装 Python 3.10+ 即可，无第三方包依赖。底层 Rust 核心负责校验、保存为编辑器工程、编译和导出；需要其他工具接入时也能直接使用下面的 Rust CLI。包／章节／内容契约保持 **3 / 2 / 1**。
 
@@ -32,7 +32,7 @@ Windows 正式附件只有内置组件的 `lom-editor.exe`；下面的 CLI、SDK
 
 生成 `作品/manifest.json` 和 `作品/story/main.json`，编辑器可打开目录或 MOD 包继续编辑。普通步骤依数组顺序执行，分支和 `goto` 使用节点 ID。请先使用新输出目录；不会自动覆盖不属于当前来源的工程。
 
-批量多章节示例见 [samples/cli-authoring/request.json](https://github.com/mohui666/lom_modkit/blob/v1.6.11/samples/cli-authoring/request.json)，包含两个章节、选项分支和跨章跳转。AI 可一次提交整个 stories 集合，不必逐节点启动命令。源码目录中可执行 `lomc project samples/cli-authoring/request.json -o out/cli-story --json`。
+批量多章节示例见 [samples/cli-authoring/request.json](https://github.com/mohui666/lom_modkit/blob/v1.7.0/samples/cli-authoring/request.json)，包含两个章节、选项分支和跨章跳转。AI 可一次提交整个 stories 集合，不必逐节点启动命令。源码目录中可执行 `lomc project samples/cli-authoring/request.json -o out/cli-story --json`。
 
 源码构建：`cargo build --locked --release -p lomc`。把本文的 `lom-editor.exe --cli` 换成 `target/release/lomc.exe` 即可使用独立 CLI；其他平台为 `lomc`。两种入口使用同一个 Rust 编译器。
 
@@ -62,9 +62,9 @@ Windows 正式附件只有内置组件的 `lom-editor.exe`；下面的 CLI、SDK
 
 > 阅读 ai_cli.md，查询 schema nodes/catalog，用节点对象制作剧本。通过 project 生成可编辑工程，按体检的章节／节点位置修正错误，再 export 和 inspect。保留原工程与存档身份，不猜测官方资源 ID。
 
-编排演出前先读 skill 的[演出节奏与站位](https://github.com/mohui666/lom_modkit/blob/v1.6.11/skills/lom-modkit-authoring/SKILL.md#演出节奏与站位)，按剧情处理位移、动作等待和人物距离；工程校验不代替这些演出判断。
+编排演出前先读 skill 的[演出节奏与站位](https://github.com/mohui666/lom_modkit/blob/v1.7.0/skills/lom-modkit-authoring/SKILL.md#演出节奏与站位)，按剧情处理位移、动作等待和人物距离；工程校验不代替这些演出判断。
 
-完整嵌套条件、选项、奖励和原版来源信息见 [Mod 格式参考](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/mod_format.md)。原版整章来源信息不能凭空编造。
+完整嵌套条件、选项、奖励和原版来源信息见 [Mod 格式参考](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/mod_format.md)。原版整章来源信息不能凭空编造。
 
 ## 工程请求字段
 
@@ -94,7 +94,7 @@ Windows 正式附件只有内置组件的 `lom-editor.exe`；下面的 CLI、SDK
 }}
 ```
 
-此片段合并到工程请求。具体字段见 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/user_content.md)、[自定义玩法](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/custom_gameplay.md)。事件和任务使用 [事件任务格式](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/events_and_tasks.md)；翻译放入章节 `localization`，离线测试放入 `_editor.tests`。所有现有节点和嵌套动作均能直接用对象表达。
+此片段合并到工程请求。具体字段见 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/user_content.md)、[自定义玩法](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/custom_gameplay.md)。事件和任务使用 [事件任务格式](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/events_and_tasks.md)；翻译放入章节 `localization`，离线测试放入 `_editor.tests`。所有现有节点和嵌套动作均能直接用对象表达。
 
 ## 主要入口：Python 构造函数
 
@@ -156,6 +156,45 @@ cli.build(old, r"C:\Stories\修改版")
 `Project.open` 保留原配置、资源及来源；可修改或替换 `old.stories`、`old.manifest`，完整工程请求在 `.recipe`。`CLI.run(...)` 支持所有 CLI 命令，失败抛 `CLIError`，`.result` 保存完整诊断，`.returncode` 为退出码。
 
 `Project.open` 的 `.recipe` 使用 `source` 保留原资源，通常没有内联的 `assets` 映射；不要因它没有 assets 键就认为素材丢失。导出会规范化 metadata 的 JSON 排版并省略已知默认值；PNG/WAV 可比较字节，JSON 应比较解析内容和默认值含义。
+
+## 从一个选择写到下一句称呼
+
+下面的例子把两个选项接到同一句话。亲自送信时林灯称来客为“恩公”，请人转交时称为“客官”。两条路都在“听”之前停顿 0.3 秒。人物素材绑定了心系编号 9，最后用属性设置选中该人物。
+
+先从 1.7.0 编辑器向空目录导出 SDK。把这段代码保存为 SDK 根目录下的 `letter.py`，准备一张自己有权使用的 PNG。在该目录运行 `python .\letter.py C:\Tools\lom-editor.exe .\normal.png`。输出目录 `letter` 和作品包 `letter.lommod` 请使用新路径。
+
+```python
+from pathlib import Path
+from sys import argv
+from lom_modkit import CLI, Chapter, CharacterAsset, Choice, End, Option, Project, Say, StatSet
+
+cli = CLI(Path(argv[1]).resolve())
+portrait = Path(argv[2]).resolve()
+lin = CharacterAsset(id="demo.lamp", name="林灯", main=portrait,
+                     portraits={"normal": portrait}, lover_id=9)
+text = "【当前称呼】，听。"
+chapter = Chapter(id="main", title="送信", nodes=[
+    Choice(id="letter", dialog="Options", options=[
+        Option(text="替林灯送信", goto="reply", remember="echo_letter"),
+        Option(text="请人转交", goto="reply"),
+    ]),
+    Say(id="reply", character=lin.ref, portrait="normal", text=text,
+        address={"name": "来客", "fallback": "客官",
+                 "rules": [{"choice": "echo_letter", "text": "恩公"}]},
+        cues=[{"type": "pause", "at": text.index("听"), "word": "听", "duration": 0.3}]),
+    StatSet(id="heart", key="lover", value=9),
+    End(id="done"),
+])
+cli.build(Project(id="letter", name="送信", chapters=[chapter], assets=[lin]), "letter")
+cli.export("letter", "letter.lommod")
+saved = Project.open(cli, "letter.lommod")
+assert saved.stories["main"]["nodes"] == chapter.to_dict()["nodes"]
+print(saved.manifest["min_host_version"])
+```
+
+输出应为 `1.7.0`。在编辑器打开 `letter`，从章首分别试玩两项。用独立的新存档比较两条路线，以免第一次送信的记录影响第二次。打包时请保留已经使用的 `echo_letter` 和心系编号。触发词的位置按替换称呼前的原文计算。正文含多个相同词时，使用所需那次出现的位置。
+
+决斗的 `enemy_width`、`enemy_height` 决定人物显示区域，`enemy_scale` 控制适配后的立绘大小。背景独立使用 `background_width`、`background_height`。完整字段、范围和其他示例见[作品格式](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/mod_format.md#35-演出选择和检定的可选字段)与[创作工具](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/author_tools.md)。
 
 ## 事件、任务、翻译与素材构造函数
 
@@ -244,7 +283,7 @@ chapter = Chapter(id="main", title="第一章", nodes=nodes,
 .\lom-editor.exe --cli preview request.json --json
 ```
 
-这些命令接收一个请求 JSON，相对路径按请求文件所在目录解析。Python 可统一调用 `cli.operation("命令", **参数)`，会把 project/game/runtime/output 路径转为绝对路径，再发送给 Rust，失败仍抛 CLIError。
+这些命令接收一个请求 JSON，相对路径按请求文件所在目录解析。Python 可统一调用 `cli.operation("命令", **参数)`，会把 project/game/runtime/output/library/cache_dir/video/reuse_from 路径转为绝对路径，再发送给 Rust，失败仍抛 CLIError。
 
 | 命令 | 请求字段与作用 |
 | --- | --- |
@@ -258,8 +297,9 @@ chapter = Chapter(id="main", title="第一章", nodes=nodes,
 | `render-video` | project、game、output；同步生成游戏原生 MP4，默认独立桌面后台 Worker，按自动播放时长及预设选项推进 |
 | `open-editor` | project，可选 output/script/node：读取工程、MOD 或 Lua；output 提供时另存为编辑器工程目录，再打开新窗口，可定位章节和节点 |
 | `preview-adjust` | project、script、node、target、x、y、output；可选 scale（默认100）、effect_scale=[横缩放,纵缩放]；复用编辑器拖动的修改规则并保存工程 |
-| `prepare-playtest` | project、script、output，可选 node（默认章节入口）：生成隔离演出试玩包，不安装或启动游戏 |
-| `playtest` | project、script、game，可选 node/runtime：安装／更新 Host、发布试玩请求并返回 request_id，不把发出请求当作已进入剧情 |
+| `prepare-playtest` | project、script、output，可选 node（默认章节入口）、simulate_result。生成隔离演出试玩包，不安装或启动游戏 |
+| `playtest` | project、script、game，可选 node/runtime/simulate_result。安装或更新 Host 并返回 request_id。用状态查询核对实际进入的步骤 |
+| `video-seek` / `video-note` | video 与一种定位方式（frame、seconds 或 script 和 node）。按步骤查找时可选 occurrence。加备注还需 text，写入同名 .lomvideo.json |
 | `playtest-status` | game、request_id：查询一次当前可读的执行证据，不启动游戏或自动轮询 |
 | `prepare-event-playtest`／`playtest-event` | project、event_id、output 或 game；前者仅生成隔离包，后者走真实事件调度；story_entry 默认从原版前置章播放 |
 | `capture-effects` | game，可选 runtime/names：调用现有游戏采样流程，启动游戏并生成粒子预览 |
@@ -295,7 +335,7 @@ cli.open_editor("作品.lommod", output="导入工程", script="crossing", node=
 
 ## 复杂样例与重跑
 
-[《雾渡夜灯》完整 Python 文件](https://github.com/mohui666/lom_modkit/blob/v1.6.11/samples/python-api-complex/build_story.py)由独立新对话按[剧本委托](https://github.com/mohui666/lom_modkit/blob/v1.6.11/samples/python-api-complex/BRIEF.md)制作，随后更新为使用新增的配置构造函数。10 章、184 个顶层节点、24 类节点；包含调查循环、跨章旗标、三个结局、4 个事件、2 项任务、30:70 日常池、自定义图像／人物／音频、cht/ja 译文和 8 条离线路线。美术为自有几何示意，音频为合成测试音。
+[《雾渡夜灯》完整 Python 文件](https://github.com/mohui666/lom_modkit/blob/v1.7.0/samples/python-api-complex/build_story.py)由独立新对话按[剧本委托](https://github.com/mohui666/lom_modkit/blob/v1.7.0/samples/python-api-complex/BRIEF.md)制作，随后更新为使用新增的配置构造函数。10 章、184 个顶层节点、24 类节点；包含调查循环、跨章旗标、三个结局、4 个事件、2 项任务、30:70 日常池、自定义图像／人物／音频、cht/ja 译文和 8 条离线路线。美术为自有几何示意，音频为合成测试音。
 
 在仓库根目录，指定尚不存在的 SDK 和输出目录：
 
@@ -350,4 +390,4 @@ check／preflight／test 与 `--smoke-preview` 的离线校验不能代替 Windo
 
 `edit story.json --operations operations.json [-o edited.json] --json` 批量操作，每项省略 story，共享上一步结果；失败不写回。不带 -o 时改写原章节；不接受 new_story/new_node。旧操作沿用表单检查，完整原生字段使用对象与 project。
 
-其他既有命令包括 new-story、migrate、content-inspect、content-import、play-bundle、install-play-bundle、detect-watermark、detect-watermark-video。完整参数见 `--help`、[Rust 工具端](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/rust.md) 及各专题。检测器继续支持旧版媒体，当前输出不嵌入水印。1.6.0 顶层 `--help`／`--version` 直接输出，不打开窗口；查询旧版时使用 `--cli --version`。版本变化见 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.11)，仓库不保留独立版本 notes。
+其他既有命令包括 new-story、migrate、content-inspect、content-import、play-bundle、install-play-bundle、detect-watermark、detect-watermark-video。完整参数见 `--help`、[Rust 工具端](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/rust.md) 及各专题。检测器继续支持旧版媒体，当前输出不嵌入水印。1.6.0 顶层 `--help`／`--version` 直接输出，不打开窗口；查询旧版时使用 `--cli --version`。版本变化见 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0)，仓库不保留独立版本 notes。

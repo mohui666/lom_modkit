@@ -1,25 +1,44 @@
 //! Editor state, initialization and frame composition. See workspace/ for each workflow.
+pub(crate) mod address;
 mod assets;
 mod background_save;
 mod chapter_navigation;
+mod chapter_split;
+mod checkpoint_range;
 mod checkpoints;
 mod clipboard;
+mod clipboard_assets;
+mod cues;
 mod dialogs;
+mod dialogue_tools;
+mod echo;
 mod editor_shortcuts;
+mod extraction;
+mod file_drop;
+mod flow_edit;
 mod font_conversion;
 mod history;
+mod inventory;
 mod live_compile;
+mod migration;
 mod native_library;
 mod navigation;
 mod original_content;
+mod original_context;
 mod preview_panel;
 mod project_actions;
 mod project_io;
 mod properties;
 mod quick_tools;
+mod recordings;
 mod recovery;
+mod review;
+mod revision;
+mod routes;
+mod screenplay;
 mod segment_insertion;
 mod settings;
+mod stages;
 mod step_deletion;
 mod steps;
 mod tabs;
@@ -28,6 +47,7 @@ mod timeline_audio;
 mod tools;
 mod usability;
 mod video_export;
+mod video_review;
 
 use crate::i18n::tr;
 use crate::tools_panel::ToolPage;
@@ -208,13 +228,26 @@ struct App {
     saved: Snapshot,
     document_dirty: bool,
     document_revision: u64,
+    graph_layout_revision: u64,
     chapter_view: Option<(u64, std::sync::Arc<history::ChapterView>)>,
     step_search: Option<history::StepSearch>,
+    reading: screenplay::Reading,
     statistics: Option<(u64, Value)>,
     background_save: background_save::State,
     pending_history: Option<Snapshot>,
     last_edit: Instant,
     clipboard: Vec<Value>,
+    transfer: Option<clipboard_assets::Transfer>,
+    transfer_error: Option<String>,
+    inventory: inventory::Panel,
+    revision_tools: revision::Tools,
+    review: review::History,
+    link_draft: Option<flow_edit::Draft>,
+    split: Option<chapter_split::Plan>,
+    routes: Option<routes::Dialog>,
+    file_drop: Option<file_drop::Dialog>,
+    recordings: Option<recordings::Dialog>,
+    stages: Option<stages::Dialog>,
     node_paste_requested: bool,
     managed_tab: bool,
     tab_action: Option<Pending>,
@@ -224,6 +257,10 @@ struct App {
     asset_dirty: bool,
     lua: String,
     vanilla: crate::vanilla_panel::Panel,
+    migration: Option<migration::Dialog>,
+    extraction: Option<extraction::Dialog>,
+    original_context: original_context::Views,
+    compose: Option<original_context::Compose>,
     flag_reference: crate::vanilla_panel::FlagReference,
     diagnostics: Vec<lom_core::release::PreflightIssue>,
     preflight_tracked: bool,
@@ -245,6 +282,7 @@ struct App {
     auto_save_checkpoints: usize,
     last_auto_save: Instant,
     checkpoint_base: PathBuf,
+    checkpoint_range: Option<checkpoint_range::Dialog>,
     checkpoint_entries: Option<Result<Vec<checkpoints::Entry>, String>>,
     settings_error: Option<String>,
     settings_comma_down: bool,
@@ -267,6 +305,7 @@ struct App {
     asset_selection: String,
     asset_import_dialog: Option<AssetImportDialog>,
     video_dialog: Option<video_export::Dialog>,
+    movie: video_review::Review,
     font_conversion_dialog: Option<font_conversion::Dialog>,
     image_import_target: Option<(String, String)>,
     shell: shell::Shell,
@@ -283,8 +322,11 @@ struct App {
     advanced: crate::advanced::Advanced,
     content_panel: crate::content_panel::ContentPanel,
     audio: crate::audio::Player,
+    gallery: crate::forms::gallery::Gallery,
     preview_audio: crate::preview_audio::Timeline,
     preview_sound: bool,
+    preview_pace: preview::dialogue::Pace,
+    trial_line: Option<Value>,
     preview_buffering: Option<f64>,
     updater: crate::editor_update::Updater,
 }
@@ -412,6 +454,7 @@ pub fn run() -> eframe::Result {
     let mut open = None;
     let mut screenshot = None;
     let mut screenshot_panel = None;
+    let mut screenshot_video = None;
     let mut initial_chapter = None;
     let mut initial_node = None;
     let mut i = 0;
@@ -420,6 +463,10 @@ pub fn run() -> eframe::Result {
             "--screenshot" => {
                 i += 1;
                 screenshot = args.get(i).map(PathBuf::from);
+            }
+            "--screenshot-video" => {
+                i += 1;
+                screenshot_video = args.get(i).map(PathBuf::from);
             }
             "--screenshot-panel" => {
                 i += 1;
@@ -489,6 +536,9 @@ pub fn run() -> eframe::Result {
                 }
             }
             if app.screenshot.is_some() {
+                if let Some(path) = screenshot_video {
+                    app.movie.load(&cc.egui_ctx, path);
+                }
                 match screenshot_panel.as_deref() {
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
@@ -680,13 +730,26 @@ impl App {
             saved: snap,
             document_dirty: false,
             document_revision: 0,
+            graph_layout_revision: 0,
             chapter_view: None,
             step_search: None,
+            reading: Default::default(),
             statistics: None,
             background_save: Default::default(),
             pending_history: None,
             last_edit: Instant::now(),
             clipboard: vec![],
+            transfer: None,
+            transfer_error: None,
+            inventory: Default::default(),
+            revision_tools: Default::default(),
+            review: Default::default(),
+            link_draft: None,
+            split: None,
+            routes: None,
+            file_drop: None,
+            recordings: None,
+            stages: None,
             node_paste_requested: false,
             managed_tab: false,
             tab_action: None,
@@ -696,6 +759,10 @@ impl App {
             asset_dirty: false,
             lua: String::new(),
             vanilla: Default::default(),
+            migration: None,
+            extraction: None,
+            original_context: Default::default(),
+            compose: None,
             flag_reference: Default::default(),
             diagnostics: vec![],
             preflight_tracked: false,
@@ -725,6 +792,7 @@ impl App {
             last_auto_save: Instant::now(),
             checkpoint_base: user_root().join("rust/checkpoints"),
             checkpoint_entries: None,
+            checkpoint_range: None,
             settings_error: None,
             settings_comma_down: false,
             dialog_ime: false,
@@ -746,6 +814,7 @@ impl App {
             asset_selection: String::new(),
             asset_import_dialog: None,
             video_dialog: None,
+            movie: Default::default(),
             font_conversion_dialog: None,
             image_import_target: None,
             shell: shell::Shell::from_preferences(&prefs),
@@ -765,8 +834,11 @@ impl App {
             advanced: crate::advanced::Advanced::default(),
             content_panel: Default::default(),
             audio: Default::default(),
+            gallery: Default::default(),
             preview_audio: Default::default(),
             preview_sound: cfg!(windows),
+            preview_pace: Default::default(),
+            trial_line: None,
             preview_buffering: None,
             updater: Default::default(),
         };
@@ -785,6 +857,8 @@ impl eframe::App for App {
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.shell.apply_layout(ctx);
+        self.gallery.begin(ctx);
+        self.watch_input_method(ctx);
         if self.updater.poll() {
             self.request(Pending::InstallEditorUpdate, ctx);
         }
@@ -793,6 +867,8 @@ impl eframe::App for App {
         self.tools_panel
             .set_preview_library(Some(self.preview.library.clone()));
         self.tools_panel.poll(ctx);
+        self.poll_review(ctx);
+        self.follow_mark(ctx);
         if self.tools_panel.take_update_check() {
             self.updater.check(ctx);
         }
@@ -884,14 +960,29 @@ impl eframe::App for App {
             self.remember_source();
         }
         self.sync_preview_selection();
+        if let Some((id, time, play)) = crate::forms::take_parallel_seek(ctx) {
+            let step = &self.story()["nodes"][self.selected];
+            if (step["type"] == "parallel" || step["type"] == "say") && step["id"] == id {
+                self.stop_preview();
+                self.view = View::Stage;
+                self.preview.cancel_layout_drag();
+                self.preview.layout_mode = false;
+                self.preview_elapsed = Some(time);
+                if play {
+                    self.toggle_preview();
+                }
+            }
+        }
         if self.auto && !self.preview_waiting_branch && !preview::animation_window_active(ctx) {
             self.toggle_preview();
         }
         let preview_index = self.selected;
+        self.sync_trial(ctx);
         if !self.tick_preview_audio() {
             self.advance_preview();
         }
         if self.selected != preview_index {
+            self.sync_trial(ctx);
             self.tick_preview_audio();
         }
         if !self.managed_tab {
@@ -901,19 +992,8 @@ impl eframe::App for App {
             .frame(surface(ctx, false))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(tr(if self.dirty() {
-                            "未保存"
-                        } else {
-                            "已保存"
-                        }))
-                        .color(if self.dirty() {
-                            shell::accent_for(ctx)
-                        } else {
-                            ui.visuals().weak_text_color()
-                        })
-                        .small(),
-                    );
+                    self.save_indicator(ui);
+                    self.review_button(ui);
                     if !self.status.is_empty() {
                         ui.separator();
                         ui.add(egui::Label::new(RichText::new(&self.status).small()).truncate())
@@ -949,12 +1029,39 @@ impl eframe::App for App {
             self.right(ctx);
         }
         self.center(ctx);
+        if let Some((chapter, step)) = echo::take_link(ctx) {
+            self.go_to_problem(
+                ctx,
+                crate::error_location::Destination::Story(chapter, Some(step)),
+            );
+        }
+        self.gallery.finish(
+            ctx,
+            &mut self.preview,
+            &self.project,
+            &self.tools_panel.game_directory(),
+            self.auto,
+        );
         self.flag_reference
             .show(ctx, self.tools_panel.game_directory());
         self.track();
         self.quick_tools(ctx);
+        self.transfer_dialog(ctx);
+        self.revision_dialogs(ctx);
+        self.review_dialog(ctx);
+        self.flow_edit_dialog(ctx);
+        self.split_dialog(ctx);
+        self.routes_dialog(ctx);
+        self.stage_dialog(ctx);
+        self.checkpoint_range_dialog(ctx);
+        self.file_drop_dialog(ctx);
+        self.recordings_dialog(ctx);
+        self.migration_dialog(ctx);
+        self.extraction_dialog(ctx);
+        self.compose_dialog(ctx);
         self.guided_export(ctx);
         self.video_export_dialog(ctx);
+        self.video_review(ctx);
         self.font_conversion(ctx);
         self.dialogs(ctx);
         self.poll_background_save(ctx);
@@ -984,7 +1091,12 @@ impl eframe::App for App {
             ),
         );
         if self.frame == 12 && self.screenshot.is_some() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            if self.movie.waiting_for_preview() {
+                self.frame -= 1;
+                ctx.request_repaint_after(Duration::from_millis(35));
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+            }
         }
         let screenshots = ctx.input(|i| {
             i.events

@@ -6,6 +6,7 @@ using HarmonyLib;
 using Mortal.Core;
 using Mortal.Story;
 using UnityEngine;
+using UnityEngine.UI;
 
 namespace MortalModHost
 {
@@ -19,31 +20,66 @@ namespace MortalModHost
         internal const string CheckName = "__lom_mod_custom";
         private static readonly List<int> UpperBounds = new List<int>();
         private static int _maximum;
-        private static int _bonus;
+        private static readonly List<DiceCheckAddition> Details = new List<DiceCheckAddition>();
         private static string _header = "";
-        private static string _bonusName = "";
-        private static string _bonusStatus = "";
+        internal static bool HasDetails { get; private set; }
         private static bool _active;
+
+        internal static int MeasureColumn(int sign, out int longest)
+        {
+            int count = 0;
+            longest = 0;
+            foreach (var item in Details)
+            {
+                if (item.Sign != sign) continue;
+                count++;
+                longest = Math.Max(longest, Math.Max(item.Name.Length, item.Status.Length));
+            }
+            return count;
+        }
 
         internal static bool IsLiteral(string key)
         {
-            return _active && RenderingText && DiceModSupport.IsModStoryActive()
-                && (key == _header || key == _bonusStatus
-                    || key == (string.IsNullOrEmpty(_bonusName) ? "加值" : _bonusName));
+            if (!_active || !RenderingText || !DiceModSupport.IsModStoryActive()) return false;
+            if (key == _header) return true;
+            foreach (var item in Details)
+                if (key == item.Name || key == item.Status) return true;
+            return false;
+        }
+
+        internal static DiceCheckAddition Addition(int bonus, string name, string status)
+        {
+            if (bonus < -9999 || bonus > 9999)
+                throw new ArgumentOutOfRangeException("bonus");
+            return new DiceCheckAddition
+            {
+                Name = string.IsNullOrEmpty(name) ? "加值" : name,
+                Status = status ?? "",
+                Value = bonus,
+                Sign = bonus > 0 ? 1 : -1
+            };
         }
 
         internal static void Prepare(
             int maximum, string header, string encodedBounds, int bonus,
             string bonusName, string bonusStatus)
         {
+            Prepare(maximum, header, encodedBounds, new[] { Addition(bonus, bonusName, bonusStatus) }, false);
+        }
+
+        internal static void Prepare(int maximum, string header, string encodedBounds,
+            IList<DiceCheckAddition> details, bool dynamic)
+        {
+            Clear();
             if (!DiceModSupport.IsModStoryActive())
                 throw new InvalidOperationException("自定义骰子只能在 MOD 剧情会话中使用");
             if (maximum < 1 || maximum > 9999)
                 throw new ArgumentOutOfRangeException("maximum");
             if (string.IsNullOrWhiteSpace(header) || header.Length > 80)
                 throw new ArgumentException("骰子标题必须是 1~80 字符");
-            if (bonus < -9999 || bonus > 9999)
-                throw new ArgumentOutOfRangeException("bonus");
+            if (details.Count == 0 || details.Count > 8)
+                throw new ArgumentException("骰子需要 1~8 项加减值");
+            int bonus = details[0].Value;
             var parsed = new List<int>();
             string[] pieces = (encodedBounds ?? "").Split(',');
             if (pieces.Length < 1 || pieces.Length > 3)
@@ -54,7 +90,9 @@ namespace MortalModHost
                 int value;
                 if (!int.TryParse(piece, out value) || value <= previous)
                     throw new ArgumentException("骰子结果上限必须是严格递增的整数");
-                if (value < bonus || value >= maximum + bonus)
+                // Conditional entries can make a band impossible for *this* player.
+                // Keep the author's thresholds, even when no condition matched.
+                if (!dynamic && (value < bonus || value >= maximum + bonus))
                     throw new ArgumentException("骰子结果上限超出可投出的总点数，或使后一档不可到达");
                 parsed.Add(value);
                 previous = value;
@@ -62,10 +100,10 @@ namespace MortalModHost
             UpperBounds.Clear();
             UpperBounds.AddRange(parsed);
             _maximum = maximum;
-            _bonus = bonus;
             _header = header;
-            _bonusName = bonusName ?? "";
-            _bonusStatus = bonusStatus ?? "";
+            HasDetails = dynamic;
+            foreach (var item in details)
+                if (item.Value != 0) Details.Add(item);
             _active = true;
         }
 
@@ -77,17 +115,8 @@ namespace MortalModHost
             if (random < -50 || random > Math.Max(150, _maximum))
                 throw new InvalidOperationException("原版骰子返回了越界点数");
             result = new DiceCheckResult(random) { Header = _header };
-            if (_bonus != 0)
-            {
-                result.Additions.Add(new DiceCheckAddition
-                {
-                    Name = string.IsNullOrEmpty(_bonusName) ? "加值" : _bonusName,
-                    Status = _bonusStatus,
-                    Value = _bonus,
-                    Sign = _bonus > 0 ? 1 : -1,
-                });
-            }
-            int total = random + _bonus;
+            result.Additions.AddRange(Details);
+            int total = result.ResultCount;
             int selection = UpperBounds.Count + 1;
             for (int index = 0; index < UpperBounds.Count; index++)
             {
@@ -105,10 +134,9 @@ namespace MortalModHost
         {
             _active = false;
             _maximum = 0;
-            _bonus = 0;
             _header = "";
-            _bonusName = "";
-            _bonusStatus = "";
+            HasDetails = false;
+            Details.Clear();
             UpperBounds.Clear();
         }
     }
@@ -132,6 +160,126 @@ namespace MortalModHost
         {
             CustomDiceSession.RenderingText = __state;
             return __exception;
+        }
+    }
+
+    // UpdateAddition instantiates one RollStatAddition per detail under the
+    // appropriate column. Only adjust newly created rows, never the prefab or
+    // the shared groups. Old rows may still await destruction this frame.
+    [HarmonyPatch(typeof(DiceMenuDialog), "UpdateAddition")]
+    internal static class DiceDetailRowPatch
+    {
+        private static void Postfix(Transform ____plusGroup, Transform ____minusGroup)
+        {
+            if (!CustomDiceSession.HasDetails || !CustomDiceSession.RenderingText) return;
+            LayoutColumn(____plusGroup as RectTransform, 1);
+            LayoutColumn(____minusGroup as RectTransform, -1);
+        }
+
+        private static void LayoutColumn(RectTransform column, int sign)
+        {
+            int longest;
+            int count = CustomDiceSession.MeasureColumn(sign, out longest);
+            if (count == 0 || column == null || column.childCount < count) return;
+            int start = column.childCount - count;
+            var layout = column.GetComponent<VerticalLayoutGroup>();
+            float height = layout == null ? 0f : layout.spacing * (count - 1) + layout.padding.vertical;
+            for (int i = start; i < column.childCount; i++)
+            {
+                var row = column.GetChild(i) as RectTransform;
+                if (row == null) return;
+                var addition = row.GetComponent<RollStatAddition>();
+                if (addition == null) return;
+                LayoutRow(addition, sign, longest);
+                height += row.rect.height;
+            }
+            // VerticalLayoutGroup centers a short column, but pins overflow
+            // to the top edge of the group. Leave more space above the rows
+            // than below, so a full column clears the animated dice header.
+            float shift = (height - column.rect.height) * .42f;
+            if (shift <= 0f) return;
+            for (int i = start; i < column.childCount; i++)
+                foreach (Transform part in column.GetChild(i))
+                    if (part is RectTransform rect) rect.anchoredPosition += new Vector2(0f, shift);
+        }
+
+        private static void LayoutRow(RollStatAddition addition, int sign, int longest)
+        {
+            Color tint = sign > 0 ? new Color32(255, 121, 112, 255) : new Color32(110, 190, 255, 255);
+            var fields = Traverse.Create(addition);
+            var title = fields.Field("_nameText").GetValue<Text>();
+            var status = fields.Field("_statusText").GetValue<Text>();
+            var value = fields.Field("_valueText").GetValue<Text>();
+            var icon = fields.Field("_signImage").GetValue<Image>();
+            if (title == null || status == null || value == null || icon == null) return;
+
+            // The game's two labels start at the same x. Give each its own
+            // line and expand away from the wheel, leaving the value animation
+            // attached to the native Text. Only the freshly cloned row moves.
+            var symbol = icon.rectTransform;
+            var points = value.rectTransform;
+            float left = symbol.anchoredPosition.x + symbol.rect.width + 8f;
+            float right = points.anchoredPosition.x + points.rect.width;
+            float numberWidth = Mathf.Max(points.rect.width, 56f);
+            float normal = Mathf.Max(100f, right - left - numberWidth - 8f);
+            var canvas = title.canvas == null ? null : title.canvas.rootCanvas.transform as RectTransform;
+            float half = (canvas == null ? Screen.width : canvas.rect.width) * .5f;
+            // Reserve the outer margin and the animated number on the right.
+            float limit = Mathf.Clamp(half - 540f, normal, 460f);
+            float width = Mathf.Clamp(longest * title.fontSize + 10f, normal, limit);
+            if (sign > 0)
+            {
+                symbol.anchoredPosition -= new Vector2(width - normal, 0f);
+                left -= width - normal;
+            }
+            // At a narrow aspect ratio, fitting 32 characters on a single
+            // line makes them unreadable. Let the row grow before shrinking.
+            float nameHeight = LabelHeight(title, width);
+            float statusHeight = LabelHeight(status, width);
+            var row = addition.transform as RectTransform;
+            if (row != null)
+            {
+                float extra = Mathf.Max(0f, nameHeight + statusHeight - 52f);
+                row.sizeDelta += new Vector2(0f, extra);
+                symbol.anchoredPosition -= new Vector2(0f, extra * .5f);
+            }
+            SetLabel(title, left, statusHeight * .5f, width, nameHeight, tint);
+            SetLabel(status, left, -nameHeight * .5f, width, statusHeight, tint);
+            SetLabel(value, left + width + 8f, 0f, numberWidth, 34f, tint);
+            value.alignment = TextAnchor.MiddleRight;
+        }
+
+        private static float LabelHeight(Text label, float width)
+        {
+            if (string.IsNullOrWhiteSpace(label.text)) return 0f;
+            // Unity's best-fit mode shrinks unbroken CJK to a single line,
+            // even if the Text rect has room for another. Split only the UI
+            // copy and keep combined characters on the same line.
+            if (label.text.Contains("\n")) return 52f;
+            if (label.preferredWidth * .75f <= width) return 26f;
+            int[] starts = System.Globalization.StringInfo.ParseCombiningCharacters(label.text);
+            if (starts.Length < 2) return 26f;
+            int middle = starts.Length / 2;
+            int at = starts[middle];
+            for (int i = 1; i <= starts.Length / 6; i++)
+            {
+                if (char.IsWhiteSpace(label.text, starts[middle - i])) { at = starts[middle - i]; break; }
+                if (char.IsWhiteSpace(label.text, starts[middle + i])) { at = starts[middle + i]; break; }
+            }
+            label.text = label.text.Substring(0, at).TrimEnd() + "\n" + label.text.Substring(at).TrimStart();
+            return 52f;
+        }
+
+        private static void SetLabel(Text label, float x, float y, float width, float height, Color color)
+        {
+            var rect = label.rectTransform;
+            rect.anchoredPosition = new Vector2(x, y);
+            rect.sizeDelta = new Vector2(width, height);
+            label.alignment = TextAnchor.MiddleLeft;
+            label.color = color;
+            label.resizeTextForBestFit = true;
+            label.resizeTextMinSize = Math.Min(9, label.fontSize);
+            label.resizeTextMaxSize = label.fontSize;
         }
     }
 

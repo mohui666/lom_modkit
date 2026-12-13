@@ -7,6 +7,7 @@
   "title": "提灯信使",
   "avatar": "normal.png",
   "initial_affinity": 25,
+  "lover_id": 9,
   "initially_known": false,
   "biography_pages": [
     {"unlock_level": 0, "text": "提着一盏旧灯行走江湖的信使。她见过许多人来人往，也记得每一封未能送达的信。"},
