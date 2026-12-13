@@ -138,6 +138,18 @@ namespace MortalModHost
         internal readonly ScenarioState State;
         private readonly IScenarioContext _context;
         private readonly Func<double> _random;
+        // Only the selected event in a tracked, isolated request is observed.
+        // Recording consumes values already read by the scheduler. Never roll or read twice.
+        internal string ObserveId;
+        internal List<Dictionary<string,object>> Checks;
+        private bool _checking;
+        private void Check(string source, string key, object target, object actual, bool? pass, string op="eq")
+        {
+            if (Checks == null || Checks.Count >= 512) return;
+            Checks.Add(new Dictionary<string,object> {
+                {"source",source},{"key",key},{"op",op},{"value",target},{"actual",actual},{"pass",pass}
+            });
+        }
         internal ScenarioEngine(ScenarioConfig config, ScenarioState state, IScenarioContext context, Func<double> random)
         {
             Config=config; State=state; _context=context; _random=random;
@@ -177,6 +189,7 @@ namespace MortalModHost
         { return SelectCore(trigger,position,target,from,false); }
         private ScenarioEvent SelectCore(string trigger, string position, string target, string from,bool native)
         {
+            Checks=null;
             if (State.Pending != null) return null;
             // Old auto/position-only packages must not advance task transitions
             // merely because the game enters an original chapter.
@@ -200,11 +213,30 @@ namespace MortalModHost
             {
                 declaration++;
                 string attempt;
-                if (!e.Enabled || e.Trigger != trigger || (trigger=="position" && e.Position!=position)
-                    || trigger=="story_entry" && (e.Target!=target || e.From!=null && e.From!=from)
-                    || e.Once && State.Completed.Contains(e.Id)
-                    || e.Pool!=null && State.Pools.TryGetValue(e.Pool,out attempt) && attempt==Token(e.Check,ref periodTokens,native)
-                    || State.Attempts.TryGetValue(e.Id,out attempt) && attempt==Token(e.Check,ref periodTokens,native) || !Test(e.When)) continue;
+                if (e.Trigger != trigger || (trigger=="position" && e.Position!=position)
+                    || trigger=="story_entry" && (e.Target!=target || e.From!=null && e.From!=from)) continue;
+                bool track=ObserveId!=null && e.Id==ObserveId;
+                if (track) {
+                    Checks=new List<Dictionary<string,object>>();
+                    Check("enabled",e.Id,true,e.Enabled,e.Enabled);
+                }
+                if (!e.Enabled) continue;
+                if (e.Once && State.Completed.Contains(e.Id)) {
+                    if(track)Check("once",e.Id,false,true,false);
+                    continue;
+                }
+                if (e.Pool!=null && State.Pools.TryGetValue(e.Pool,out attempt) && attempt==Token(e.Check,ref periodTokens,native)
+                    || State.Attempts.TryGetValue(e.Id,out attempt) && attempt==Token(e.Check,ref periodTokens,native)) {
+                    if(track)Check("period",e.Check,"unused",attempt,false);
+                    continue;
+                }
+                if(track)Check("period",e.Check,"unused","unused",true);
+                _checking=track;
+                bool eligible;
+                try { eligible=Test(e.When); }
+                finally { _checking=false; }
+                if (track) Check("conditions",e.Id,true,eligible,eligible);
+                if(!eligible) continue;
                 candidates.Add(e);
                 if(declarations!=null)declarations.Add(declaration);
             }
@@ -236,7 +268,10 @@ namespace MortalModHost
                     ScenarioEvent e=plan==null?group[member]:candidates[plan.Members[begin+member]];
                     State.Attempts[e.Id]=Token(e.Check,ref periodTokens,native);
                     // A failed chance draw consumes this period, so reopening a scene cannot reroll it.
-                    if (e.Chance <= 0 || e.Chance < 100 && Draw()*100 >= e.Chance) continue;
+                    double? sampled=e.Chance>0 && e.Chance<100 ? Draw()*100 : (double?)null;
+                    bool passed=e.Chance>0 && (!sampled.HasValue || sampled.Value<e.Chance);
+                    if(e.Id==ObserveId)Check("chance","%",e.Chance,sampled,passed,"lt");
+                    if (!passed) continue;
                     long weight=e.Weight;
                     foreach (object raw in ScenarioJson.Array(e.Raw,"weight_modifiers",true))
                     {
@@ -244,6 +279,7 @@ namespace MortalModHost
                         if (Test(ScenarioJson.Value(r,"when"))) weight+=ScenarioJson.Int(r,"add",-100000,100000);
                     }
                     weight=Math.Max(0,weight);
+                    if(e.Id==ObserveId)Check("weight",e.Id,0,weight,weight>0,"gt");
                     if (weight==0) continue;
                     ready.Add(e); weights.Add(weight); total+=weight;
                 }
@@ -255,6 +291,13 @@ namespace MortalModHost
                     while (index<ready.Count-1 && roll>=weights[index]) { roll-=weights[index]; index++; }
                 }
                 ScenarioEvent selected=ready[index]; State.Pending=selected.Id; State.Result="completed";
+                if (Checks!=null) {
+                    ScenarioEvent watched=Config.FindEvent(ObserveId);
+                    if (watched!=null) {
+                        Check("priority",selected.Id,watched.Priority,selected.Priority,null);
+                        Check("selected",selected.Id,ObserveId,selected.Id,selected.Id==ObserveId);
+                    }
+                }
                 if(trigger=="story_entry")State.StoryReturn=new StoryEntryReturn {Target=target,From=from};
                 return selected;
             }
@@ -354,7 +397,18 @@ namespace MortalModHost
             if (actual==null) throw new InvalidOperationException("条件值不可用："+source+"/"+key);
             object wanted=ScenarioJson.Value(c,"value");
             int comparison=actual is string ? string.CompareOrdinal((string)actual,(string)wanted) : Convert.ToInt64(actual,CultureInfo.InvariantCulture).CompareTo(Convert.ToInt64(wanted,CultureInfo.InvariantCulture));
-            switch (op) { case "eq":return comparison==0; case "ne":return comparison!=0; case "lt":return comparison<0; case "le":return comparison<=0; case "gt":return comparison>0; case "ge":return comparison>=0; default:throw new InvalidOperationException("比较无效"); }
+            bool pass;
+            switch (op) {
+                case "eq": pass=comparison==0; break;
+                case "ne": pass=comparison!=0; break;
+                case "lt": pass=comparison<0; break;
+                case "le": pass=comparison<=0; break;
+                case "gt": pass=comparison>0; break;
+                case "ge": pass=comparison>=0; break;
+                default:throw new InvalidOperationException("比较无效");
+            }
+            if (_checking) Check(source,key,wanted,actual,pass,op);
+            return pass;
         }
     }
 }

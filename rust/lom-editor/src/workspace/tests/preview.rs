@@ -1,6 +1,80 @@
 use super::*;
 
 #[test]
+fn graph_layout_survives_prose_edits_but_routes_and_history_invalidate_it() {
+    let mut app = app();
+    let mut project = Project::new();
+    project.stories.insert("main".into(), json!({
+        "id":"main","story_schema":2,"start":"a","nodes":[
+            {"id":"a","type":"say","text":"夜雨"},
+            {"id":"b","type":"choice","options":[{"text":"留","goto":"a"},{"text":"走","goto":"end"}]},
+            {"id":"end","type":"end"}
+        ]
+    }));
+    app.install(project);
+    app.sync_preview_selection();
+    let before = app.graph_layout_revision;
+    let mut line = app.story()["nodes"][0].clone();
+    line["text"] = json!("夜雨初歇");
+    app.replace_authored_step(line.clone(), None);
+    assert_ne!(app.document_revision, before);
+    assert_eq!(app.graph_layout_revision, before);
+    assert_eq!(app.story()["nodes"][0]["text"], "夜雨初歇");
+    app.flush();
+    line["goto"] = json!("end");
+    app.replace_authored_step(line, None);
+    let redirect = app.graph_layout_revision;
+    assert_ne!(redirect, before);
+    assert_eq!(lom_core::analysis::successors(app.story(), 0), ["end"]);
+    app.flush();
+    app.undo();
+    assert_ne!(app.graph_layout_revision, redirect);
+    assert_eq!(lom_core::analysis::successors(app.story(), 0), ["b"]);
+    let undo = app.graph_layout_revision;
+    app.redo();
+    assert_ne!(app.graph_layout_revision, undo);
+    let redo = app.graph_layout_revision;
+    app.selected = 1;
+    let mut choice = app.story()["nodes"][1].clone();
+    choice["options"][0]["text"] = json!("再留片刻");
+    app.replace_authored_step(choice, None);
+    assert_ne!(app.graph_layout_revision, redo);
+    assert!(preview::edges(app.story()).iter().any(|(_, _, label)| label == "再留片刻"));
+}
+
+#[test]
+fn editing_one_parallel_step_keeps_preview_in_sync_with_full_replay() {
+    let mut app = app();
+    let mut project = Project::new();
+    project.stories.insert("main".into(), json!({
+        "id":"main","story_schema":2,"start":"a","nodes":[
+            {"id":"a","type":"show","character":"player","position":"L1"},
+            {"id":"b","type":"parallel","actions":[{"type":"offset","character":"player","x":10}]},
+            {"id":"c","type":"say","text":"夜雨"}
+        ]
+    }));
+    app.install(project);
+    app.selected = 1;
+    app.sync_preview_selection();
+    let check = |app: &mut App| {
+        let story = &app.project.stories["main"];
+        let cached = app.preview.state_versioned(story, "c", app.document_revision);
+        assert_eq!(cached, &preview::simulate(story, "c"));
+    };
+    check(&mut app);
+    let mut node = app.story()["nodes"][1].clone();
+    for action in [
+        json!({"type":"offset","character":"player","x":90}),
+        json!({"type":"render_priority","layer":"character","priority":2}),
+        json!({"type":"offset","character":"player","x":15}),
+    ] {
+        node["actions"][0] = action;
+        app.replace_authored_step(node.clone(), None);
+        check(&mut app);
+    }
+}
+
+#[test]
 fn cached_preview_switches_chapters_without_reusing_the_previous_dialogue() {
     let mut app = app();
     let mut project = Project::new();
@@ -11,6 +85,7 @@ fn cached_preview_switches_chapters_without_reusing_the_previous_dialogue() {
     app.install(project);
     app.sync_preview_selection();
     let main_revision = app.document_revision;
+    let main_layout = app.graph_layout_revision;
     let original = app
         .preview
         .state_versioned(&app.project.stories["main"], "say1", main_revision)["dialog"]["text"]
@@ -18,6 +93,7 @@ fn cached_preview_switches_chapters_without_reusing_the_previous_dialogue() {
     app.current = "other".into();
     app.sync_preview_selection();
     assert_ne!(app.document_revision, main_revision);
+    assert_ne!(app.graph_layout_revision, main_layout);
     assert_eq!(
         app.preview
             .state_versioned(&app.project.stories["other"], "say1", app.document_revision)
@@ -143,6 +219,29 @@ fn preview_choice_preserves_pause_and_manual_navigation_stops_playback() {
     assert!(!app.auto);
     assert!(!app.preview_waiting_branch);
 }
+#[test]
+fn playtest_snapshot_freezes_pending_edits_before_worker_launch() {
+    let mut app = app();
+    app.install(Project::new());
+    let mut other = app.story().clone();
+    other["id"] = json!("second");
+    app.project.stories.insert("second".into(), other);
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!("按键时");
+    app.project.assets.insert("assets/voice.ogg".into(), vec![4, 5, 6]);
+    let expected = app.project.clone();
+    let make_project = app.project_snapshot();
+
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!("新稿");
+    app.project.stories.remove("second");
+    app.project.assets.insert("assets/voice.ogg".into(), vec![7, 8]);
+    app.project.manifest["name"] = json!("另一个名字");
+    app.track();
+    let captured = std::thread::spawn(make_project).join().unwrap();
+    assert_eq!(captured, expected);
+    assert_eq!(app.story()["nodes"][0]["text"], "新稿");
+    assert!(!app.project.stories.contains_key("second"));
+}
+
 #[test]
 fn playtest_start_uses_the_chapter_entry_without_changing_selection() {
     let mut app = app();
@@ -300,6 +399,9 @@ fn preview_drag_and_corner_resize_commit_one_undo_each() {
         earlier
     );
     assert_eq!(app.undo.len(), 1);
+    assert!(app.history_label(false).contains(&crate::i18n::message(
+        "history.move", &[("actor", "测试人物".into())]
+    )));
     app.undo();
     assert!(snapshot(&app.project) == original);
     app.redo();
@@ -341,6 +443,9 @@ fn preview_drag_and_corner_resize_commit_one_undo_each() {
     assert_eq!(scaled["x"], offset["x"]);
     assert_eq!(scaled["y"], offset["y"]);
     assert_eq!(app.undo.len(), 2);
+    assert!(app.history_label(false).contains(&crate::i18n::message(
+        "history.scale", &[("actor", "测试人物".into())]
+    )));
     app.undo();
     assert!(snapshot(&app.project) == moved_snapshot);
     app.selected = 3;

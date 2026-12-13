@@ -318,8 +318,9 @@ pub fn normalize_content_metadata(data: &Value) -> Result<Value> {
     );
     if kind != "character" {
         ensure!(
-            data.get("initially_known").is_none() && data.get("biography_pages").is_none(),
-            "initially_known 与 biography_pages 仅支持 character 人物素材"
+            data.get("initially_known").is_none() && data.get("biography_pages").is_none()
+                && data.get("lover_id").is_none(),
+            "initially_known、biography_pages 与 lover_id 仅支持 character 人物素材"
         );
     }
     let name = text(data, "name").trim();
@@ -786,6 +787,9 @@ pub fn gameplay_references(node: &Value) -> Vec<(&str, &'static str, &str)> {
         }
         "free_trigger" => refs.push((text(node, "when_affinity"), "character", "")),
         "camera" | "say" => {
+            if node["address"]["character"].is_string(){
+                refs.push((text(&node["address"],"character"),"character",""));
+            }
             let field = if node["type"] == "camera" {
                 "exclude_characters"
             } else {
@@ -794,6 +798,15 @@ pub fn gameplay_references(node: &Value) -> Vec<(&str, &'static str, &str)> {
             for id in node[field].as_array().into_iter().flatten() {
                 if let Some(id) = id.as_str() {
                     refs.push((id, "character", ""));
+                }
+            }
+        }
+        "dice" => {
+            for row in node["modifiers"].as_array().into_iter().flatten() {
+                match text(row, "source") {
+                    "talent" => refs.push((text(row,"key"), "talent", "")),
+                    "affinity" => refs.push((text(row,"key"), "character", "")),
+                    _ => {}
                 }
             }
         }
@@ -1009,6 +1022,7 @@ pub fn content_metadata_payload(meta: &Value) -> Value {
         for key in [
             "avatar",
             "social_thumbnail",
+            "lover_id",
             "initial_affinity",
             "biography",
             "initially_known",

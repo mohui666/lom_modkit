@@ -389,3 +389,111 @@ fn released_154_project_opens_adds_pages_and_profile_node_saves_exports_reopens_
     package::write_package(entries, &bad).unwrap();
     assert!(Project::open(&bad).is_err());
 }
+
+#[test]
+fn only_the_authoring_preview_can_reopen_with_the_pre_release_minimum() {
+    let root = tempfile::tempdir().unwrap();
+    let mut project = Project::new();
+    let mut actor = metadata();
+    actor["lover_id"] = json!(9);
+    add_character(&mut project, &actor);
+    project.stories.insert(
+        "main".into(),
+        json!({"id":"main","start":"heart","nodes":[
+            {"id":"heart","type":"stat_set","key":"lover","value":9},
+            {"id":"end","type":"end"}
+        ]}),
+    );
+    let path = root.path().join("original.lommod");
+    project.export(&path).unwrap();
+    let mut entries = package::read_package(&path).unwrap();
+    entries.remove("package-content.sha256");
+    for version in ["1.6.27", "1.6.28", "1.6.29"] {
+        let mut manifest: Value = serde_json::from_slice(&entries["manifest.json"]).unwrap();
+        manifest["min_host_version"] = json!(version);
+        entries.insert("manifest.json".into(), serde_json::to_vec(&manifest).unwrap());
+        let input = root.path().join(format!("{version}.lommod"));
+        package::write_package(entries.clone(), &input).unwrap();
+        if version != "1.6.28" {
+            let Err(error) = Project::open(&input) else { panic!("accepted {version}") };
+            assert!(format!("{error:#}").contains("Host 1.7.0"));
+            continue;
+        }
+        let mut edited = Project::open(&input).unwrap();
+        edited.manifest["name"] = json!("新版工程");
+        let output = root.path().join("updated.lommod");
+        edited.export(&output).unwrap();
+        let reopened = Project::open(&output).unwrap();
+        assert_eq!(reopened.manifest["min_host_version"], "1.7.0");
+        assert_eq!(reopened.manifest["name"], "新版工程");
+        assert_eq!(reopened.stories, edited.stories);
+    }
+}
+
+#[test]
+fn numeric_lover_binding_is_optional_unique_and_survives_an_old_package_edit() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/released-1.5.4-name-base.lommod");
+    let original = std::fs::read(&fixture).unwrap();
+    let mut project = Project::open(&fixture).unwrap();
+    let mut meta = metadata();
+    for invalid in [json!(8), json!(99), json!(9.5), json!("9"), json!(null)] {
+        meta["lover_id"] = invalid;
+        assert!(content::normalize_content_metadata(&meta).is_err());
+    }
+    meta["lover_id"] = json!(9);
+    let mut extended = meta.clone();
+    extended["extends"] = json!("sister1");
+    assert!(content::normalize_content_metadata(&extended).is_err());
+    // The only reference is numeric. The bound actor must still be packaged.
+    add_character(&mut project, &meta);
+    project.stories.get_mut("main").unwrap()["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .insert(
+            1,
+            json!({"id":"heart","type":"stat_set","key":"lover","value":9}),
+        );
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("edited");
+    project.save_to(&folder).unwrap();
+    let edited = Project::open(&folder).unwrap();
+    let output = root.path().join("bound.lommod");
+    edited.export(&output).unwrap();
+    let mut opened = Project::open(&output).unwrap();
+    assert_eq!(opened.manifest["min_host_version"], "1.7.0");
+    assert_eq!(opened.stories, edited.stories);
+    assert_eq!(opened.assets[METADATA].json().unwrap()["lover_id"], 9);
+    assert_eq!(std::fs::read(&fixture).unwrap(), original);
+    let mut entries = package::read_package(&output).unwrap();
+    entries.remove("package-content.sha256");
+    entries
+        .get_mut("lua/main.lua")
+        .unwrap()
+        .extend_from_slice(b"\nerror('unrelated')\n");
+    let bad = root.path().join("substitution.lommod");
+    package::write_package(entries, &bad).unwrap();
+    assert!(Project::open(&bad).is_err());
+    meta["id"] = json!("profile.b");
+    let second = METADATA.replace("profile.person", "profile.b");
+    let image = METADATA.replace("content.json", "normal.png");
+    let picture = opened.assets[&image].read().unwrap().to_vec();
+    opened
+        .assets
+        .insert(image.replace("profile.person", "profile.b"), picture);
+    opened
+        .assets
+        .insert(second.clone(), serde_json::to_vec(&meta).unwrap());
+    let error = opened
+        .export(&root.path().join("clash.lommod"))
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("心系编号 9 重复"),
+        "{error:#}"
+    );
+    meta["lover_id"] = json!(98);
+    opened
+        .assets
+        .insert(second, serde_json::to_vec(&meta).unwrap());
+    opened.export(&root.path().join("separate.lommod")).unwrap();
+}

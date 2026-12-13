@@ -172,6 +172,7 @@ pub(super) fn open_detached(path: &Path) -> Result<Project> {
 pub(super) enum Action {
     Open(PathBuf),
     Restore(PathBuf),
+    Partial(PathBuf),
     Clear,
 }
 
@@ -225,6 +226,9 @@ impl App {
                         {
                             action = Some(Action::Open(entry.path.clone()));
                         }
+                        if ui.add_enabled(!saving,egui::Button::new(crate::i18n::key("restore.part"))).clicked(){
+                            action=Some(Action::Partial(entry.path.clone()));
+                        }
                         if ui
                             .add_enabled(
                                 !saving,
@@ -269,7 +273,7 @@ impl App {
     }
 }
 
-fn age_label(timestamp: u128) -> String {
+pub(super) fn age_label(timestamp: u128) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()

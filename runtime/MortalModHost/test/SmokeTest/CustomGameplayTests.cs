@@ -63,6 +63,25 @@ namespace MortalModHost
             Reject<InvalidOperationException>(() => left.Get(first, "001", "score"));
             Reject<InvalidOperationException>(() => left.SaveToSlot(first, "mod_addon_other"));
 
+            // The same campaign uses distinct slot snapshots, even when the
+            // second route chose another answer and the third missed the choice.
+            for (int route = 0; route < 3; ++route)
+            {
+                var branch = new PersistentStateStore(stateRoot);
+                var slot = ModSaveSlotPolicy.AddonManualSlot(3 + route);
+                if (route == 0) branch.Set(first, slot, "echo_umbrella", 1);
+                branch.Set(first, slot, "after_rain", 1);
+                branch.Flush();
+            }
+            for (int route = 2; route >= 0; --route)
+            {
+                var reloaded = new PersistentStateStore(stateRoot);
+                var slot = ModSaveSlotPolicy.AddonManualSlot(3 + route);
+                Require(reloaded.Get(first, slot, "after_rain") == 1
+                    && reloaded.Get(first, slot, "echo_umbrella") == (route == 0 ? 1 : 0),
+                    "读档后的送伞伏笔与分支不符");
+            }
+
             GameplayCheckpointStore.Initialize(stateRoot);
             GameplaySession.Reset();
             CustomImageRuntime.ActiveBackgroundReference = "";

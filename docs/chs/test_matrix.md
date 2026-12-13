@@ -1,6 +1,35 @@
 # 测试入口与验证边界
 
-本版变化见 [1.6.27 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.27)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.0 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0)。本页记录测试入口、观察结果和覆盖范围。
+
+## 1.7.0 创作、重开与性能回归
+
+先生成[全节点样例](../../samples/showcase3/README.md)。本次样例包含 11 章、272 步、74 种节点。按[创作工具](author_tools.md)里的送信、决斗和拆章练习分别核对编辑器与导出包。
+
+```powershell
+cargo run --locked -p lomc --example build_showcase3 -- out/showcase3-native
+cargo run --locked -p lomc -- inspect out/showcase3-native/showcase3.lommod --json
+cargo test --locked --workspace -- --test-threads=1
+```
+
+- **兼容性。** 用 1.6.27 的目录和作品包打开、编辑、保存、导出并重开。再检查 1.6.28 预览版工程。分别只改 `enemy_height` 或 `background_width`，核对未改层的参数、素材和原件。给不相关的 Lua 重算摘要后，读取器仍应拒绝。使用新字段导出的包应标明至少需要 Host 1.7.0。
+- **分支。** 分别走送信和驿卒路线，观察称呼和下一章的回信。测试战后衔接时把模拟记录与正常玩法分开。覆盖图只统计实际到达的位置，静态推算的路线不能当成已覆盖的结局。
+- **视频。** 用同一个 MP4 和同目录的 `.lomvideo.json` 核对帧、步骤与执行次数。在一个步骤添加备注、另存改动、对照新旧片段，检查接缝两侧的画面和声音。
+
+### 重测编辑器耗时
+
+```powershell
+cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --nocapture --test-threads=1 profile_whole_editor_edits release_editor_stress_profile chapter_performance_matrix release_editor_history_memory_pressure profile_overlapping_playtest_routes
+```
+
+`profile_whole_editor_edits` 在 1580 × 960 的测试视口里生成每隔 13 步带选项的章节，选中末句。打开视图并预热后，连续改写末句 36 次。每次计入替换步骤与一次完整的编辑器界面更新。首开、显卡显示、游戏启动与游戏帧率另计。
+
+| 本机测试场景 | 优化前中位数 | 优化后中位数 | 优化后第 95 百分位 |
+| --- | ---: | ---: | ---: |
+| 一万步，流程图打开时改末句 | 44.073 ms | 1.144 ms | 1.192 ms |
+| 一万步，舞台打开时改末句 | 1.068 ms | 1.105 ms | 1.139 ms |
+
+测试 MOD 列表时，把 `LOM_MOD_SCAN_BENCH` 指向放有样例包的隔离游戏目录，给上述命令加上 `profile_mod_refresh`。本机用六个约 19.7 MB 的样例包，故意保留重复标识。同步读取约 359 ms，改为后台扫描后界面约 2.7 ms 返回，约 289 ms 收到全部结果。两次读取的列表相同，均报告五处冲突。缓存、磁盘和工作负载会影响耗时。
 
 ## 1.6.27 决斗僵持
 

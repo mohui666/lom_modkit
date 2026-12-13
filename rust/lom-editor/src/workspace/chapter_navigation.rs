@@ -572,6 +572,10 @@ impl App {
                     }
                     return;
                 }
+                self.task_list(ui);
+                if self.reading.has_back()&&ui.small_button(crate::i18n::key("script.back")).clicked(){
+                    self.read_back();
+                }
                 let selection_mode_id = egui::Id::new(("step-multiselect-mode", &self.current));
                 let mut selection_mode = ctx
                     .data(|data| data.get_temp::<bool>(selection_mode_id).unwrap_or(false))
@@ -607,9 +611,10 @@ impl App {
                 ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
                 if !self.search.is_empty() {
                     let results = self.step_search(&self.search.to_lowercase());
-                    egui::ScrollArea::vertical()
-                        .id_salt("step-search")
-                        .auto_shrink([false, false])
+                    let mut target=None;
+                    let mut search_scroll=egui::ScrollArea::vertical().id_salt("step-search").auto_shrink([false,false]);
+                    if let Some(y)=self.reading.offset.take(){search_scroll=search_scroll.vertical_scroll_offset(y);}
+                    let output=search_scroll
                         .show_rows(
                             ui,
                             ui.text_style_height(&egui::TextStyle::Body) + 6.0,
@@ -640,23 +645,17 @@ impl App {
                                             ),
                                         )
                                         .on_hover_text(format!(
-                                            "{sid} / {}",
-                                            node["id"].as_str().unwrap_or("")
+                                            "{sid} / {}\n{}",
+                                            node["id"].as_str().unwrap_or(""),screenplay::line(&self.project,node)
                                         ))
                                         .clicked()
                                     {
-                                        self.multiselect.clear();
-                                        self.current = sid.clone();
-                                        self.selected = *index;
-                                        self.center = Center::Node;
-                                        self.needs_compile = true;
-                                        if let Some(s) = self.project.stories.get_mut(sid) {
-                                            authoring::expand_for_node(s, *index);
-                                        }
+                                        target=Some((sid.clone(),*index));
                                     }
                                 }
                             },
                         );
+                    if let Some((sid,i))=target{self.open_hit(&sid,i,output.state.offset.y);}
                     return;
                 }
                 self.step_search = None;
@@ -664,12 +663,15 @@ impl App {
                 if let Some(error) = &chapter_view.sections_error {
                     crate::error_ui::show_with_actions(ui, error);
                 }
-                let rows = &chapter_view.rows;
+                let extra=self.reading.rows(&self.current,&self.project.stories[&self.current],self.document_revision,&chapter_view.rows);
+                let rows=extra.as_deref().unwrap_or(&chapter_view.rows);
                 let row_height = 44.0;
                 let mut scroll = egui::ScrollArea::vertical()
                     .id_salt("steps")
                     .auto_shrink([false, false]);
-                if !egui::DragAndDrop::has_payload_of_type::<StepDrag>(ctx)
+                if let Some(y)=self.reading.offset.take(){
+                    scroll=scroll.vertical_scroll_offset(y);
+                }else if !egui::DragAndDrop::has_payload_of_type::<StepDrag>(ctx)
                     && self.scroll_selection != (self.current.clone(), self.selected)
                 {
                     if let Some(row) = rows.iter().position(|row| {
@@ -731,15 +733,29 @@ impl App {
                                         &mut s["_editor"]["sections"][section]
                                     };
                                     item["collapsed"] = (!collapsed).into();
+                                    self.reading.leave_forced();
                                 }
                                 continue;
                             }
+                            authoring::Row::Detail{index,depth,item}=>{self.subline(ui,index,item,depth,row_height);continue;}
                             authoring::Row::Node { index, depth } => (index, depth),
                         };
                         let Some(node) = node else {
                             continue;
                         };
-                        let summary = if node["type"] == "native_action" {
+                        let branches=screenplay::summary(self.story(),index);
+                        let scene=matches!(node["type"].as_str(),Some("scene"|"background"));
+                        let summary = if let Some(lines)=branches.as_ref(){
+                            lines.clone()
+                        }else if node["type"]=="say"{
+                            screenplay::line(&self.project,&node)
+                        }else if scene{
+                            let image=node["view"].as_str().or_else(||node["image"].as_str()).unwrap_or("");
+                            let name=self.catalog.data["views"].as_array().into_iter().flatten().find(|v|v["id"]==image)
+                                .and_then(|v|v["name"].as_str()).map(|s|crate::i18n::term("views",image,s))
+                                .unwrap_or_else(||preview::character_display_name(&self.project,image));
+                            format!("{}  {name}",crate::i18n::key("script.scene"))
+                        }else if node["type"] == "native_action" {
                             String::new()
                         } else if node["type"] == "native_branch" {
                             crate::native_forms::summary(&node)
@@ -816,6 +832,23 @@ impl App {
                                         );
                                     }
                                 }
+                                if branches.is_some() || node["type"] == "parallel" {
+                                    let open = self.reading.expanded(&self.current, &node);
+                                    let expand = ui.allocate_response(Vec2::splat(17.), egui::Sense::click());
+                                    let label = crate::i18n::key("script.expand");
+                                    expand.widget_info(|| egui::WidgetInfo::selected(
+                                        egui::WidgetType::Button, ui.is_enabled(), open, &label,
+                                    ));
+                                    egui::collapsing_header::paint_default_icon(ui, if open { 1. } else { 0. }, &expand);
+                                    if expand.on_hover_text(label).clicked() {
+                                        self.reading.toggle(&self.current, &node);
+                                    }
+                                }else if node["type"]=="say"{
+                                    if let Some(cid)=node["character"].as_str().filter(|s|!s.is_empty()&&node["mode"]!="offscreen"){
+                                        let (r,_)=ui.allocate_exact_size(Vec2::splat(30.),egui::Sense::hover());
+                                        crate::forms::gallery::thumbnail(ui,r,cid,Some(node["portrait"].as_str().unwrap_or("normal")),true);
+                                    }
+                                }else if !scene{ui.add_space(10.);}
                                 let selected =
                                     self.selected == index || self.multiselect.contains(&index);
                                 let primary = egui::TextFormat {
@@ -845,16 +878,19 @@ impl App {
                                     0.0,
                                     secondary.clone(),
                                 );
-                                label.append(&self.catalog.node_label(&node), 0.0, primary);
-                                let remark = node["_editor"]["note"]
+                                let mut title=self.catalog.node_label(&node);
+                                if scene{title=format!("━ {title}");}
+                                if recordings::stale(&node){title.push_str(&format!(" · {}",crate::i18n::key("record.pending")));}
+                                label.append(&title, 0.0, primary);
+                                let note = node["_editor"]["note"]
                                     .as_str()
-                                    .filter(|note| !note.trim().is_empty())
-                                    .or_else(|| node["id"].as_str())
-                                    .unwrap_or("");
-                                let preview = if summary.is_empty() {
-                                    remark.to_owned()
-                                } else {
-                                    format!("{remark} · {summary}")
+                                    .filter(|s| !s.trim().is_empty());
+                                let id = node["id"].as_str().unwrap_or("");
+                                let preview = match (note, summary.is_empty()) {
+                                    (Some(remark), false) => format!("{remark} · {summary}"),
+                                    (Some(remark), true) => remark.to_owned(),
+                                    (None, false) => format!("{summary} · {id}"),
+                                    (None, true) => id.to_owned(),
                                 };
                                 let preview =
                                     preview.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -880,6 +916,7 @@ impl App {
                                 node["id"].as_str().unwrap_or(""),
                                 summary
                             ));
+                        if node["type"]=="say" {super::file_drop::zone(ui,response.rect,index,false);}
                         if response.clicked() {
                             let modifiers = ui.input(|i| i.modifiers);
                             self.select_step(
@@ -892,6 +929,7 @@ impl App {
                             if !self.selected_indices().contains(&index) {
                                 self.select_step(index, false, false);
                             }
+                            ui.menu_button(crate::i18n::key("writing.tools"), |ui| self.writing_actions(ui));
                             if ui.button(tr("复制")).clicked() {
                                 self.copy_to_system(ctx);
                                 ui.close();
@@ -961,6 +999,7 @@ impl App {
                         ctx.request_repaint();
                     }
                 }
+                self.reading.last_scroll = output.state.offset.y;
             });
         self.remember_panel_width(ctx, 0, panel.response.rect.width());
     }

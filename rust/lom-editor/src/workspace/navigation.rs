@@ -353,7 +353,7 @@ impl App {
                         if ui
                             .add_enabled(
                                 !self.undo.is_empty() || self.pending_history.is_some(),
-                                egui::Button::new(tr("撤销"))
+                                egui::Button::new(self.history_label(false))
                                     .shortcut_text(shortcut(egui::Modifiers::COMMAND, egui::Key::Z)),
                             )
                             .clicked()
@@ -362,7 +362,7 @@ impl App {
                             ui.close();
                         }
                         if ui
-                            .add_enabled(!self.redo.is_empty(), egui::Button::new(tr("重做"))
+                            .add_enabled(!self.redo.is_empty(), egui::Button::new(self.history_label(true))
                                 .shortcut_text(shortcut(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)))
                             .clicked()
                         {
@@ -378,6 +378,7 @@ impl App {
                             ui.close();
                         }
                         let editable = matches!(self.center, Center::Node | Center::Chapter) && !self.is_vanilla_patch();
+                        if editable { ui.menu_button(crate::i18n::key("writing.tools"), |ui| self.writing_actions(ui)); }
                         if ui.add_enabled(editable, egui::Button::new(crate::i18n::key("editor.shortcuts.duplicate"))
                             .shortcut_text(shortcut(egui::Modifiers::COMMAND,egui::Key::D))).clicked() {
                             self.duplicate_steps(); ui.close();
@@ -505,6 +506,10 @@ impl App {
                         if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("video.title")))
                             .on_hover_text(crate::i18n::key("video.hint")).clicked() {
                             self.open_video_export();
+                        }
+                        if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("movie.title")))
+                            .on_hover_text(crate::i18n::key("movie.sidecar")).clicked() {
+                            self.open_movie(ctx);
                         }
                         if ui.add_enabled(self.test_event_id().is_some(), egui::Button::new(crate::i18n::key("usability.testing.event")))
                             .on_hover_text(crate::i18n::key("usability.testing.event_hint")).clicked() {

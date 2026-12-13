@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.6.11 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.11)
+1.7.0 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0)
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -338,6 +338,50 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 组内用户人物、图片和声音纳入素材检查、打包与未使用素材统计；选取步骤时显示全部子动作结束后的状态，播放时按各自时长预览人物移动、淡入淡出、偏移和旋转。黑幕遮挡状态会保留到后续背景和人物就位步骤，直到揭幕；转场节奏仅作编辑器示意，未读取游戏场景中配置的时长。F5 的预览前置状态也保留人物、背景与黑幕。预览不代替真实动画时序验收。3／2／1 包契约不变；旧包按明确支持的历史输出校验，重新导出使用当前生成器。
 
+### 3.5 演出、选择和检定的可选字段
+
+仍使用包格式 3、Story 2、内容格式 1。导出器根据实际使用的参数推算最低 Host 版本。决斗布局、心系绑定、加减明细、选项伏笔、词上演出和自动称呼需要 Host 1.7.0。旧工程可以继续使用旧字段。完整操作见[创作工具](author_tools.md)，数据例子见[全节点样例](../../samples/showcase3/source.json)。
+
+#### 决斗的两个图层
+
+| 步骤 | 字段 | 单位与含义 |
+| --- | --- | --- |
+| `combat` 自定义对手 | `enemy_width`、`enemy_height` | 原待机显示区域宽高的百分比，按较紧的一边等比适配各帧 |
+| `combat` 自定义对手 | `enemy_scale` | 适配后再等比缩放图片 |
+| `combat` 自定义对手 | `enemy_x`、`enemy_y` | 原显示区域宽高的百分比，正值向右、向上 |
+| `combat` 场景 | `background_width`、`background_height` | 场景背景原宽高的百分比，可独立拉伸 |
+| `combat` 场景 | `background_x`、`background_y` | 背景原宽高的百分比，正值向右、向上 |
+
+尺寸和缩放为 10～400 的整数，默认 100。偏移为 −200～200 的整数，默认 0。移除对应字段即可重置。自定义人物可在人物素材 `content.json` 绑定 `lover_id`，使用方法见[人物数据](user_content.md#自定义角色数据格式)。
+
+#### 直接参数骰子
+
+`dice.modifiers` 最多 8 项。非空时替代 `bonus`，空列表或未设置时保留原加值。使用旧 `check/options` 的节点要先转换成 `max/header/bands`。每项的 `name` 为 1～24 个 UTF-16 单元，可选 `status` 最长 32 个单元，`value` 为 −9999～9999 的整数。来源 `fixed` 直接计入。`stat`、`talent`、`affinity` 另需 `key`、`op` 和整数 `threshold`，支持 `>=`、`>`、`<=`、`<`、`==`、`~=`。每项用投骰时的状态独立判断一次。
+
+```json
+{
+  "id": "cross", "type": "dice", "header": "赶得上吗？", "max": 99,
+  "modifiers": [
+    {"source": "stat", "key": "mental", "op": ">=", "threshold": 50, "name": "心相", "value": 5},
+    {"source": "fixed", "name": "夜路", "value": -2}
+  ],
+  "bands": [
+    {"upper": 49, "text": "错过", "goto": "late"},
+    {"text": "赶上", "goto": "arrive"}
+  ]
+}
+```
+
+原始点数包括 0 和 `max`，每档上限 `upper` 包括该点，末档省略上限。例中净加值为 3 时，原始点数 46 判为错过，47 判为赶上。作者的试算值和目标概率不会写入包。
+
+#### 一次选择与往后的称呼
+
+- `choice.options[i].remember` 取形如 `echo_letter` 的作品内唯一标识，选中时在跳转前将同名存档变量置为 1。不同选项即使指向同一步，也可以分别记录。`persistent_check` 可用 `>= 1` 检查这次选择。使用过的标识应随选项保留，改编号会影响旧存档。
+- `say.address` 包含组名 `name`、默认称呼 `fallback`、可选好感对象 `character` 和 1～24 条 `rules`。每行有 `text`，另需至少一个条件。`min` 表示好感下限，`choice` 检查伏笔，`key` 与 `value` 成对检查存档变量下限。同一行的条件都满足时命中，从上到下取第一行，替换正文中的 `【当前称呼】`。译文也要保留该占位符。
+- `say.cues` 可含 1～32 个触发点。`at` 为原始正文从零开始的 Unicode 标量序号，`word` 为该处的原文。位置在称呼替换之前计数，不能落在控制标签或自动称呼内部。`pause` 需要 `duration`，`sound` 需要 `name`，`portrait` 需要 `character`、`portrait`，`shock` 需要 `character`、`duration`。时长取 0.01～60 秒。改稿后位置和原词不符须重新选取。
+- 可翻译 `步骤.address.fallback`、`步骤.address.rules.序号.text`、`步骤.cues.序号.word` 及 `步骤.modifiers.序号.name/status`。译文中的演出词必须能唯一定位，可增加相邻字消除歧义。未翻译的原句保留精确位置，支持重复词。
+- `cg` 的 `kind="march"` 使用 `action="show"`，`key` 和 `key2` 为[有向路线](../../data/ref/march_routes.json)的起点及终点。例如 `Home` 至 `A1`。到达后等待一秒并自动收图。该演出单独使用时复用原有地图接口。
+
 ## 4. story.json → Lua 编译约定（lomc 实现）
 
 - 每个节点编译为一个 Lua 函数；文件头前向声明 `local node_n1, node_n2, ...`，然后 `node_nX = function() ... end`；流转尾调用 `return node_<goto>()`；顶层 `return node_<start>()`。
@@ -589,6 +633,9 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 原生视频是单独的可取消任务：从固定临时包沿预设选项和自动播放时长推进，抓取游戏最终合成帧以及 Wwise／自定义作品音轨，输出 H.264／AAC MP4。默认后台 Worker 使用独立桌面、临时 Host 和专用 profile，四类 SaveSystem 路径均隔离；结束后退出并移除该 Worker 的临时组件，不重写作者工程或常规存档。GPU 回读与编码写入均有界、按序复用缓冲；慢编码限制上游，不丢帧。战斗、商店和当前需要人工处理的面板会明确中止，不伪造完成。完整入口、输出和阶段含义见 [CLI 参数](cli_parameters.md)。
 
 ## 7. Rust authoring API
+
+`add_choice` 的每个选项可继续写作 `["选项文字", "目标步骤"]`，也可写成 `{"text":"亲自送信","goto":"reply","remember":"echo_letter"}`。`add_say` 接受上述 `address` 和 `cues`。
+
 
 `lom-core::story_api` 和 `lomc author/edit` 提供受控剧情编辑，未知字段和错误类型会被拒绝。当前节点对象 SDK 用 `lom-editor.exe --cli sdk -o 新目录` 导出，Python 3.10+ 标准库构造 Chapter／Project、素材、事件、任务与全部节点，交给同一个 Rust 编译器校验和导出。退役的是旧 Python 编辑器／编译器入口，不是当前配套 SDK。`NodeIds`／`Staging` 只是可选节点生成助手，素材图片查询、纯舞台图、试玩状态与原生视频使用编辑器操作 CLI。完整接口见 [CLI 和对象 API](ai_cli.md)。
 

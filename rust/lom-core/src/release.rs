@@ -800,7 +800,7 @@ pub fn validate_release_version(raw: &str) -> Option<String> {
     }
     None
 }
-fn version_greater(left: &str, right: &str) -> bool {
+pub fn version_greater(left: &str, right: &str) -> bool {
     let (Some((a, ap)), Some((b, bp))) = (version(left), version(right)) else {
         return false;
     };

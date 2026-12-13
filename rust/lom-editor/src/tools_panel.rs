@@ -12,6 +12,69 @@ use std::sync::{
 #[path = "original_playtest.rs"]
 mod original_playtest;
 
+fn conflict_panel(ui: &mut egui::Ui, rows: &[lom_core::conflicts::Finding]) {
+    use crate::i18n::key;
+    use lom_core::conflicts::{Kind, Level};
+    let heading = key("conflict.panel");
+    if rows.is_empty() {
+        ui.weak(format!("{heading} · {}", key("conflict.empty")));
+        return;
+    }
+    let severe = rows.iter().filter(|r| r.level == Level::Direct).count();
+    let count = rows.len();
+    egui::CollapsingHeader::new(format!(
+        "{heading}  ·  {count}  ({} {severe})",
+        key("conflict.direct")
+    ))
+    .id_salt("enabled-mod-overlap")
+    .default_open(severe > 0)
+    .show(ui, |ui| {
+        ui.small(key("conflict.scope"));
+        for (i, row) in rows.iter().enumerate() {
+            let level = key(match row.level {
+                Level::Direct => "conflict.direct",
+                Level::Overlap => "conflict.overlap",
+                Level::Review => "conflict.review",
+            });
+            let category = key(match row.kind {
+                Kind::Chapter => "conflict.chapter",
+                Kind::Character => "conflict.character",
+                Kind::Event => "conflict.event",
+                Kind::Identity => "conflict.identity",
+                Kind::Dynamic => "conflict.dynamic",
+                Kind::Invalid => "conflict.invalid",
+            });
+            let mut text =
+                egui::RichText::new(format!("{level}  ·  {category}  ·  {}", row.target));
+            if row.level == Level::Direct {
+                text = text.color(ui.visuals().error_fg_color);
+            }
+            egui::CollapsingHeader::new(text)
+                .id_salt(("mod-overlap", i, &row.target))
+                .show(ui, |ui| {
+                    if let Some(owner) = &row.first {
+                        ui.label(format!(
+                            "{}  {owner}",
+                            key(if row.kind == Kind::Chapter {
+                                "conflict.winner"
+                            } else {
+                                "conflict.reject"
+                            })
+                        ));
+                    } else if matches!(row.kind, Kind::Character | Kind::Event | Kind::Dynamic) {
+                        ui.weak(key("conflict.check"));
+                    }
+                    for (owner, items) in &row.changes {
+                        ui.strong(owner);
+                        for detail in items {
+                            ui.label(detail);
+                        }
+                    }
+                });
+        }
+    });
+}
+
 enum JobEvent {
     Progress(Value),
     Finished(Result<Value, String>),
@@ -39,13 +102,39 @@ impl ToolPage {
     }
 }
 
+#[derive(Default)]
+struct InstalledMods {
+    rows: Vec<Value>,
+    conflicts: Vec<lom_core::conflicts::Finding>,
+    duplicate_ids: std::collections::BTreeSet<String>,
+}
+
+impl InstalledMods {
+    fn scan(game: &std::path::Path) -> anyhow::Result<Self> {
+        let (rows, conflicts) = game_tools::mods_with_conflicts(game)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut duplicate_ids = std::collections::BTreeSet::new();
+        for id in rows.iter().filter_map(|row| row["manifest"]["id"].as_str()) {
+            if !seen.insert(id) {
+                duplicate_ids.insert(id.to_owned());
+            }
+        }
+        Ok(Self { rows, conflicts, duplicate_ids })
+    }
+}
+
 pub struct ToolsPanel {
     pub page: ToolPage,
     export_requested: bool,
     export_directory: Option<PathBuf>,
     update_check_requested: bool,
     installation: Option<Value>,
-    mods: Vec<Value>,
+    required_revision: Option<u64>,
+    requirement: Option<mpsc::Receiver<Result<Option<String>, String>>>,
+    minimum: Option<Result<Option<String>, String>>,
+    mods: Arc<InstalledMods>,
+    mod_scan: Option<mpsc::Receiver<anyhow::Result<InstalledMods>>>,
+    rescan_mods: bool,
     mods_error: Option<String>,
     pending_remove_mod: Option<(PathBuf, String)>,
     game_loaded: bool,
@@ -78,6 +167,7 @@ pub struct ToolsPanel {
     progress: Value,
     cancel: Arc<AtomicBool>,
     preview_ready: Option<PathBuf>,
+    movie_ready: Option<PathBuf>,
     preview_library: Option<PathBuf>,
     preview_library_available: bool,
     effect_ready: VecDeque<(PathBuf, bool)>,
@@ -110,7 +200,12 @@ impl Default for ToolsPanel {
             export_directory: None,
             update_check_requested: false,
             installation: None,
-            mods: vec![],
+            required_revision: None,
+            requirement: None,
+            minimum: None,
+            mods: Arc::default(),
+            mod_scan: None,
+            rescan_mods: false,
             mods_error: None,
             pending_remove_mod: None,
             game_loaded: false,
@@ -152,6 +247,7 @@ impl Default for ToolsPanel {
             progress: Value::Null,
             cancel: Arc::new(AtomicBool::new(false)),
             preview_ready: None,
+            movie_ready: None,
             preview_library: None,
             preview_library_available: false,
             effect_ready: VecDeque::new(),
@@ -193,29 +289,42 @@ impl ToolsPanel {
             ..Default::default()
         }
     }
-    pub fn play_from_current(
+    pub(crate) fn play_from_current(
         &mut self,
-        project: &Project,
+        materialize: impl FnOnce() -> Project + Send + 'static,
         script: &str,
         node: &str,
-    ) {
+        mode: crate::playtest::Mode,
+    ) -> Option<crate::playtest::Observer> {
         if self.job.is_some() {
             self.report_title = self.job_title.clone();
             self.report_open = true;
-            return;
+            return None;
         }
-        let project = project.clone();
+        let started = std::time::Instant::now();
         let script = script.to_owned();
         let node = node.to_owned();
         let game = self.game.clone();
         let runtime = self.runtime.clone();
+        let (observer, sender) = crate::playtest::Observer::new();
         self.background("剧情试玩", move || {
-            if game.join("Mortal.exe").is_file() {
-                game_tools::matching_installed_mod(&game, &project.manifest)?;
+            let project = materialize();
+            let result = (|| {
+                if game.join("Mortal.exe").is_file() {
+                    game_tools::matching_installed_mod(&game, &project.manifest)?;
+                }
+                play_with_mode(project, &script, &node, &game, &runtime, &mode)
+            })();
+            if let Ok(report) = &result {
+                crate::playtest::observe(game, report, started, sender);
             }
-            play_project_request(&project, &script, &node, &game, &runtime, None)
+            result
         });
         self.report_open = false;
+        Some(observer)
+    }
+    pub(crate) fn take_movie(&mut self) -> Option<PathBuf> {
+        self.movie_ready.take()
     }
     pub(crate) fn render_video(
         &mut self,
@@ -231,7 +340,7 @@ impl ToolsPanel {
                 &game,
                 &runtime,
                 &output,
-                true,
+                false,
                 cancel,
                 move |value| {
                     let _ = tx.send(JobEvent::Progress(value));
@@ -239,30 +348,25 @@ impl ToolsPanel {
             )
         });
     }
-    pub fn play_event(&mut self, project: &Project, spec: &Value) -> anyhow::Result<String> {
-        let preview = crate::scenario_test::prepare(project, spec)?;
-        let script = preview.manifest["entry"].as_str().unwrap();
-        let event = project.scenario.as_ref().unwrap()["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["id"] == spec["event_id"])
-            .unwrap();
-        let temp = lom_core::workdir::create()?;
-        let package = temp.path().join("__lom_modkit_preview.lommod");
-        preview.export(&package)?;
-        let running = game_tools::is_game_running()?;
-        let runtime = game_tools::install_runtime(&self.game, &self.runtime)?;
-        game_tools::remove_preview_packages(&self.game)?;
-        game_tools::install_mod(&self.game, &package, true)?;
-        // Publish the complete isolated request once. A running game must never
-        // observe a normal F5 request before fresh_campaign has been written.
-        game_tools::request_event_preview(&self.game, script, "notice", event)?;
-        if running && runtime["changed"] == true {
-            return Ok("事件测试已准备，请完整退出游戏后重新启动以加载新版 Host。".into());
+    pub(crate) fn play_event(
+        &mut self,
+        prepared: crate::scenario_test::EventPreview,
+    ) -> Option<crate::playtest::Observer> {
+        if self.job.is_some() {
+            self.report_open = true;
+            return None;
         }
-        game_tools::launch_game()?;
-        Ok("事件测试已准备：游戏需处于标题或自由场景，将使用独立测试存档重新开局。".into())
+        let started = std::time::Instant::now();
+        let game = self.game.clone();
+        let runtime = self.runtime.clone();
+        let (observer, sender) = crate::playtest::Observer::new();
+        self.background("剧情试玩", move || {
+            let report = play_event_tracked(&prepared, &game, &runtime)?;
+            crate::playtest::observe(game, &report, started, sender);
+            Ok(report)
+        });
+        self.report_open = false;
+        Some(observer)
     }
     fn save_setting(&mut self, key: &str, value: Value) -> bool {
         let path = settings_path();
@@ -403,6 +507,7 @@ impl ToolsPanel {
             return;
         }
         self.game = path;
+        self.installation = None;
         self.game_loaded = false;
         if self.save_setting("game_dir", json!(self.game)) {
             self.start_extraction();
@@ -440,6 +545,7 @@ impl ToolsPanel {
                 return;
             }
             self.game = path;
+            self.installation = None;
             self.game_loaded = false;
             if !self.save_setting("game_dir", json!(self.game)) {
                 return;
@@ -462,6 +568,7 @@ impl ToolsPanel {
         });
     }
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.poll_mod_scan(ctx);
         loop {
             let Some(receiver) = &self.job else {
                 break;
@@ -471,6 +578,9 @@ impl ToolsPanel {
                 Ok(JobEvent::Finished(result)) => {
                     self.report_title = self.job_title.clone();
                     self.report = result.unwrap_or_else(|error| json!({"error":error}));
+                    if self.report["timeline"].is_string() && self.report["ok"] == true {
+                        self.movie_ready = self.report["output"].as_str().map(PathBuf::from);
+                    }
                     if let Some(path) = self.report["output_dir"].as_str() {
                         self.preview_ready = Some(PathBuf::from(path));
                     }
@@ -489,17 +599,17 @@ impl ToolsPanel {
                     self.job = None;
                     if self.refresh_after_job {
                         self.refresh_after_job = false;
-                        self.refresh_game();
+                        if self.game_loaded {
+                            self.refresh_game();
+                        } else {
+                            self.refresh_installation();
+                        }
                     }
                     self.report_open = !matches!(self.job_title.as_str(), "同步游戏 Host" | "剧情试玩")
                         || !self.report["error"].is_null();
-                    if !self.report_open {
+                    if !self.report_open && self.job_title != "剧情试玩" {
                         self.notification = Some((
-                            if self.job_title == "剧情试玩" {
-                                self.report["message"].as_str().unwrap_or("").to_owned()
-                            } else {
-                                crate::i18n::key("usability.status.host_synced")
-                            },
+                            crate::i18n::key("usability.status.host_synced"),
                             std::time::Instant::now(),
                         ));
                     }
@@ -510,7 +620,11 @@ impl ToolsPanel {
                     self.job = None;
                     if self.refresh_after_job {
                         self.refresh_after_job = false;
-                        self.refresh_game();
+                        if self.game_loaded {
+                            self.refresh_game();
+                        } else {
+                            self.refresh_installation();
+                        }
                     }
                     self.report_open = true;
                 }
@@ -705,22 +819,84 @@ impl ToolsPanel {
             self.help_open = false;
         }
     }
-    pub fn refresh_game(&mut self) {
-        self.game_loaded = true;
-        self.mods.clear();
+    pub(crate) fn needs_requirement(&self, revision: u64) -> bool {
+        self.required_revision != Some(revision)
+    }
+    pub(crate) fn check_requirement(
+        &mut self,
+        materialize: impl FnOnce() -> Project + Send + 'static,
+        revision: u64,
+    ) {
+        self.required_revision = Some(revision);
+        let (tx, rx) = mpsc::channel();
+        self.minimum = None;
+        self.requirement = Some(rx);
+        std::thread::spawn(move || {
+            let result = lom_core::package::projected_minimum_host(&materialize())
+                .map_err(crate::error_ui::capture);
+            let _ = tx.send(result);
+        });
+    }
+    // F5 and video export need the installation verdict immediately. Opening every
+    // package is only necessary when the MOD list is actually displayed.
+    pub(crate) fn refresh_installation(&mut self) {
+        self.game_loaded = false;
+        self.mods = Arc::default();
         self.mods_error = None;
-        if self.game.as_os_str().is_empty() {
-            self.installation = None;
-            return;
-        }
-        self.installation = Some(
+        self.installation = (!self.game.as_os_str().is_empty()).then(|| {
             match crate::game_setup::diagnose(&self.game, &self.runtime) {
                 Ok(report) => report,
                 Err(error) => json!({"error":crate::error_ui::capture(error)}),
-            },
-        );
-        match game_tools::list_mods(&self.game) {
-            Ok(rows) => self.mods = rows.as_array().cloned().unwrap_or_default(),
+            }
+        });
+    }
+    fn game_architecture(&self) -> Option<&str> {
+        self.installation.as_ref()?["findings"]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["code"] == "architecture_ok")?["detail"]
+            .as_str()
+    }
+    fn refresh_game(&mut self) {
+        self.refresh_installation();
+        self.game_loaded = true;
+        self.start_mod_scan();
+    }
+    fn start_mod_scan(&mut self) {
+        // Coalesce refreshes without ever publishing rows from an earlier directory.
+        self.rescan_mods = self.mod_scan.is_some();
+        if self.rescan_mods || self.game.as_os_str().is_empty() {
+            return;
+        }
+        let game = self.game.clone();
+        let (tx, rx) = mpsc::channel();
+        self.mod_scan = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(InstalledMods::scan(&game));
+        });
+    }
+    fn poll_mod_scan(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.mod_scan else { return };
+        let result = match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                return;
+            }
+            Err(mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(
+                crate::i18n::key("conflict.scan_failed")
+            )),
+            Ok(result) => result,
+        };
+        self.mod_scan = None;
+        if !self.game_loaded {
+            return;
+        }
+        if self.rescan_mods {
+            self.start_mod_scan();
+            return;
+        }
+        match result {
+            Ok(mods) => self.mods = Arc::new(mods),
             Err(error) => self.mods_error = Some(crate::error_ui::capture(error)),
         }
     }
@@ -917,7 +1093,7 @@ impl ToolsPanel {
                         .wrap()
                         .selectable(true),
                 );
-                if let Ok(architecture) = game_tools::game_architecture(&self.game) {
+                if let Some(architecture) = self.game_architecture() {
                     ui.label(format!("{}: {architecture}", tr("游戏架构")));
                 }
             } else {
@@ -977,6 +1153,34 @@ impl ToolsPanel {
                             tr(label),
                             report["versions"][key].as_str().unwrap_or("尚未读取")
                         ));
+                    }
+                    if let Some(rx) = &self.requirement {
+                        match rx.try_recv() {
+                            Ok(value) => { self.minimum = Some(value); self.requirement = None; }
+                            Err(mpsc::TryRecvError::Disconnected) => { self.requirement = None; self.minimum = Some(Err(crate::i18n::key("review.failed"))); }
+                            Err(mpsc::TryRecvError::Empty) => ui.ctx().request_repaint_after(std::time::Duration::from_millis(80)),
+                        }
+                    }
+                    let installed = report["versions"]["installed_host"].as_str().unwrap_or_default();
+                    let running = &report["versions"]["running"];
+                    let running_host = running["host"].as_str().filter(|_| {
+                        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                        running["time_ms"].as_u64().is_some_and(|at| now.saturating_sub(at) <= 20000)
+                    });
+                    ui.label(format!("{}  {}", crate::i18n::key("runtime.required"), match &self.minimum {
+                        Some(Ok(Some(version))) => version.clone(),
+                        Some(Ok(None)) => crate::i18n::key("runtime.unset"),
+                        Some(Err(detail)) => format!("{} · {detail}", crate::i18n::key("runtime.invalid")),
+                        None => "…".to_string(),
+                    }));
+                    if let Some(v) = running_host {
+                        ui.label(format!("{}  {v}  ·  {}", crate::i18n::key("runtime.loaded"), running["game"].as_str().unwrap_or("")));
+                        if installed != v { ui.colored_label(ui.visuals().warn_fg_color, crate::i18n::key("runtime.restart")); }
+                    } else {
+                        ui.label(crate::i18n::key("runtime.unconfirmed"));
+                    }
+                    if matches!(&self.minimum, Some(Ok(Some(v))) if release::version_greater(v, installed)) {
+                        ui.colored_label(ui.visuals().warn_fg_color, crate::i18n::key("runtime.upgrade"));
                     }
                     ui.small(crate::i18n::key("common.tools.startup_host_hint"));
                 }
@@ -1087,13 +1291,22 @@ impl ToolsPanel {
         if !ready {
             ui.small(tr("完成上方游戏配置后即可安装作品。"));
         }
-        if let Some(error) = &self.mods_error {
+        if has_game && self.mod_scan.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(crate::i18n::key("conflict.scanning"));
+            });
+        } else if let Some(error) = &self.mods_error {
             crate::error_ui::show_with_actions(ui, error);
-        } else if has_game && self.mods.is_empty() {
+        } else if has_game && self.mods.rows.is_empty() {
             ui.label(tr("还没有安装 MOD。"));
         }
+        if self.mods_error.is_none() && self.mods.rows.iter().any(|m| m["enabled"] == true) {
+            conflict_panel(ui, &self.mods.conflicts);
+        }
         // This list is persistent view state, never the last operation's report.
-        for item in self.mods.clone() {
+        let mods = Arc::clone(&self.mods);
+        for item in &mods.rows {
             let Some(path) = item["path"].as_str() else {
                 continue;
             };
@@ -1140,13 +1353,7 @@ impl ToolsPanel {
                 });
                 if let Some(id) = item["manifest"]["id"].as_str() {
                     ui.small(crate::i18n::message("common.mod.id", &[("id", id.into())]));
-                    if self
-                        .mods
-                        .iter()
-                        .filter(|row| row["manifest"]["id"] == id)
-                        .count()
-                        > 1
-                    {
+                    if mods.duplicate_ids.contains(id) {
                         ui.colored_label(
                             egui::Color32::from_rgb(179, 55, 49),
                             crate::i18n::key("common.mod.duplicate_id"),
@@ -1182,8 +1389,8 @@ impl ToolsPanel {
                             self.start_setup(Some(path));
                         }
                     }
-                    if let Ok(architecture) = game_tools::game_architecture(&self.game) {
-                        if let Ok(distribution) = game_tools::bepinex_distribution(&architecture) {
+                    if let Some(architecture) = self.game_architecture() {
+                        if let Ok(distribution) = game_tools::bepinex_distribution(architecture) {
                             ui.hyperlink_to(tr("下载官方离线压缩包"), distribution.url);
                         }
                     }
@@ -1322,6 +1529,7 @@ impl ToolsPanel {
                             match crate::asset_extraction::validate_game(&path) {
                                 Ok(()) => {
                                     self.game = path;
+                                    self.installation = None;
                                     self.game_loaded = false;
                                     self.save_setting("game_dir", json!(self.game));
                                 }
@@ -1860,21 +2068,20 @@ fn settings_path() -> PathBuf {
         .unwrap()
         .join("settings.json")
 }
-pub(crate) fn play_project_tracked(
-    project: &Project,
+pub(crate) fn play_with_mode(
+    project: Project,
     script: &str,
     node: &str,
     game: &std::path::Path,
     runtime: &std::path::Path,
+    mode: &crate::playtest::Mode,
 ) -> anyhow::Result<Value> {
-    let identity = Project::new();
-    let request_id = identity.manifest["campaign_id"]
-        .as_str()
-        .and_then(|value| value.strip_prefix("campaign_"))
-        .ok_or_else(|| anyhow::anyhow!("无法生成试玩编号"))?;
-    match play_project_request(project, script, node, game, runtime, Some(request_id)) {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let request_id = id.as_str();
+    match play_project_request(project, script, node, game, runtime, request_id, mode) {
         Ok(mut result) => {
             result["request_id"] = json!(request_id);
+            result["test_mode"] = json!(mode.label());
             Ok(result)
         }
         Err(error) => {
@@ -1937,7 +2144,9 @@ pub(crate) fn play_event_tracked(
             prepared.developer_mode,
             request_id,
         )?;
-        game_tools::launch_game()?;
+        if !was_running {
+            game_tools::launch_game()?;
+        }
         game_tools::read_preview_status(game, request_id)
     })();
     let mut value = match result {
@@ -1971,13 +2180,15 @@ pub(crate) fn play_event_tracked(
 }
 
 fn play_project_request(
-    project: &Project,
+    project: Project,
     script: &str,
     node: &str,
     game: &std::path::Path,
     runtime: &std::path::Path,
-    request_id: Option<&str>,
+    request_id: &str,
+    mode: &crate::playtest::Mode,
 ) -> anyhow::Result<Value> {
+    let started = std::time::Instant::now();
     anyhow::ensure!(
         cfg!(windows),
         "游戏接入仅支持 Windows；当前 Mac 可编辑、编译和预览"
@@ -1987,7 +2198,7 @@ fn play_project_request(
         "请先打开“游戏与 MOD”，选择游戏目录并完成一键配置"
     );
     let issues = release::run_preflight(
-        project,
+        &project,
         release::Profile::Editing,
         env!("CARGO_PKG_VERSION"),
     );
@@ -1998,19 +2209,24 @@ fn play_project_request(
     anyhow::ensure!(
         errors.is_empty(),
         "{}",
-        crate::error_location::issue_report(&errors, project)
+        crate::error_location::issue_report(&errors, &project)
     );
-    send_project_preview(project, script, node, game, runtime, request_id)
+    let check_ms = started.elapsed().as_millis();
+    let mut report = send_project_preview(project, script, node, game, runtime, request_id, mode)?;
+    report["timing"]["check_ms"] = json!(check_ms);
+    Ok(report)
 }
 
 fn send_project_preview(
-    project: &Project,
+    project: Project,
     script: &str,
     node: &str,
     game: &std::path::Path,
     runtime: &std::path::Path,
-    request_id: Option<&str>,
+    request_id: &str,
+    mode: &crate::playtest::Mode,
 ) -> anyhow::Result<Value> {
+    let started = std::time::Instant::now();
     // The caller has completed preflight. Export and installation still
     // perform their package and ownership checks.
     anyhow::ensure!(
@@ -2021,13 +2237,15 @@ fn send_project_preview(
         !game.as_os_str().is_empty() && !runtime.as_os_str().is_empty(),
         "请先打开“游戏与 MOD”，选择游戏目录并完成一键配置"
     );
-    let preview = prepare_preview(project, script, node)?;
+    let preview = prepare_preview_with_mode(project, script, node, mode)?;
     let temp = lom_core::workdir::create()?;
     let package = temp.path().join("__lom_modkit_preview.lommod");
     preview.export(&package)?;
+    let pack = started.elapsed();
     let was_running = game_tools::is_game_running()?;
     let runtime = game_tools::install_runtime(game, runtime)?;
-    if let Some(id) = request_id.filter(|_| was_running && runtime["changed"] == true) {
+    if was_running && runtime["changed"] == true {
+        let id = request_id;
         let mut status = game_tools::write_preview_launch_status(
             game,
             script,
@@ -2043,32 +2261,25 @@ fn send_project_preview(
     }
     game_tools::remove_preview_packages(game)?;
     game_tools::install_mod(game, &package, true)?;
-    if let Some(id) = request_id {
-        game_tools::request_tracked_preview(game, script, node, id)?;
-    } else {
-        game_tools::request_preview(game, script, node)?;
+    let install = started.elapsed();
+    game_tools::request_tracked_preview(game, script, node, request_id)?;
+    if !was_running {
+        game_tools::launch_game()?;
     }
-    if was_running && runtime["changed"] == true {
-        return Ok(
-            json!({"ok":true,"message":"试玩已准备：C# 宿主刚刚更新，请完整退出并重新启动游戏。"}),
-        );
-    }
-    game_tools::launch_game()?;
-    if let Some(id) = request_id {
-        let mut status = game_tools::read_preview_status(game, id)?;
-        status["ok"] = json!(!matches!(
-            status["state"].as_str(),
-            Some("failed" | "restart_required")
-        ));
-        status["game_execution_confirmed"] = json!(matches!(
-            status["state"].as_str(),
-            Some("chapter_entered" | "node_entered")
-        ));
-        status["visual_review_performed"] = json!(false);
-        Ok(status)
-    } else {
-        Ok(json!({"ok":true,"message":format!("试玩请求已发送：{script}/{node}")}))
-    }
+    let send = started.elapsed();
+    let mut status = game_tools::read_preview_status(game, request_id)?;
+    status["timing"] = json!({"pack_ms":pack.as_millis(),
+        "install_ms":(install-pack).as_millis(),"send_ms":(send-install).as_millis()});
+    status["ok"] = json!(!matches!(
+        status["state"].as_str(),
+        Some("failed" | "restart_required")
+    ));
+    status["game_execution_confirmed"] = json!(matches!(
+        status["state"].as_str(),
+        Some("chapter_entered" | "node_entered")
+    ));
+    status["visual_review_performed"] = json!(false);
+    Ok(status)
 }
 
 pub(crate) fn prepare_preview(
@@ -2076,7 +2287,15 @@ pub(crate) fn prepare_preview(
     script: &str,
     node: &str,
 ) -> anyhow::Result<Project> {
-    let mut preview = project.clone();
+    prepare_preview_with_mode(project.clone(), script, node, &crate::playtest::Mode::Normal)
+}
+
+pub(crate) fn prepare_preview_with_mode(
+    mut preview: Project,
+    script: &str,
+    node: &str,
+    mode: &crate::playtest::Mode,
+) -> anyhow::Result<Project> {
     preview.scenario = None; // F5 previews presentation only; it must not advance authored tasks.
     let story = preview
         .stories
@@ -2088,7 +2307,12 @@ pub(crate) fn prepare_preview(
             .is_some_and(|ns| ns.iter().any(|n| n["id"] == node)),
         "节点不存在"
     );
-    if story.get("vanilla_patch").is_none() && story["start"] != node {
+    // Replay builds one prelude from the observed branch before redirecting
+    // the entry. A normal F5 prelude here would hide earlier steps from it.
+    if !matches!(mode, crate::playtest::Mode::Replay { .. })
+        && story.get("vanilla_patch").is_none()
+        && story["start"] != node
+    {
         if story.get("vanilla_import").is_some() {
             original_playtest::start_at(story, node)?;
         } else {
@@ -2101,6 +2325,7 @@ pub(crate) fn prepare_preview(
         }
     }
     preview.manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":game_tools::PREVIEW_ID,"campaign_id":game_tools::PREVIEW_ID,"name":format!("编辑器临时试玩：{script}"),"version":"0.0.0-preview","author":"lom_modkit","description":format!("从 {script}/{node} 开始的临时测试包"),"entry":script,"campaign":{"new_game":true,"disable_official_events":true}});
+    mode.apply(&mut preview, script, node)?;
     Ok(preview)
 }
 
@@ -2443,6 +2668,72 @@ mod tests {
         game_tools::request_preview(&game, "main", "say1").unwrap();
         println!("user-cache workspace, host install/no-op, Steam fix, preview export, package validation/install and preview request succeeded without system TEMP");
     }
+    fn wait_for_mod_scan(panel: &mut ToolsPanel) {
+        let ctx = egui::Context::default();
+        let start = std::time::Instant::now();
+        while panel.mod_scan.is_some() {
+            assert!(start.elapsed().as_secs() < 60, "MOD scan did not finish");
+            panel.poll(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(panel.mods_error, None);
+    }
+
+    #[test]
+    fn mod_refresh_discards_old_directory_and_coalesces_repeated_requests() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("game");
+        std::fs::create_dir_all(game.join("Mortal_Data/Managed")).unwrap();
+        std::fs::write(game.join("Mortal.exe"), b"fixture").unwrap();
+        let project = Project::new();
+        let installed = crate::game_setup::install_project(&game, &project).unwrap();
+        let file = PathBuf::from(installed["path"].as_str().unwrap());
+        std::fs::copy(&file, file.with_file_name("same-id.lommod")).unwrap();
+        let mut panel = ToolsPanel::default();
+        panel.game = game;
+        panel.refresh_installation();
+        assert!(panel.mod_scan.is_none());
+        assert!(panel.installation.is_some());
+        let (tx, rx) = mpsc::channel();
+        panel.mod_scan = Some(rx);
+        panel.refresh_game();
+        panel.refresh_game();
+        assert!(panel.rescan_mods);
+        tx.send(Ok(InstalledMods {
+            rows: vec![json!({"path":"old-directory/previous.lommod"})],
+            ..InstalledMods::default()
+        })).unwrap();
+        panel.poll(&egui::Context::default());
+        assert!(panel.mods.rows.is_empty());
+        assert!(!panel.rescan_mods);
+        wait_for_mod_scan(&mut panel);
+        assert_eq!(panel.mods.rows.len(), 2);
+        assert!(panel.mods.duplicate_ids.contains(project.manifest["id"].as_str().unwrap()));
+        assert!(!panel.mods.conflicts.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires LOM_MOD_SCAN_BENCH with an isolated game and installed packages"]
+    fn profile_mod_refresh() {
+        let mut panel = ToolsPanel::default();
+        panel.game = PathBuf::from(std::env::var_os("LOM_MOD_SCAN_BENCH").unwrap());
+        let start = std::time::Instant::now();
+        panel.refresh_installation();
+        let (rows, conflicts) = game_tools::mods_with_conflicts(&panel.game).unwrap();
+        let sync = start.elapsed();
+        let start = std::time::Instant::now();
+        panel.refresh_game();
+        let dispatch = start.elapsed();
+        assert!(panel.mod_scan.is_some());
+        wait_for_mod_scan(&mut panel);
+        let total = start.elapsed();
+        assert!(!rows.is_empty());
+        assert_eq!(rows, panel.mods.rows);
+        assert_eq!(conflicts.len(), panel.mods.conflicts.len());
+        println!("packages={} findings={} synchronous={sync:?} dispatch={dispatch:?} completed={total:?}",
+            rows.len(), conflicts.len());
+    }
+
     #[test]
     fn mod_rows_survive_other_reports_and_refresh_after_toggle() {
         let temp = tempfile::tempdir().unwrap();
@@ -2454,15 +2745,17 @@ mod tests {
         let mut panel = ToolsPanel::default();
         panel.game = game;
         panel.refresh_game();
-        assert_eq!(panel.mods.len(), 1);
-        let row = panel.mods[0].clone();
+        wait_for_mod_scan(&mut panel);
+        assert_eq!(panel.mods.rows.len(), 1);
+        let row = panel.mods.rows[0].clone();
         panel.present("项目统计", json!({"nodes":2}));
-        assert_eq!(panel.mods[0], row);
+        assert_eq!(panel.mods.rows[0], row);
         let path = std::path::Path::new(row["path"].as_str().unwrap());
         game_tools::set_enabled(&panel.game, path, false).unwrap();
         panel.refresh_game();
-        assert_eq!(panel.mods.len(), 1);
-        assert_eq!(panel.mods[0]["enabled"], false);
+        wait_for_mod_scan(&mut panel);
+        assert_eq!(panel.mods.rows.len(), 1);
+        assert_eq!(panel.mods.rows[0]["enabled"], false);
         assert_eq!(panel.report_title, "项目统计");
         assert_eq!(panel.report["nodes"], 2);
     }
@@ -2493,7 +2786,7 @@ mod tests {
     fn failed_setup_reloads_current_installation_without_overwriting_its_error() {
         let mut panel = ToolsPanel::default();
         panel.game = PathBuf::new();
-        panel.mods = vec![json!({"path":"old-game/mod.lommod"})];
+        Arc::get_mut(&mut panel.mods).unwrap().rows = vec![json!({"path":"old-game/mod.lommod"})];
         panel.refresh_after_job = true;
         let (tx, rx) = mpsc::channel();
         panel.job = Some(rx);
@@ -2502,7 +2795,7 @@ mod tests {
             .unwrap();
         panel.poll(&egui::Context::default());
         assert_eq!(panel.report["error"], "fixture download failure");
-        assert!(panel.mods.is_empty());
+        assert!(panel.mods.rows.is_empty());
         assert!(panel.installation.is_none());
         assert!(!panel.refresh_after_job);
         assert!(panel.report_open);

@@ -116,6 +116,22 @@ fn background_save_failure_keeps_edits_and_does_not_execute_the_pending_switch()
         Project::open(&target).unwrap().stories["main"]["nodes"][0]["text"],
         "外部新进度"
     );
+    // Cancel the switch and save to a new directory without replacing the external edit.
+    app.pending = None;
+    app.error = None;
+    let recovered = dir.path().join("retry");
+    assert!(app.save_at(&recovered, false));
+    finish_saves(&mut app);
+    assert!(app.error.is_none());
+    assert!(!app.dirty());
+    assert_eq!(
+        Project::open(&recovered).unwrap().stories["main"]["nodes"][0]["text"],
+        "本窗口保留的内容"
+    );
+    assert_eq!(
+        Project::open(&target).unwrap().stories["main"]["nodes"][0]["text"],
+        "外部新进度"
+    );
 }
 
 #[test]
@@ -474,6 +490,73 @@ fn automatic_checkpoints_rotate_restore_and_clear_only_the_current_project() {
     assert!(manual.is_file());
     assert!(recovery.is_file());
     assert_eq!(&*copy.project.assets[asset].read().unwrap(), vec![2]);
+}
+
+#[test]
+fn autosave_waits_for_the_dialogue_ime_commit_and_preserves_the_caret() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let mut editor = app();
+    let mut project = Project::new();
+    project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!("山雨");
+    project.save_to(&root).unwrap();
+    editor.install(Project::open(&root).unwrap());
+    editor.recovery_dir = dir.path().join("recovery");
+    editor.auto_save_project = true;
+    editor.center = Center::Node;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let frame = |app: &mut App, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1050., 1400.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                app.watch_input_method(ctx);
+                app.center(ctx);
+                app.track();
+                app.autosave();
+            },
+        )
+    };
+    let _ = frame(&mut editor, vec![]);
+    let out = frame(&mut editor, vec![]);
+    let target = out.platform_output.accesskit_update.unwrap().nodes.into_iter()
+        .find_map(|(id,node)| (node.role()==egui::accesskit::Role::MultilineTextInput).then_some(id))
+        .expect("the real dialogue editor");
+    let _ = frame(&mut editor, vec![egui::Event::AccessKitActionRequest(
+        egui::accesskit::ActionRequest{action:egui::accesskit::Action::Focus,target,data:None}
+    )]);
+    let _ = frame(&mut editor, vec![key_event(egui::Key::End, egui::Modifiers::NONE)]);
+    editor.last_auto_save = Instant::now() - Duration::from_secs(301);
+    editor.last_recovery = Instant::now() - Duration::from_secs(31);
+    let _ = frame(&mut editor, vec![
+        egui::Event::Ime(egui::ImeEvent::Enabled),
+        egui::Event::Ime(egui::ImeEvent::Preedit("jiangzhi".into())),
+    ]);
+    let selection = || ctx.data(|d| d.get_temp::<(String, usize, usize)>(egui::Id::new("line-selection")));
+    let composing = selection().expect("preedit selection");
+    assert_eq!(&composing.0[composing.1..composing.2], "jiangzhi");
+    assert!(editor.background_save.composing);
+    assert!(editor.dirty() && !editor.saving());
+    let _ = frame(&mut editor,vec![]);
+    assert_eq!(selection().unwrap(), composing);
+    assert!(!editor.saving());
+    assert_eq!(Project::open(&root).unwrap().stories["main"]["nodes"][0]["text"],"山雨");
+    let _ = frame(&mut editor,vec![egui::Event::Ime(egui::ImeEvent::Commit("将至".into()))]);
+    assert!(!editor.background_save.composing);
+    assert!(editor.saving());
+    finish_saves(&mut editor);
+    let _ = frame(&mut editor,vec![]);
+    let end="山雨将至".len();
+    assert_eq!(selection().unwrap(),("山雨将至".to_owned(),end,end));
+    assert_eq!(Project::open(&root).unwrap().stories["main"]["nodes"][0]["text"],"山雨将至");
+    assert!(!editor.dirty());
 }
 
 #[test]

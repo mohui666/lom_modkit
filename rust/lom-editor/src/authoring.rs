@@ -350,6 +350,11 @@ pub fn add_section(
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
+    Detail {
+        index: usize,
+        depth: usize,
+        item: usize,
+    },
     Header {
         section: usize,
         group: Option<usize>,
@@ -363,6 +368,9 @@ pub enum Row {
     },
 }
 pub fn section_rows(story: &Value) -> Vec<Row> {
+    section_rows_for(story, None)
+}
+pub fn section_rows_for(story: &Value, focus: Option<usize>) -> Vec<Row> {
     let count = story["nodes"].as_array().map(Vec::len).unwrap_or(0);
     if validate_sections(story).is_err() {
         return (0..count)
@@ -380,7 +388,7 @@ pub fn section_rows(story: &Value) -> Vec<Row> {
     let mut i = 0;
     while i < count {
         if let Some((si, s, (a, b))) = sections.iter().find(|(_, _, (a, b))| i >= *a && i <= *b) {
-            let collapsed = s["collapsed"].as_bool().unwrap_or(false);
+            let collapsed = s["collapsed"].as_bool().unwrap_or(false) && !focus.is_some_and(|v|v>=*a&&v<=*b);
             if i == *a {
                 rows.push(Row::Header {
                     section: *si,
@@ -404,7 +412,7 @@ pub fn section_rows(story: &Value) -> Vec<Row> {
                     (i >= x && i <= y).then_some((gi, g, x, y))
                 });
             if let Some((gi, g, x, y)) = group {
-                let collapsed = g["collapsed"].as_bool().unwrap_or(false);
+                let collapsed = g["collapsed"].as_bool().unwrap_or(false) && !focus.is_some_and(|v|v>=x&&v<=y);
                 if i == x {
                     rows.push(Row::Header {
                         section: *si,

@@ -119,10 +119,13 @@ pub(super) fn insert_segment(
         .as_array()
         .unwrap();
     let mut copied = originals.clone();
+    super::echo::rekey(&mut copied);
     for (index, node) in copied.iter_mut().enumerate() {
         node["id"] = json!(mapping[originals[index]["id"].as_str().unwrap()]);
         if let Some(editor) = node.get_mut("_editor").and_then(Value::as_object_mut) {
             editor.remove("vanilla_origin");
+            editor.remove("segment");
+            editor.remove("segment_restore");
         }
         retarget(node, &mapping);
         if node["type"] == "end" {
@@ -145,6 +148,11 @@ pub(super) fn insert_segment(
             "_editor":{"note":crate::i18n::key("vanilla.segment_entry")}}),
         );
     }
+    let members: Vec<_> = copied.iter().map(|n| n["id"].clone()).collect();
+    copied[0]["_editor"]["segment"] = json!({
+        "anchor":anchor, "before":before, "return_to":continuation,
+        "source":source["id"], "members":members
+    });
     let count = copied.len();
     let start = if before {
         let redirects = BTreeMap::from([(
@@ -154,9 +162,7 @@ pub(super) fn insert_segment(
         if target["start"] == anchor {
             target["start"] = copied[0]["id"].clone();
         }
-        for node in target["nodes"].as_array_mut().unwrap() {
-            retarget(node, &redirects);
-        }
+        super::original_context::redirect_all(&mut target, &redirects, None)?;
         target["nodes"]
             .as_array_mut()
             .unwrap()

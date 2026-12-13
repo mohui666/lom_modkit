@@ -708,12 +708,9 @@ impl App {
             .filter_map(|node| node["id"].as_str().map(str::to_owned))
             .collect();
         let mut inserted = Vec::with_capacity(rows.len());
+        let mut ids = (1..).map(|index| format!("say{index}"));
         for row in rows {
-            let id = (1..)
-                .map(|index| format!("say{index}"))
-                .find(|id| !used.contains(id))
-                .unwrap();
-            used.insert(id.clone());
+            let id = ids.find(|id| used.insert(id.clone())).context("无法分配对白编号")?;
             let mut node = self.catalog.new_node("say", id);
             node["text"] = json!(row.text);
             match &row.speaker {
@@ -1431,8 +1428,17 @@ fn dialogue_ui(
                             .entry(row.source_speaker.clone())
                             .or_default() += 1;
                     }
-                    for (index, row) in draft.rows.iter_mut().enumerate() {
-                        ui.push_id(("dialogue-row", index), |ui| {
+                    // The fixed height includes the optional conflict message. Keep
+                    // long lines editable inside each card without shifting the
+                    // following rows or reusing the focused text edit's ID.
+                    let row_height = ui.text_style_height(&egui::TextStyle::Body) * 9.0 + 28.0;
+                    egui::ScrollArea::vertical().id_salt("dialogue-rows")
+                        .max_height((ctx.content_rect().height() - 400.0).max(240.0))
+                        .show_rows(ui, row_height, draft.rows.len(), |ui, range| {
+                        for index in range {
+                        let row = &mut draft.rows[index];
+                        let top = ui.cursor().top();
+                        ui.push_id(("dialogue-row", row.line), |ui| {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.strong(qmessage("line", &[("line", row.line.to_string())]));
@@ -1508,16 +1514,21 @@ fn dialogue_ui(
                             if row.speaker == Speaker::Unresolved {
                                 ui.colored_label(ui.visuals().warn_fg_color, qt("match_required"));
                             }
-                            ui.add(
-                                egui::TextEdit::multiline(&mut row.text)
-                                    .desired_width(f32::INFINITY)
-                                    .desired_rows(2),
-                            );
+                            egui::ScrollArea::vertical()
+                                .id_salt("line-text")
+                                .max_height(ui.text_style_height(&egui::TextStyle::Body)*2.0+8.0)
+                                .show(ui, |ui| {
+                                    ui.add(egui::TextEdit::multiline(&mut row.text)
+                                        .desired_width(f32::INFINITY)
+                                        .desired_rows(2));
+                                });
                             if row.text.trim().is_empty() {
                                 ui.colored_label(ui.visuals().warn_fg_color, qt("empty_text"));
                             }
                         });
-                    }
+                        ui.add_space((top + row_height + ui.spacing().item_spacing.y - ui.cursor().top()).max(0.0));
+                        }
+                    });
                     if let Some((name, speaker)) = apply_name {
                         apply_same_speaker(&mut draft.rows, &name, &speaker);
                     }
@@ -1544,6 +1555,8 @@ fn dialogue_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    include!("chapter_performance.rs");
 
     #[test]
     fn batch_dialogue_shortcut_opens_the_review_dialog_without_inserting_a_step() {

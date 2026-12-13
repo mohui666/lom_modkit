@@ -56,6 +56,33 @@ fn next_id(story: &Value, kind: &str) -> String {
         })
         .unwrap()
 }
+fn option(row: &Value) -> Result<Value> {
+    let value = if row.as_array().is_some_and(|a| a.len() == 2) {
+        json!({"text":row[0], "goto":row[1]})
+    } else {
+        ensure!(
+            row.as_object().is_some_and(|o| o
+                .keys()
+                .all(|key| matches!(key.as_str(), "text" | "goto" | "remember"))),
+            "选项需要 text/goto 二元组或包含 text、goto 和可选 remember 的对象"
+        );
+        row.clone()
+    };
+    ensure!(
+        value["text"].as_str().is_some_and(|s| !s.is_empty()) && value["goto"].is_string(),
+        "选项 text/goto 类型不合法"
+    );
+    if let Some(key) = value.get("remember") {
+        ensure!(
+            key.as_str().is_some_and(|k| k.starts_with("echo_")
+                && k.len() > 5
+                && crate::validate::valid_script_id(k)),
+            "请填写以 echo_ 开头的有效伏笔编号"
+        );
+    }
+    Ok(value)
+}
+
 fn checked_fields(kind: &str, fields: &Value) -> Result<Value> {
     ensure!(
         schema()["NODE_SCHEMAS"].get(kind).is_some(),
@@ -90,6 +117,8 @@ fn checked_fields(kind: &str, fields: &Value) -> Result<Value> {
         .contains(&f)
         {
             value.is_number()
+        } else if f == "address_group" {
+            value.is_object()
         } else if f == "bool" {
             value.is_boolean()
         } else if [
@@ -97,6 +126,9 @@ fn checked_fields(kind: &str, fields: &Value) -> Result<Value> {
             "cases",
             "vars",
             "dice_options",
+            "dice_modifiers",
+            "dialogue_cues",
+            "dice_bands",
             "official_characters",
             "battle_faction_list",
             "combat_talents",
@@ -244,6 +276,13 @@ pub fn execute(op: &str, params: &Value) -> Result<Value> {
             let mut fields=json!({"text":text,"mode":mode,"portrait":portrait});
             if matches!(mode,"character"|"think"){let cid=string(params,"character")?;ensure!(!cid.is_empty(),"人物必填");fields["character"]=json!(cid);}
             if let Some(v)=params.get("voice").filter(|v|!v.is_null()){ensure!(v.as_str().is_some_and(|s|!s.trim().is_empty()),"voice 必须非空");fields["voice"]=v.clone();}
+            for key in ["cues","address"] {
+                if let Some(value) = params.get(key) {
+                    fields[key] = value.clone();
+                }
+            }
+            crate::address::validate(&fields, crate::validate::editor_data())?;
+            crate::cues::validate(&fields, crate::validate::editor_data())?;
             let mut n=make(&mut story,"say",fields,after)?;
             if matches!(mode,"narrative"|"center"|"offscreen"){n.as_object_mut().unwrap().remove("character");let i=index(&story,n["id"].as_str().unwrap())?;story["nodes"][i]=n.clone();}n
         },
@@ -256,16 +295,19 @@ pub fn execute(op: &str, params: &Value) -> Result<Value> {
         },
         "add_choice"=>{
             let options=params["options"].as_array().context("options 必须为数组")?;ensure!((2..=4).contains(&options.len()),"需要 2~4 个选项");
-            let opts=options.iter().map(|o|{ensure!(o.as_array().is_some_and(|a|a.len()==2),"选项需要 text/goto 二元组");ensure!(o[0].as_str().is_some_and(|s|!s.is_empty())&&o[1].is_string(),"选项 text/goto 类型不合法");Ok(json!({"text":o[0],"goto":o[1]}))}).collect::<Result<Vec<_>>>()?;
+            let opts=options.iter().map(option).collect::<Result<Vec<_>>>()?;
             make(&mut story,"choice",json!({"options":opts,"dialog":"Options"}),after)?
         },
         "add_dice"=>{
             let max=params["maximum"].as_i64().context("maximum 必须是整数")?;let bonus=params.get("bonus").map(|v|v.as_i64().context("bonus 必须是整数")).transpose()?.unwrap_or(0);
             let header=string(params,"header")?;ensure!((1..=9999).contains(&max)&&(-9999..=9999).contains(&bonus)&&!header.trim().is_empty()&&header.chars().count()<=80,"骰子参数不合法");
+            crate::validate::dice_modifiers(params,crate::validate::editor_data())?;
+            let (low,high)=crate::dice::range(params);
             let bands=params["bands"].as_array().context("bands 必须为数组")?;ensure!((2..=4).contains(&bands.len()),"需要 2~4 档");let mut prev=None;
-            for (i,b)in bands.iter().enumerate(){let o=b.as_object().context("band 必须为对象")?;ensure!(string(b,"text").is_ok_and(|s|!s.trim().is_empty())&&string(b,"goto").is_ok_and(|s|!s.trim().is_empty()),"结果文本和跳转不能为空");ensure!(o.keys().all(|k|matches!(k.as_str(),"text"|"goto")||(k=="upper"&&i+1<bands.len())),"分段含未知字段");if i+1<bands.len(){let upper=b["upper"].as_i64().context("upper 必须是整数")?;ensure!(upper>=bonus&&upper<max+bonus&&prev.is_none_or(|p|upper>p),"分段必须递增且位于范围内");prev=Some(upper);}}
+            for (i,b)in bands.iter().enumerate(){let o=b.as_object().context("band 必须为对象")?;ensure!(string(b,"text").is_ok_and(|s|!s.trim().is_empty())&&string(b,"goto").is_ok_and(|s|!s.trim().is_empty()),"结果文本和跳转不能为空");ensure!(o.keys().all(|k|matches!(k.as_str(),"text"|"goto")||(k=="upper"&&i+1<bands.len())),"分段含未知字段");if i+1<bands.len(){let upper=b["upper"].as_i64().context("upper 必须是整数")?;ensure!(upper>=low&&upper<max+high&&prev.is_none_or(|p|upper>p),"分段必须递增且位于范围内");prev=Some(upper);}}
             let mut f=json!({"max":max,"header":header,"bands":bands,"bonus":bonus});
             for key in ["bonus_name","bonus_status"]{let v=default_string(params,key,"")?;ensure!(v.chars().count()<=80,"{key} 过长");if !v.is_empty(){f[key]=json!(v);}}
+            if let Some(rows)=params.get("modifiers"){f["modifiers"]=rows.clone();}
             make(&mut story,"dice",f,after)?
         },
         "update_node"|"delete_node"|"rename_node"|"move_node"|"set_start"=>{

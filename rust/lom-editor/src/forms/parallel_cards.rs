@@ -182,38 +182,318 @@ fn delay_editor(ui: &mut Ui, action: &mut Value) -> bool {
     changed
 }
 
-fn timeline_bar(ui: &mut Ui, delay: f64, duration: f64, total: f64) -> egui::Response {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::click());
-    if ui.is_rect_visible(rect) {
-        let visuals = ui.visuals();
-        ui.painter().rect_filled(rect, 4, visuals.extreme_bg_color);
-        if total > 0.0 {
-            let start = (delay / total).clamp(0.0, 1.0) as f32;
-            let end = ((delay + duration) / total).clamp(0.0, 1.0) as f32;
-            let left = (rect.left() + rect.width() * start).min(rect.right() - 2.0);
-            let right = (rect.left() + rect.width() * end).max(left + 2.0);
-            let span = egui::Rect::from_min_max(
-                egui::pos2(left, rect.top()),
-                egui::pos2(right, rect.bottom()),
-            );
-            ui.painter().rect_filled(span, 3, visuals.selection.bg_fill);
-            ui.painter().rect_stroke(
-                span,
-                3,
-                egui::Stroke::new(1.0_f32, visuals.widgets.active.bg_stroke.color),
-                egui::StrokeKind::Inside,
-            );
-        }
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            timing_label(delay + duration),
-            egui::FontId::proportional(11.0),
-            visuals.text_color(),
+// The display order is independent of the action start time. Only mouse
+// release commits an edit, so an entire drag is one undo operation.
+use serde_json::json;
+#[derive(Clone)]
+struct Drag {
+    original: Value,
+    start: f32,
+    resize: bool,
+    index: usize,
+}
+struct CardDrop(egui::Id, usize);
+
+fn move_card(actions: &mut Vec<Value>, from: usize, boundary: usize) -> Option<usize> {
+    if from >= actions.len() || boundary > actions.len() {
+        return None;
+    }
+    let to = boundary - usize::from(boundary > from);
+    if to == from {
+        return None;
+    }
+    let action = actions.remove(from);
+    actions.insert(to, action);
+    Some(to)
+}
+fn copy_card(actions: &mut Vec<Value>, index: usize) -> bool {
+    if index >= actions.len() || actions.len() >= lom_core::parallel::MAX_ACTIONS {
+        return false;
+    }
+    actions.insert(index + 1, actions[index].clone());
+    true
+}
+fn track_name(action: &Value, people: &[(String, String)]) -> (u8, String) {
+    if let Some(cid) = action["character"].as_str().filter(|s| !s.is_empty()) {
+        return (
+            0,
+            people
+                .iter()
+                .find(|(id, _)| id == cid)
+                .map(|p| p.1.clone())
+                .unwrap_or_else(|| cid.to_owned()),
         );
     }
-    response
+    let (i, label) = match action["type"].as_str().unwrap_or("") {
+        "sound" | "music" => (1, "tracks.audio"),
+        "camera" | "shock" => (2, "tracks.camera"),
+        "transition" | "scene" | "mask" | "background" => (3, "tracks.transitions"),
+        _ => (4, "tracks.other"),
+    };
+    (i, key(label))
+}
+fn duration_field(n: &Value) -> Option<&'static str> {
+    match n["type"].as_str()? {
+        "move" | "offset" | "rotate" | "camera" | "shock" => Some("duration"),
+        "wait" => Some("seconds"),
+        "sound" | "music" if n["op"] == "fadeout" => Some("seconds"),
+        "background" | "custom_cg" | "overlay" => Some("fade"),
+        "hide" | "show" => Some("fadeDuration"),
+        "portrait" => Some("fade_in"),
+        _ => None,
+    }
+}
+fn retime(n: &Value, dx: f64, resize: bool) -> Value {
+    let mut out = n.clone();
+    if !dx.is_finite() || dx.abs() < 0.00001 {
+        return out;
+    }
+    let round = |v: f64| ((v.max(0.) * 100.).round() / 100.).min(86_400.);
+    if !resize {
+        out["start_delay"] = json!(round(lom_core::parallel::start_delay(n) + dx));
+        return out;
+    }
+    let Some(field) = duration_field(n) else {
+        return out;
+    };
+    let mut action = n.clone();
+    if let Some(o) = action.as_object_mut() {
+        o.remove("wait_after");
+    }
+    let before = crate::preview::action_duration(&action);
+    let after = round(before + dx);
+    if n["type"] == "portrait" {
+        let fade = if before > 0. {
+            n["fade_out"].as_f64().unwrap_or(0.5) / before
+        } else {
+            0.25
+        };
+        let start = round(after * fade);
+        out["fade_out"] = json!(start);
+        out["fade_in"] = json!(round(after - start));
+    } else if n["type"] == "show" && before > 0. {
+        for k in ["fadeDuration", "moveDuration"] {
+            if let Some(value) = n[k].as_f64() {
+                out[k] = json!(round(value / before * after));
+            }
+        }
+    } else {
+        out[field] = json!(after);
+    }
+    out
+}
+pub(crate) fn take_parallel_seek(ctx: &egui::Context) -> Option<(String, f64, bool)> {
+    ctx.data_mut(|d| d.remove_temp::<(String, f64, bool)>(egui::Id::new("parallel-seek")))
+}
+pub(crate) fn seek(ctx: &egui::Context, parent: &str, t: f64, play: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("parallel-seek"), (parent.to_owned(), t, play)));
+    ctx.request_repaint();
+}
+struct TrackInfo<'a> {
+    characters: &'a [(String, String)],
+    labels: &'a [String],
+    total: f64,
+}
+
+fn timeline(
+    ui: &mut Ui,
+    parent: &str,
+    actions: &mut [Value],
+    info: TrackInfo<'_>,
+    state: &mut CardState,
+    scroll_to: &mut Option<usize>,
+) -> bool {
+    let mut changed = false;
+    let TrackInfo {
+        characters,
+        labels,
+        total,
+    } = info;
+    let cid = ui.id().with(("sequence", parent));
+    let cursor_id = cid.with("time");
+    let mut cursor = ui
+        .ctx()
+        .data(|d| d.get_temp::<f64>(cursor_id))
+        .unwrap_or(0.)
+        .min(total);
+    let span = (total.max(2.) * 1.25).min(86400.);
+    ui.label(key("tracks.hint"));
+    ui.horizontal_wrapped(|ui| {
+        if ui.button(key("tracks.play")).clicked() {
+            cursor = 0.;
+            seek(ui.ctx(), parent, 0., true);
+        }
+        ui.monospace(format!("{cursor:.2} / {total:.2} s"));
+    });
+    ui.scope(|ui| {
+        ui.spacing_mut().slider_width = (ui.available_width() - 4.).max(45.);
+        if ui
+            .add(
+                egui::Slider::new(&mut cursor, 0.0..=span)
+                    .show_value(false)
+                    .trailing_fill(true)
+                    .fixed_decimals(2),
+            )
+            .changed()
+        {
+            seek(ui.ctx(), parent, cursor.min(total), false);
+        }
+    });
+    let mut rows = (0..actions.len())
+        .map(|i| (track_name(&actions[i], characters), i))
+        .collect::<Vec<_>>();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut prev = None;
+    egui::ScrollArea::vertical()
+        .id_salt(cid)
+        .max_height(285.)
+        .show(ui, |ui| {
+            for (track, index) in rows {
+                let action = &mut actions[index];
+                if Some(&track) != prev.as_ref() {
+                    ui.strong(&track.1);
+                    prev = Some(track);
+                }
+                ui.horizontal(|ui| {
+                    let width = ui.available_width();
+                    if ui
+                        .add_sized(
+                            [(width * 0.36).clamp(50., 155.), 22.],
+                            egui::Button::selectable(state.expanded == Some(index), &labels[index])
+                                .truncate(),
+                        )
+                        .on_hover_text(&labels[index])
+                        .clicked()
+                    {
+                        state.choose(index);
+                        *scroll_to = Some(index);
+                        select_preview(ui.ctx(), parent, Some(index));
+                    }
+                    let (row, response) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width().max(35.), 25.),
+                        egui::Sense::click_and_drag(),
+                    );
+                    let p = ui.painter().with_clip_rect(row.intersect(ui.clip_rect()));
+                    p.rect_filled(row, 3, ui.visuals().extreme_bg_color);
+                    let unit = row.width() as f64 / span;
+                    let pos = |t: f64| row.left() + (t * unit) as f32;
+                    let time = |x: f32| ((x - row.left()) as f64 / unit).clamp(0., span);
+                    let rect = |a: &Value| {
+                        let start = lom_core::parallel::start_delay(a);
+                        let left = pos(start).min(row.right() - 10.);
+                        egui::Rect::from_min_max(
+                            egui::pos2(left, row.top() + 2.),
+                            egui::pos2(
+                                pos(start + crate::preview::action_duration(a)).max(left + 10.),
+                                row.bottom() - 2.,
+                            ),
+                        )
+                    };
+                    let block = rect(action);
+                    let pointer = response.interact_pointer_pos();
+                    let over = pointer.is_some_and(|p| block.contains(p));
+                    let resize = duration_field(action).is_some()
+                        && pointer.is_some_and(|p| p.x >= block.right() - 5.);
+                    if response.drag_started() {
+                        if let Some(origin) = ui
+                            .input(|i| i.pointer.press_origin())
+                            .filter(|o| block.contains(*o))
+                        {
+                            let drag = Drag {
+                                original: action.clone(),
+                                start: origin.x,
+                                resize: duration_field(action).is_some()
+                                    && origin.x >= block.right() - 5.,
+                                index,
+                            };
+                            ui.ctx().data_mut(|d| d.insert_temp(cid, drag));
+                        } else {
+                            ui.ctx().data_mut(|d| d.remove::<Drag>(cid));
+                        }
+                    }
+                    let drag = ui
+                        .ctx()
+                        .data(|d| d.get_temp::<Drag>(cid))
+                        .filter(|d| d.index == index && d.original == *action);
+                    let mut next = action.clone();
+                    if (response.dragged() || response.drag_stopped()) && pointer.is_some() {
+                        if let Some(pos) = pointer {
+                            if let Some(drag) = drag {
+                                next = retime(
+                                    &drag.original,
+                                    (pos.x - drag.start) as f64 / unit,
+                                    drag.resize,
+                                );
+                                if response.drag_stopped() && next != *action {
+                                    *action = next.clone();
+                                    changed = true;
+                                    state.choose(index);
+                                    select_preview(ui.ctx(), parent, Some(index));
+                                }
+                            } else {
+                                cursor = time(pos.x);
+                                seek(ui.ctx(), parent, cursor.min(total), false);
+                            }
+                        }
+                    } else if response.clicked() {
+                        if over {
+                            state.choose(index);
+                            select_preview(ui.ctx(), parent, Some(index));
+                            *scroll_to = Some(index);
+                        } else if let Some(pt) = pointer {
+                            cursor = time(pt.x);
+                            seek(ui.ctx(), parent, cursor.min(total), false);
+                        }
+                    }
+                    if response.drag_stopped() {
+                        ui.ctx().data_mut(|d| d.remove::<Drag>(cid));
+                    }
+                    if response.hovered() && over {
+                        ui.ctx().set_cursor_icon(if resize {
+                            egui::CursorIcon::ResizeHorizontal
+                        } else {
+                            egui::CursorIcon::Grab
+                        });
+                    }
+                    let current = rect(&next);
+                    let color = if state.expanded == Some(index) {
+                        egui::Color32::from_rgb(45, 86, 175)
+                    } else {
+                        egui::Color32::from_rgb(83, 99, 131)
+                    };
+                    p.rect_filled(current, 3, color);
+                    if duration_field(action).is_some() {
+                        p.vline(
+                            current.right() - 3.,
+                            current.y_range().shrink(3.),
+                            egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
+                        );
+                    }
+                    p.vline(
+                        pos(cursor),
+                        row.y_range(),
+                        egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(250, 155, 53)),
+                    );
+                    let times = format!(
+                        "{} – {} s",
+                        seconds(lom_core::parallel::start_delay(&next)),
+                        seconds(crate::preview::parallel_action_duration(&next))
+                    );
+                    if current.width() > 88. {
+                        p.text(
+                            current.center(),
+                            egui::Align2::CENTER_CENTER,
+                            &times,
+                            egui::FontId::proportional(11.),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                    response.on_hover_text(format!("{}\n{times}", labels[index]));
+                });
+            }
+        });
+    ui.ctx().data_mut(|d| d.insert_temp(cursor_id, cursor));
+    changed
 }
 
 pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
@@ -272,6 +552,8 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
         .enumerate()
         .map(|(index, action)| title(catalog, &characters, action, index, durations[index]))
         .collect();
+    let mut actions = actions.clone();
+    let mut changed = false;
     egui::CollapsingHeader::new(message(
         "editor.parallel.timeline",
         &[("seconds", seconds(total))],
@@ -279,43 +561,18 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
     .id_salt(("parallel-timeline", &parent))
     .default_open(actions.len() <= 6)
     .show(ui, |ui| {
-        ui.small(key("editor.parallel.timeline_hint"));
-        egui::ScrollArea::vertical()
-            .id_salt("parallel-timeline-rows")
-            .max_height(160.0)
-            .show(ui, |ui| {
-                for (index, label) in labels.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_sized(
-                                [ui.available_width() * 0.65, 22.0],
-                                egui::Button::selectable(state.expanded == Some(index), label)
-                                    .truncate(),
-                            )
-                            .clicked()
-                        {
-                            state.choose(index);
-                            select_preview(ui.ctx(), &parent, Some(index));
-                            scroll_to = Some(index);
-                        }
-                        if timeline_bar(
-                            ui,
-                            lom_core::parallel::start_delay(&actions[index]),
-                            durations[index],
-                            total,
-                        )
-                        .clicked()
-                        {
-                            state.choose(index);
-                            select_preview(ui.ctx(), &parent, Some(index));
-                            scroll_to = Some(index);
-                        }
-                    });
-                }
-            });
+        changed |= timeline(
+            ui,
+            &parent,
+            &mut actions,
+            TrackInfo { characters: &characters, labels: &labels, total },
+            &mut state,
+            &mut scroll_to,
+        );
     });
-    let mut actions = actions.clone();
-    let mut changed = false;
+    let mut copy = None;
+    let mut drop = None;
+    let can_copy = actions.len() < lom_core::parallel::MAX_ACTIONS;
     let mut remove = None;
     let mut swap = None;
     for (index, action) in actions.iter_mut().enumerate() {
@@ -330,6 +587,21 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
             )
             .show(ui, |ui| {
                 let header = ui.horizontal_wrapped(|ui| {
+                    let (grip, response) =
+                        ui.allocate_exact_size(egui::vec2(16., 21.), egui::Sense::drag());
+                    let tint = ui.style().interact(&response).fg_stroke.color;
+                    for x in [-2.5, 2.5] {
+                        for y in [-5., 0., 5.] {
+                            ui.painter()
+                                .circle_filled(grip.center() + egui::vec2(x, y), 1.4, tint);
+                        }
+                    }
+                    let drag = response
+                        .on_hover_text(key("tracks.order"))
+                        .on_hover_cursor(egui::CursorIcon::Grab);
+                    if drag.drag_started() {
+                        drag.dnd_set_drag_payload(CardDrop(state_id, index));
+                    }
                     let expanded = state.expanded == Some(index);
                     let toggle = key(if expanded {
                         "editor.parallel.collapse_details"
@@ -338,7 +610,9 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
                     });
                     if ui
                         .add(
-                            egui::Button::new(format!("{toggle} · {}", labels[index])).frame(false),
+                            egui::Button::new(format!("{toggle} · {}", labels[index]))
+                                .frame(false)
+                                .wrap(),
                         )
                         .clicked()
                     {
@@ -354,6 +628,13 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
                         .clicked()
                     {
                         swap = Some((index, index - 1));
+                    }
+                    if ui
+                        .add_enabled(can_copy, egui::Button::new(key("tracks.copy")).small())
+                        .on_disabled_hover_text(key("tracks.limit"))
+                        .clicked()
+                    {
+                        copy = Some(index);
                     }
                     if ui.small_button(tr("移除")).clicked() {
                         remove = Some(index);
@@ -455,6 +736,24 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
                     }
                 }
             });
+            if response
+                .response
+                .dnd_hover_payload::<CardDrop>()
+                .is_some_and(|d| d.0 == state_id)
+            {
+                let rect = response.response.rect;
+                let after = ui
+                    .input(|i| i.pointer.hover_pos())
+                    .is_some_and(|p| p.y > rect.center().y);
+                ui.painter().hline(
+                    rect.x_range(),
+                    if after { rect.bottom() } else { rect.top() },
+                    egui::Stroke::new(2.0_f32, crate::shell::accent_for(ui.ctx())),
+                );
+                if let Some(d) = response.response.dnd_release_payload::<CardDrop>() {
+                    drop = Some((d.1, index + usize::from(after)));
+                }
+            }
             if action_changed
                 || response.response.contains_pointer() && ui.input(|i| i.pointer.any_pressed())
             {
@@ -468,6 +767,18 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
         state.remove(index, actions.len());
         select_preview(ui.ctx(), &parent, state.observed);
         changed = true;
+    } else if let Some((a, b)) = drop {
+        if let Some(to) = move_card(&mut actions, a, b) {
+            state.choose(to);
+            select_preview(ui.ctx(), &parent, Some(to));
+            changed = true;
+        }
+    } else if let Some(i) = copy {
+        if copy_card(&mut actions, i) {
+            state.choose(i + 1);
+            select_preview(ui.ctx(), &parent, Some(i + 1));
+            changed = true;
+        }
     } else if let Some((a, b)) = swap {
         actions.swap(a, b);
         state.swap(a, b);
@@ -508,7 +819,51 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+
+    #[test]
+    fn copied_action_can_retarget_then_move_without_retiming_or_overflow() {
+        let orig = json!({"type":"portrait","character":"girl5","portrait":"normal","fade_out":0.5,"fade_in":1.5,"start_delay":0.7});
+        let mut v = vec![orig.clone(), json!({"type":"wait","seconds":3})];
+        assert!(copy_card(&mut v, 0));
+        let conflict = lom_core::parallel::validate_group(&json!({"actions":v}))
+            .unwrap_err()
+            .to_string();
+        assert!(conflict.contains('1') && conflict.contains('2'));
+        v[1]["character"] = json!("player");
+        assert_eq!(move_card(&mut v, 1, 3), Some(2));
+        assert_eq!(v[0], orig);
+        assert_eq!(v[2]["start_delay"], 0.7);
+        assert_eq!(v[2]["fade_in"], 1.5);
+        lom_core::parallel::validate_group(&json!({"actions":v})).unwrap();
+        v.resize(32, orig);
+        assert!(!copy_card(&mut v, 2));
+        assert_eq!(v.len(), 32);
+    }
+    #[test]
+    fn dragging_blocks_moves_only_delay_or_proportionally_stretches_duration() {
+        let move_line =
+            json!({"type":"move","character":"player","duration":1.4,"start_delay":0.2});
+        let moved = retime(&move_line, 0.3, false);
+        assert_eq!(moved["start_delay"], 0.5);
+        assert_eq!(moved["duration"], 1.4);
+        let long = retime(&moved, 1.0, true);
+        assert_eq!(long["duration"], 2.4);
+        assert_eq!(long["start_delay"], 0.5);
+        let face = json!({"type":"portrait","fade_in":1.5,"fade_out":0.5,"start_delay":0.8});
+        let change = retime(&face, 2., true);
+        assert_eq!(change["fade_out"], 1.0);
+        assert_eq!(change["fade_in"], 3.0);
+        let song = json!({"type":"sound","name":"rain","start_delay":1.2});
+        assert_eq!(retime(&song, 5., true), song);
+        assert_eq!(retime(&song, -3., false)["start_delay"], 0.0);
+        let ctx = egui::Context::default();
+        seek(&ctx, "group", 1.23, false);
+        assert_eq!(
+            take_parallel_seek(&ctx),
+            Some(("group".into(), 1.23, false))
+        );
+        assert!(take_parallel_seek(&ctx).is_none());
+    }
 
     #[test]
     fn cards_keep_strong_borders_in_every_theme_without_inserting_default_delays() {

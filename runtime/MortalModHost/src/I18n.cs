@@ -111,6 +111,8 @@ namespace MortalModHost
         {
             return new Dictionary<string, string>
             {
+                { "social.empty_biography", "暂无列传" },
+                { "social.unbound", "未绑定" }, { "social.conflict", "编号冲突" },
                 { "auto.speed", "自动播放速度" }, { "auto.slow", "慢" }, { "auto.standard", "标准" }, { "auto.fast", "快" },
                 { "dev.title", "—— 开发测试 ——" },
                 { "menu.title", "MOD 工坊" }, { "menu.subtitle", "作品管理与剧情测试" },
@@ -168,6 +170,13 @@ namespace MortalModHost
                 { "debug.mod", "当前 Mod" }, { "debug.story", "当前剧情" }, { "debug.node", "当前节点" },
                 { "debug.variables", "变量" }, { "debug.flags", "Flags" }, { "debug.characters", "自定义角色" },
                 { "debug.music", "自定义音乐" }, { "debug.voice", "当前语音" }, { "debug.trace", "最近 Trace" },
+                { "review.title", "本地反馈预览" },
+                { "review.explain", "填写问题并核对以下内容。文件只保存在本机，是否发送由你决定。" },
+                { "review.save", "生成反馈文件" },
+                { "review.saved", "反馈已保存" },
+                { "review.cancel", "取消" },
+                { "review.failed", "未能写入文件，请检查目录权限" },
+                { "review.marked", "已标记并暂停。返回编辑器修改，或关闭游戏菜单继续。" },
                 { "debug.none", "（无）" }, { "debug.hide", "隐藏调试器" }, { "debug.draw_error", "调试器绘制失败" },
                 { "debug.state", "执行" }, { "debug.state.running", "运行中" }, { "debug.state.pending", "将在下一节点前暂停" }, { "debug.state.paused", "已暂停（节点体尚未执行）" },
                 { "debug.pause", "下一节点前暂停" }, { "debug.step", "单步" }, { "debug.continue", "继续" },
@@ -181,6 +190,8 @@ namespace MortalModHost
         {
             return new Dictionary<string, string>
             {
+                { "social.empty_biography", "暫無列傳" },
+                { "social.unbound", "未綁定" }, { "social.conflict", "編號衝突" },
                 { "auto.speed", "自動播放速度" }, { "auto.slow", "慢" }, { "auto.standard", "標準" }, { "auto.fast", "快" },
                 { "dev.title", "—— 開發測試 ——" },
                 { "menu.title", "MOD 工坊" }, { "menu.subtitle", "作品管理與劇情測試" },
@@ -238,6 +249,13 @@ namespace MortalModHost
                 { "debug.mod", "目前 Mod" }, { "debug.story", "目前劇情" }, { "debug.node", "目前節點" },
                 { "debug.variables", "變數" }, { "debug.flags", "Flags" }, { "debug.characters", "自訂角色" },
                 { "debug.music", "自訂音樂" }, { "debug.voice", "目前語音" }, { "debug.trace", "最近 Trace" },
+                { "review.title", "本機回饋預覽" },
+                { "review.explain", "填寫問題並核對以下內容。檔案只存在本機，由你決定是否傳送。" },
+                { "review.save", "產生回饋檔案" },
+                { "review.saved", "回饋已儲存" },
+                { "review.cancel", "取消" },
+                { "review.failed", "無法寫入檔案，請檢查目錄權限" },
+                { "review.marked", "已標記並暫停。回編輯器修改，或關閉遊戲選單繼續。" },
                 { "debug.none", "（無）" }, { "debug.hide", "隱藏偵錯器" }, { "debug.draw_error", "偵錯器繪製失敗" },
                 { "debug.state", "執行" }, { "debug.state.running", "執行中" }, { "debug.state.pending", "將在下一節點前暫停" }, { "debug.state.paused", "已暫停（節點內容尚未執行）" },
                 { "debug.pause", "下一節點前暫停" }, { "debug.step", "單步" }, { "debug.continue", "繼續" },
@@ -251,6 +269,8 @@ namespace MortalModHost
         {
             return new Dictionary<string, string>
             {
+                { "social.empty_biography", "列伝はまだありません" },
+                { "social.unbound", "未設定" }, { "social.conflict", "番号重複" },
                 { "auto.speed", "自動再生速度" }, { "auto.slow", "遅い" }, { "auto.standard", "標準" }, { "auto.fast", "速い" },
                 { "dev.title", "—— 開発テスト ——" },
                 { "menu.title", "MOD 工房" }, { "menu.subtitle", "作品管理とシナリオテスト" },
@@ -308,6 +328,13 @@ namespace MortalModHost
                 { "debug.mod", "現在の Mod" }, { "debug.story", "現在のストーリー" }, { "debug.node", "現在のノード" },
                 { "debug.variables", "変数" }, { "debug.flags", "Flags" }, { "debug.characters", "カスタムキャラクター" },
                 { "debug.music", "カスタム音楽" }, { "debug.voice", "現在のボイス" }, { "debug.trace", "最近の Trace" },
+                { "review.title", "ローカル報告の確認" },
+                { "review.explain", "説明を入力し、内容を確認してください。端末のみに保存され、送信は手動です。" },
+                { "review.save", "報告を保存" },
+                { "review.saved", "保存しました" },
+                { "review.cancel", "キャンセル" },
+                { "review.failed", "保存できません。フォルダーの権限を確認してください" },
+                { "review.marked", "記録し一時停止しました。エディターで編集するか、メニューを閉じて続けてください。" },
                 { "debug.none", "（なし）" }, { "debug.hide", "デバッガーを隠す" }, { "debug.draw_error", "デバッガー描画エラー" },
                 { "debug.state", "実行" }, { "debug.state.running", "実行中" }, { "debug.state.pending", "次のノード直前で一時停止" }, { "debug.state.paused", "一時停止中（ノード本体は未実行）" },
                 { "debug.pause", "次ノード前で停止" }, { "debug.step", "ステップ" }, { "debug.continue", "続行" },
@@ -321,6 +348,8 @@ namespace MortalModHost
         {
             return new Dictionary<string, string>
             {
+                { "social.empty_biography", "아직 열전이 없습니다" },
+                { "social.unbound", "미지정" }, { "social.conflict", "번호 중복" },
                 { "auto.speed", "자동 진행 속도" }, { "auto.slow", "느림" }, { "auto.standard", "보통" }, { "auto.fast", "빠름" },
                 { "dev.title", "—— 개발 테스트 ——" },
                 { "menu.title", "MOD 공방" }, { "menu.subtitle", "작품 관리와 스토리 테스트" },
@@ -378,6 +407,13 @@ namespace MortalModHost
                 { "debug.mod", "현재 Mod" }, { "debug.story", "현재 스토리" }, { "debug.node", "현재 노드" },
                 { "debug.variables", "변수" }, { "debug.flags", "Flags" }, { "debug.characters", "사용자 캐릭터" },
                 { "debug.music", "사용자 음악" }, { "debug.voice", "현재 음성" }, { "debug.trace", "최근 Trace" },
+                { "review.title", "로컬 피드백 미리보기" },
+                { "review.explain", "문제를 입력하고 아래 내용을 확인하세요. 파일은 이 PC에만 저장되며 직접 전송할 수 있습니다." },
+                { "review.save", "피드백 파일 생성" },
+                { "review.saved", "저장됨" },
+                { "review.cancel", "취소" },
+                { "review.failed", "파일 쓰기 실패. 폴더 권한을 확인하세요" },
+                { "review.marked", "표시하고 일시정지했습니다. 편집기로 돌아가거나 메뉴를 닫아 계속하세요." },
                 { "debug.none", "（없음）" }, { "debug.hide", "디버거 숨기기" }, { "debug.draw_error", "디버거 그리기 실패" },
                 { "debug.state", "실행" }, { "debug.state.running", "실행 중" }, { "debug.state.pending", "다음 노드 전에 일시정지" }, { "debug.state.paused", "일시정지됨（노드 본문 실행 전）" },
                 { "debug.pause", "다음 노드 전 정지" }, { "debug.step", "한 단계" }, { "debug.continue", "계속" },

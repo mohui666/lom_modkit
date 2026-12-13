@@ -2145,7 +2145,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lom-assets"
-version = "1.6.27"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "lom-core"
-version = "1.6.27"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2183,9 +2183,10 @@ dependencies = [
 
 [[package]]
 name = "lom-editor"
-version = "1.6.27"
+version = "1.7.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "eframe",
  "egui_commonmark",
  "egui_extras",
@@ -2204,13 +2205,14 @@ dependencies = [
  "sha2",
  "tempfile",
  "tokio",
+ "unicode-segmentation",
  "uuid",
  "zip 2.4.2",
 ]
 
 [[package]]
 name = "lom-host-native"
-version = "1.6.27"
+version = "1.7.0"
 dependencies = [
  "hmac",
  "image",
@@ -2223,7 +2225,7 @@ dependencies = [
 
 [[package]]
 name = "lomc"
-version = "1.6.27"
+version = "1.7.0"
 dependencies = [
  "anyhow",
  "lom-core",

@@ -367,6 +367,7 @@ impl Workspace {
         old.flush();
         old.stop_preview();
         old.audio.stop();
+        old.gallery.stop();
         old.node_paste_requested = false;
         old.preview.cancel_layout_drag();
         let theme = old.theme;
@@ -732,12 +733,20 @@ impl eframe::App for Workspace {
                 let app = &mut self.tabs[index].app;
                 app.auto_save_checkpoints = checkpoint_limit;
                 app.tools_panel.poll(ctx);
+                app.poll_review(ctx);
                 app.poll_background_save(ctx);
                 app.autosave();
                 let delay = app.idle_save_delay();
                 if delay != Duration::MAX {
                     ctx.request_repaint_after(delay);
                 }
+            }
+        }
+        if let Some(tab) = self.tabs.iter().position(|tab| tab.app.review.has_mark()) {
+            if !self.tabs[self.active].app.tools_panel.dialog_open()
+                && self.tabs[self.active].app.error.is_none()
+            {
+                self.switch(ctx, tab);
             }
         }
         self.tabs[self.active].app.update(ctx, frame);

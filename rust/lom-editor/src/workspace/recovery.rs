@@ -94,6 +94,9 @@ impl App {
         delay
     }
     pub(super) fn idle_save_delay(&self) -> Duration {
+        if self.background_save.composing && !self.saving() {
+            return Duration::MAX;
+        }
         let mut delay = Duration::MAX;
         if self.saving() {
             delay = delay.min(Duration::from_millis(50));
@@ -116,7 +119,7 @@ impl App {
         delay
     }
     pub(super) fn autosave(&mut self) {
-        if self.saving() {
+        if self.saving() || self.background_save.composing {
             return;
         }
         if self.auto_save_project

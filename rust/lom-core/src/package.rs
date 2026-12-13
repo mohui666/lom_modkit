@@ -396,6 +396,16 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         verify_delta_localization(entries, &stories)?;
     }
     ensure!(!stories.is_empty(), "包内没有 story/*.json");
+    if has_lover_bindings(entries)? || stories.values().any(validate::needs_authoring_host) {
+        let required = validate::AUTHORING_MIN_HOST;
+        // The local 1.6.28 preview already emitted this exact authoring format.
+        // Recognize it only on read. All exports require the public Host below.
+        ensure!(
+            manifest["min_host_version"] == "1.6.28"
+                || !validate::host_below(manifest, "min_host_version", required)?,
+            "作品使用新版演出、心系或检定参数，需要 Host {required}"
+        );
+    }
     if stories.values().any(validate::uses_combat_draw) {
         let required = validate::COMBAT_DRAW_MIN_HOST;
         ensure!(
@@ -842,6 +852,23 @@ impl PackSource<'_> {
     }
 }
 
+fn has_lover_bindings(entries: &Entries) -> Result<bool> {
+    let mut owners = BTreeMap::new();
+    for (path, bytes) in entries.iter().filter(|(path, _)| {
+        path.starts_with("assets/user/character/") && path.ends_with("/content.json")
+    }) {
+        let metadata: Value = serde_json::from_slice(bytes).with_context(|| path.clone())?;
+        if let Some(id) =
+            crate::character_profile::lover_id(&metadata).with_context(|| path.clone())?
+        {
+            if let Some(previous) = owners.insert(id, path) {
+                anyhow::bail!("心系编号 {id} 重复。{previous} 和 {path} 共用了编号，请在人物传记中给其中一人另选 9～98 的编号");
+            }
+        }
+    }
+    Ok(!owners.is_empty())
+}
+
 fn add_user_content(
     entries: &mut Entries,
     source: PackSource<'_>,
@@ -860,6 +887,7 @@ fn add_user_content(
             if raw["biography"].is_null()
                 && raw.get("biography_pages").is_none()
                 && raw.get("initially_known").is_none()
+                && raw.get("lover_id").is_none()
                 && raw["social_thumbnail"].is_null()
             {
                 continue;
@@ -900,6 +928,7 @@ fn add_user_content(
         .iter()
         .flat_map(|(id, story)| {
             crate::parallel::story_actions(story)
+                .chain(crate::cues::actions(story))
                 .map(move |(parent, node)| (id.as_str(), parent, node))
         })
         .chain(
@@ -1167,10 +1196,22 @@ pub fn pack_mod(root: &Path, output: Option<&Path>) -> Result<PathBuf> {
     } else {
         None
     };
-    pack_documents(manifest, stories, scenario, PackSource::Directory(&root), output.unwrap_or(&default))
+    let entries = pack_documents(manifest, stories, scenario, PackSource::Directory(&root))?;
+    write_package(entries, output.unwrap_or(&default))
 }
 
 pub(crate) fn pack_project(project: &crate::project::Project, output: &Path) -> Result<PathBuf> {
+    write_package(project_entries(project)?, output)
+}
+
+/// Compute the same compatibility floor as export, including asset and delta rules.
+/// Do not create an archive or modify the working manifest.
+pub fn projected_minimum_host(project: &crate::project::Project) -> Result<Option<String>> {
+    let manifest = read_manifest(&project_entries(project)?)?;
+    Ok(manifest["min_host_version"].as_str().map(str::to_owned))
+}
+
+fn project_entries(project: &crate::project::Project) -> Result<Entries> {
     let manifest = project.manifest.clone();
     validate::validate_manifest(&manifest)?;
     crate::project::check_local_asset_count(project.assets.len())?;
@@ -1190,7 +1231,49 @@ pub(crate) fn pack_project(project: &crate::project::Project, output: &Path) -> 
     } else {
         None
     };
-    pack_documents(manifest, stories, scenario, PackSource::Project(&project.assets), output)
+    pack_documents(
+        manifest,
+        stories,
+        scenario,
+        PackSource::Project(&project.assets),
+    )
+}
+
+// Keys are owned by the option, not its current caption or array index.
+// Legacy persistent_check nodes still accept arbitrary user variable names.
+fn check_choice_links(stories: &BTreeMap<String, Value>) -> Result<()> {
+    let mut keys = BTreeMap::new();
+    let mut refs = vec![];
+    for (chapter, story) in stories {
+        for n in story["nodes"].as_array().into_iter().flatten() {
+            let step = n["id"].as_str().unwrap_or_default();
+            if n["type"] == "choice" {
+                for (i, row) in n["options"].as_array().into_iter().flatten().enumerate() {
+                    if let Some(key) = row["remember"].as_str() {
+                        if let Some(prev) = keys.insert(key, format!("{chapter}/{step} #{}", i + 1))
+                        {
+                            anyhow::bail!("{chapter}/{step} 的选项 {} 与 {prev} 重复使用伏笔编号，请重新标记副本",i+1);
+                        }
+                    }
+                }
+            }
+            for row in n["address"]["rules"].as_array().into_iter().flatten() {
+                if let Some(key) = row["choice"].as_str() {
+                    refs.push((chapter, step, key));
+                }
+            }
+            if n["type"] == "persistent_check" && n["_editor"]["echo"] == true {
+                refs.push((chapter, step, n["key"].as_str().unwrap_or_default()));
+            }
+        }
+    }
+    for (chapter, step, key) in refs {
+        ensure!(
+            keys.contains_key(key),
+            "{chapter}/{step} 引用了已失效的选择 {key}，请重新选择伏笔"
+        );
+    }
+    Ok(())
 }
 
 fn pack_documents(
@@ -1198,9 +1281,21 @@ fn pack_documents(
     mut stories: BTreeMap<String, Value>,
     mut scenario: Option<Value>,
     assets: PackSource<'_>,
-    output: &Path,
-) -> Result<PathBuf> {
+) -> Result<Entries> {
     ensure!(!stories.is_empty(), "项目没有剧情章节");
+    // Local migration excerpts and search positions are private authoring data.
+    for story in stories.values_mut() {
+        if let Some(editor) = story.get_mut("_editor").and_then(Value::as_object_mut) {
+            let migrated = editor.remove("patch_context").is_some();
+            let searched = editor.remove("source_view").is_some();
+            if (migrated || searched) && editor.is_empty() {
+                if let Some(obj) = story.as_object_mut() {
+                    obj.remove("_editor");
+                }
+            }
+        }
+    }
+    check_choice_links(&stories)?;
     // Compilation and source verification must see the same key order as the
     // stored Story. In particular, some nested gameplay tables are emitted as JSON.
     manifest.sort_all_objects();
@@ -1658,6 +1753,19 @@ fn pack_documents(
     }
     entries.insert(STORY_HASH.into(), integrity.into_bytes());
     add_user_content(&mut entries, assets, &stories, scenario.as_ref(), &manifest)?;
+    if has_lover_bindings(&entries)? || stories.values().any(validate::needs_authoring_host) {
+        let required = validate::AUTHORING_MIN_HOST;
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                if let Some(fields) = manifest.as_object_mut() {
+                    fields.remove("tested_host_version");
+                }
+            }
+        }
+        validate::validate_manifest(&manifest)?;
+        entries.insert("manifest.json".into(), stable_json(&manifest)?);
+    }
     let new_portrait_layout = entries.iter().any(|(key, bytes)| {
         key.starts_with("assets/user/character/")
             && key.ends_with("/content.json")
@@ -2049,7 +2157,7 @@ fn pack_documents(
         })?;
         entries.insert("manifest.json".into(), stable_json(&manifest)?);
     }
-    write_package(entries, output)
+    Ok(entries)
 }
 
 fn append_packaged_chapter_texts(

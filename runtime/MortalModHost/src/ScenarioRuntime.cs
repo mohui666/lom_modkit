@@ -92,7 +92,9 @@ namespace MortalModHost
                 var engine=candidate.Value;
                 // Records have unique campaign namespaces. Context.Read still
                 // reads current official keys after earlier packages' Store.
+                engine.ObserveId=PlaytestStatusRuntime.WatchEvent(package.Id);
                 var selected=engine.Select(trigger,position,target,from);
+                PlaytestStatusRuntime.EventChecks(package.Id,engine);
                 if (selected!=null && trigger=="story_entry") {
                     if(storyReturn==null || storyReturn.Target!=target || storyReturn.From!=from)
                         throw new InvalidOperationException("原版章节入口缺少准确的续接上下文");

@@ -76,6 +76,10 @@ impl App {
                 self.flush();
             }
             self.project.stories.insert(self.current.clone(), story);
+            if let Some(request) = self.vanilla.take_compose() {
+                self.begin_compose(request);
+            }
+            if self.vanilla.take_migrate(){self.begin_migration(ctx);}
             if let Some((target, chapter)) = self.vanilla.take_before_chapter() {
                 if let Err(error) = self.add_before_original_event(&target, &chapter) {
                     self.vanilla.segment_error(error);
@@ -99,6 +103,12 @@ impl App {
                 self.needs_compile = true;
                 self.track();
                 self.flush();
+                if let Some((at,_))=inserted {
+                    self.source_at(at);
+                } else if let Some(view)=crate::vanilla_panel::SourceView::from_story(self.story()) {
+                    let index=self.story()["nodes"].as_array().and_then(|nodes|nodes.iter().position(|n|n["id"]==view.anchor));
+                    if let Some(at)=index{self.select_step(at,false,false);self.source_at(at);}
+                }
                 self.status = if let Some((_, count)) = inserted {
                     crate::i18n::message("vanilla.segment_done", &[("count", count.to_string())])
                 } else {
@@ -120,6 +130,20 @@ impl App {
                     ))
                     .show(ui, |ui| match self.center {
                         Center::Node => {
+                            if self.story()["vanilla_import"].is_object() {
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.small_button(crate::i18n::key("extract.title")).clicked() {
+                                        self.begin_extraction();
+                                    }
+                                    if ui.small_button(crate::i18n::key("migrate.title")).clicked() {
+                                        self.begin_migration(ctx);
+                                    }
+                                });
+                            }
+                            if self.story()["vanilla_import"]["schema"] == 2 {
+                                self.original_context_ui(ui);
+                            }
+                            self.broken_targets(ui);
                             let chapter_view = self.chapter_view();
                             let story = self
                                 .project
@@ -286,21 +310,15 @@ impl App {
                                         }
                                     }
                                 }
-                                self.catalog.stage_characters = Some(
-                                    self.preview.state_before_versioned(
-                                        story,
-                                        node["id"].as_str().unwrap_or(""),
-                                        self.document_revision,
-                                    )["actors"]
-                                        .as_object()
-                                        .into_iter()
-                                        .flatten()
-                                        .map(|(id, _)| id.clone())
-                                        .collect(),
-                                );
+                                let before=self.preview.state_before_versioned(story,node["id"].as_str().unwrap_or(""),self.document_revision);
+                                let actors=if before["reached"]==true{&before["actors"]}else{&Value::Null};
+                                crate::forms::gallery::set_stage(ctx,actors);
+                                self.catalog.stage_characters=actors.as_object().map(|actors|actors.keys().cloned().collect());
+                                let echo_changed = echo::controls(ui,&self.project,&mut node);
                                 let response =
-                                    self.catalog.node_form(ui, &mut node, &ids, &stories);
+                                    self.catalog.node_form_in(ui, &mut node, ids, &stories, story);
                                 self.catalog.stage_characters = None;
+                                crate::forms::gallery::set_stage(ctx,&Value::Null);
                                 if let Some(kind) = response.help {
                                     self.tools_panel.open_node_help(&kind);
                                 }
@@ -365,11 +383,23 @@ impl App {
                                     });
                                     ui.small(crate::i18n::key("editor.audio.preview_hint"));
                                 }
-                                if response.changed || image_changed {
-                                    if let Some(story) = self.project.stories.get_mut(&self.current)
-                                    {
-                                        story["nodes"][self.selected] = node;
+                                if node["type"]=="say"{
+                                    super::file_drop::zone(ui,ui.clip_rect(),self.selected,false);
+                                    if recordings::stale(&node){
+                                        ui.colored_label(ui.visuals().warn_fg_color,crate::i18n::key("record.pending"));
+                                        if ui.button(crate::i18n::key("record.open")).clicked(){self.begin_recordings(vec![]);}
                                     }
+                                }
+                                let mut translated_row = response.translated_row;
+                                let (address_changed,sync)=address::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
+                                let cues_changed=cues::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
+                                let split=super::dialogue_tools::split_controls(ui,self.story(),&node,self.preview.resolution);
+                                if response.changed || image_changed || echo_changed || address_changed || cues_changed {
+                                    self.replace_authored_step(node, translated_row);
+                                }
+                                if let Some(group)=sync { self.apply_address_group(&group); }
+                                if let Some(parts)=split {
+                                    self.apply_split(parts);
                                 }
                                 if response.font_conversion {
                                     self.begin_font_conversion();

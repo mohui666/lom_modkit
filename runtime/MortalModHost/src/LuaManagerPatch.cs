@@ -696,6 +696,7 @@ namespace MortalModHost
                     DialogueWritingPatch.Clear();
                     CaptureTraceState(script);
                     RuntimeTrace.NodeEnter(ArgString(args, 0), ArgString(args, 1));
+                    PlaytestReview.Node();
                     if (PlaytestStatusRuntime.Tracked && RuntimeTrace.Active)
                         PlaytestStatusRuntime.NodeEntered(RuntimeTrace.CurrentMod, RuntimeTrace.CurrentStory, RuntimeTrace.CurrentNode);
                     if (VideoRenderRuntime.OnNode(ArgString(args, 1)))
@@ -740,6 +741,12 @@ namespace MortalModHost
                     MoodControl.RefreshVisible();
                     return DynValue.Nil;
                 }, "mod_refresh_mood");
+                script.Globals["mod_dialogue_cues"] = new CallbackFunction((ctx, args) =>
+                    DynValue.NewString(DialogueCues.Prepare(ArgString(args, 0), ArgString(args, 1), ArgString(args, 2, null))),
+                    "mod_dialogue_cues");
+                script.Globals["mod_dialogue_address"] = new CallbackFunction((ctx, args) =>
+                    DynValue.NewString(ArgString(args, 0).Replace("【当前称呼】", ArgString(args, 1))),
+                    "mod_dialogue_address");
                 script.Globals["mod_dialogue_name"] = new CallbackFunction((ctx, args) =>
                 {
                     Action restore = CharacterPresentation.DialogueName(ArgString(args, 0, "？？？"));
@@ -1073,6 +1080,16 @@ namespace MortalModHost
                         RequireArgInt(args, 3), ArgString(args, 4), ArgString(args, 5));
                     return DynValue.Nil;
                 }, "mod_dice_prepare");
+                script.Globals["mod_dice_details"] = new CallbackFunction((ctx, args) =>
+                {
+                    if (args.Count < 6 || args.Count > 27 || args.Count % 3 != 0)
+                        throw new ArgumentException("骰子加减明细需要 1~8 组数值、名称和说明");
+                    var entries = new System.Collections.Generic.List<Mortal.Story.DiceCheckAddition>();
+                    for (int i = 3; i < args.Count; i += 3)
+                        entries.Add(CustomDiceSession.Addition(RequireArgInt(args, i), ArgString(args, i + 1), ArgString(args, i + 2)));
+                    CustomDiceSession.Prepare(RequireArgInt(args, 0), ArgString(args, 1), ArgString(args, 2), entries, true);
+                    return DynValue.Nil;
+                }, "mod_dice_details");
                 script.Globals["mod_dice_clear"] = new CallbackFunction((ctx, args) =>
                 {
                     CustomDiceSession.Clear();

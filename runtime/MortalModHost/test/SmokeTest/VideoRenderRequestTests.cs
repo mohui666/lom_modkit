@@ -37,7 +37,16 @@ namespace MortalModHost
                 parsed = VideoRenderRequest.Read(directory, preview);
                 Require(parsed.EntryStory == "main" && parsed.EntryNode == "start" && parsed.EndNode == "clip_end",
                     "segment boundaries were changed");
+                string retake = valid.Substring(0, valid.Length - 1) +
+                    ",\"retake\":{\"start\":5,\"return_visit\":6,\"return_frames\":75,\"return_location\":\"main/next\"}}";
+                File.WriteAllText(request, retake);
+                parsed = VideoRenderRequest.Read(directory, preview);
+                Require(parsed.SkipVisits == 5 && parsed.ReturnVisit == 6 && parsed.ReturnLength == 75 && parsed.ReturnLocation == "main/next",
+                    "retake bounds were changed");
                 foreach (string invalid in new[] { valid.Replace("\"fps\":30", "\"fps\":30.5"),
+                    retake.Replace("\"return_frames\":75", "\"return_frames\":0"),
+                    retake.Replace("\"return_visit\":6", "\"return_visit\":5"),
+                    retake.Replace("\"start\":5", "\"start\":-1"),
                     valid.Replace("\"main/route\":1", "\"main/route\":-1"), valid.Replace("\"entry_node\":\"start\"", "\"entry_node\":\"other\""),
                     valid.Replace("\"format\":1", "\"format\":2"), segment.Replace("\"format\":2", "\"format\":1"),
                     segment.Replace("\"clip_end\"", "\"main/other\"") })

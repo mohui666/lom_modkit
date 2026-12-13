@@ -22,6 +22,23 @@
       "fade": 0
     },
     {
+      "id": "check_letter",
+      "type": "persistent_check",
+      "key": "echo_showcase_letter",
+      "op": ">=",
+      "value": 1,
+      "success": "letter_reply",
+      "failure": "stat1",
+      "_editor": {"echo": true}
+    },
+    {
+      "id": "letter_reply",
+      "type": "say",
+      "mode": "narrative",
+      "text": "驿卒递来一封回信。封口上，还粘着那晚沾在你袖口的灯油。",
+      "goto": "stat1"
+    },
+    {
       "id": "stat1",
       "type": "stat",
       "key": "mental",

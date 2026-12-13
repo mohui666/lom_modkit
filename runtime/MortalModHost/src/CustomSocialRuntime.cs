@@ -118,14 +118,17 @@ namespace MortalModHost
                 toggle.gameObject.SetActive(page>=1 && page<=entry.Content.BiographyPages.Count);
                 toggle.SetInteractable(page>=1 && page<=CharacterProfilePolicy.MaxPages && (pages&CharacterProfilePolicy.PageBit(page))!=0);
             }
-            if (resetScroll)
+            int current = fields.Field("_currentInfoIndex").GetValue<int>() + 1;
+            int selected = CharacterProfilePolicy.SelectPage(entry.Content, pages, resetScroll ? 0 : current);
+            if (resetScroll || selected != current)
             {
-                fields.Field("_currentInfoIndex").SetValue(0);
+                fields.Field("_currentInfoIndex").SetValue(selected - 1);
                 var buttons = fields.Field("_infoButtons").GetValue<Toggle[]>();
-                if (buttons.Length > 0 && entry.Content.BiographyPages.Count>0) buttons[0].isOn = true;
+                if (selected <= buttons.Length && entry.Content.BiographyPages.Count > 0)
+                    buttons[selected - 1].isOn = true;
                 fields.Field("_descScrollView").GetValue<ScrollRect>().verticalNormalizedPosition = 1f;
             }
-            RenderBiography(panel,entry,fields.Field("_currentInfoIndex").GetValue<int>()+1,value);
+            RenderBiography(panel, entry, selected, value);
             return true;
         }
 
@@ -156,7 +159,12 @@ namespace MortalModHost
         private static void RenderBiography(SocialStatPanel panel,Entry entry,int page,int value)
         {
             bool readable=CustomProfileRuntime.PageUnlocked(entry.Package,entry.Content,page,value);
-            string text=readable ? entry.Content.BiographyPages[page-1].Text : entry.Content.BiographyPages.Count>0 ? "？？？" : "";
+            string text = "？？？";
+            if (readable || (entry.Content.BiographyPages.Count == 0 && CustomProfileRuntime.Known(entry.Package, entry.Content)))
+            {
+                string manuscript = readable ? entry.Content.BiographyPages[page - 1].Text : null;
+                text = string.IsNullOrWhiteSpace(manuscript) ? I18n.T("social.empty_biography") : manuscript;
+            }
             Traverse.Create(panel).Field("_introText").GetValue<Text>().text=text;
         }
 

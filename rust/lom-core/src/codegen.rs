@@ -1064,6 +1064,9 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                     if i == 0 { "if" } else { "elseif" },
                     i + 1
                 ));
+                if let Some(key)=opt["remember"].as_str(){
+                    out.push(format!("\t\tmod_persistent_set({}, 1)",lua_str(key)));
+                }
                 out.push(ret(s(opt, "goto")));
             }
             out.push("\tend".into());
@@ -1336,6 +1339,11 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 n(node, "color", json!(0))
             ));
         }
+        "cg" if s(node, "kind") == "march" => {
+            out.push(format!("\trunwait(mainui.ShowMap({}, {}))", q(node, "key"), q(node, "key2")));
+            out.push(wait("1".to_owned()));
+            out.push("\trunwait(mainui.HideMap())".into());
+        }
         "cg" => {
             let name = match s(node, "kind") {
                 "picture" => "Picture",
@@ -1554,6 +1562,15 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                         "character",
                         "background",
                         "music",
+                        "enemy_width",
+                        "enemy_height",
+                        "enemy_scale",
+                        "enemy_x",
+                        "enemy_y",
+                        "background_width",
+                        "background_height",
+                        "background_x",
+                        "background_y",
                         "max_health",
                         "health",
                         "max_stamina",
@@ -2137,17 +2154,32 @@ fn emit_dice(node: &Value) -> Result<Vec<String>> {
             .map(|b| pystr(&b["upper"]))
             .collect::<Vec<_>>()
             .join(",");
-        out.push(call(
-            "mod_dice_prepare",
-            &[
-                maximum.clone(),
-                q(node, "header"),
-                lua_str(&thresholds),
-                n(node, "bonus", json!(0)),
-                q(node, "bonus_name"),
-                q(node, "bonus_status"),
-            ],
-        ));
+        let mut args = vec![maximum.clone(), q(node,"header"), lua_str(&thresholds)];
+        if arr(node, "modifiers").is_empty() {
+            // Byte-identical legacy output is required for package ownership.
+            args.extend([n(node, "bonus", json!(0)), q(node, "bonus_name"), q(node, "bonus_status")]);
+        } else {
+            for row in arr(node, "modifiers") {
+                let amount = n(row, "value", json!(0));
+                let key = q(row,"key");
+                let value = match s(row, "source") {
+                    "stat" => format!("luamanager.GetStatData({key}, 1)"),
+                    "affinity" => format!("mod_affinity_value({key})"),
+                    "talent" => format!("mod_talent_level({key})"),
+                    "fixed" => String::new(),
+                    _ => anyhow::bail!("未知骰子加减值来源"),
+                };
+                let points = if value.is_empty() {
+                    amount
+                } else {
+                    let op = s(row, "op");
+                    anyhow::ensure!(matches!(op, ">="|">"|"<="|"<"|"=="|"~="), "骰子条件运算符无效");
+                    format!("(({value} {op} {}) and {amount} or 0)", n(row,"threshold",json!(0)))
+                };
+                args.extend([points, q(row,"name"), q(row,"status")]);
+            }
+        }
+        out.push(call(if arr(node, "modifiers").is_empty() { "mod_dice_prepare" } else { "mod_dice_details" }, &args));
     }
     out.extend([
         "\tsetmenudialog(menudialogs.Dice)".into(),
@@ -3251,6 +3283,16 @@ fn dialogue_line(node: &Value, ctx: &Context<'_>) -> String {
     };
     let key = format!("MOD_{mod_id}_{}_{}", ctx.script_id, s(node, "id"));
     let text = format!("luamanager.GetStoryText({})", lua_str(&key));
+    let word = node.get("address").map(crate::address::expression);
+    let text = if let Some(cues) = node.get("cues") {
+        let address = word.unwrap_or_else(|| "nil".to_owned());
+        let payload = lua_str(&cues.to_string());
+        format!("mod_dialogue_cues({text}, {payload}, {address})")
+    } else if let Some(word) = word {
+        format!("mod_dialogue_address({text}, {word})")
+    } else {
+        text
+    };
     let size = node["font_size"]
         .as_i64()
         .unwrap_or(match s(node, "font_size") {

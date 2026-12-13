@@ -311,6 +311,8 @@ namespace MortalModHost
                 LuaManagerPatch.Log?.LogWarning("Combat 独立背景不可用；保留可用背景继续决斗");
             }
             while (original != null && original.MoveNext()) yield return original.Current;
+            if (manager != null && GameplaySession.PendingCombat)
+                CombatLayout.ApplyBackground(manager);
         }
 
         private static Sprite ResolveCombatSprite(CombatManager manager, string name)
@@ -340,6 +342,7 @@ namespace MortalModHost
         {
             if (manager == null) return;
             int managerId = manager.GetInstanceID();
+            CombatLayout.RestoreBackground(manager);
             if (_preparedManagerId == managerId)
             {
                 _preparedManagerId = 0;

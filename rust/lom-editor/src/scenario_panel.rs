@@ -145,6 +145,14 @@ pub fn show(
         );
         return;
     }
+    if !task_page {
+        crate::scenario_quick::calendar(
+            ui,
+            config,
+            &names,
+            project.manifest["campaign_id"].as_str().unwrap_or(""),
+        );
+    }
     let states = names
         .states
         .iter()
@@ -206,6 +214,7 @@ pub fn show(
             });
         } else {
             bool_field(ui, e, "enabled", "启用这个事件", true);
+            let focus = crate::scenario_advice::summary(ui, &e["when"], &names, catalog);
             let before = e["script"].clone();
             crate::scenario_quick::event(
                 ui,
@@ -217,7 +226,7 @@ pub fn show(
             );
             crate::scenario_quick::results(ui, e, &names);
             ui.add_space(12.0);
-            ui.collapsing(tr("高级设置"), |ui| {
+            egui::CollapsingHeader::new(tr("高级设置")).open(focus.as_ref().map(|_| true)).show(ui, |ui| {
                 event_advanced(
                     ui,
                     e,
@@ -225,6 +234,7 @@ pub fn show(
                     catalog,
                     &stories,
                     project.manifest["play_mode"] == "sandbox",
+                    focus.as_deref(),
                 )
             });
             if id == entry && before != e["script"] {
@@ -415,6 +425,7 @@ fn event_advanced(
     catalog: &Catalog,
     stories: &[String],
     sandbox: bool,
+    focus: Option<&[usize]>,
 ) {
     text(ui, e, "id", "事件 ID");
     text(ui, e, "name", "名称");
@@ -506,10 +517,11 @@ fn event_advanced(
         integer(ui, e, "weight", "基础权重", 1, 0, 100000);
         ui.small(crate::i18n::key("common.scenario.pool_hint"));
     }
-    ui.collapsing(
-        crate::i18n::key("common.scenario.trigger_conditions"),
-        |ui| condition(ui, &mut e["when"], task_states, catalog, stories, 0),
-    );
+    egui::CollapsingHeader::new(crate::i18n::key("common.scenario.trigger_conditions"))
+        .open(focus.map(|_| true))
+        .show(ui, |ui| {
+            condition_at(ui, &mut e["when"], task_states, catalog, stories, 0, focus)
+        });
     ui.collapsing(
         crate::i18n::key("common.scenario.weight_adjustments"),
         |ui| {
@@ -617,6 +629,24 @@ fn condition(
     stories: &[String],
     depth: usize,
 ) {
+    condition_at(ui, c, tasks, catalog, stories, depth, None);
+}
+fn condition_at(
+    ui: &mut egui::Ui,
+    c: &mut Value,
+    tasks: &[(String, Vec<String>)],
+    catalog: &Catalog,
+    stories: &[String],
+    depth: usize,
+    focus: Option<&[usize]>,
+) {
+    if focus == Some(&[]) {
+        ui.scroll_to_cursor(Some(egui::Align::Center));
+        ui.colored_label(
+            crate::shell::accent_for(ui.ctx()),
+            crate::i18n::key("schedule.here"),
+        );
+    }
     if depth > 12 {
         ui.label(crate::i18n::key("common.scenario.depth"));
         return;
@@ -691,7 +721,8 @@ fn condition(
                             delete = Some(i);
                         }
                     });
-                    condition(ui, child, tasks, catalog, stories, depth + 1);
+                    condition_at(ui, child, tasks, catalog, stories, depth + 1,
+                        focus.filter(|p|p.first()==Some(&i)).and_then(|p|p.get(1..)));
                 });
             });
         }
@@ -701,7 +732,7 @@ fn condition(
     } else if kind == "not" {
         ui.label(tr("以下条件不满足时通过"));
         ui.push_id("not", |ui| {
-            condition(ui, &mut c["not"], tasks, catalog, stories, depth + 1)
+            condition_at(ui, &mut c["not"], tasks, catalog, stories, depth + 1, focus.and_then(|p|p.get(1..)))
         });
     } else {
         let before = c["source"].clone();

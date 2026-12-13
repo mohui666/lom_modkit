@@ -96,12 +96,13 @@ pub(super) fn show(
     fields: &[Value],
     node_ids: &[String],
     story_ids: &[String],
+    translated_row: &mut Option<RowEdit>,
 ) -> bool {
     let mut changed = false;
-    let draw = |ui: &mut Ui, node: &mut Value, field: &Value| {
+    let mut draw = |ui: &mut Ui, node: &mut Value, field: &Value| {
         match field[0].as_str() {
             Some("round_limit") => return round_limit(ui, node),
-            Some("round_dialogues") => return round_dialogues(catalog, ui, node),
+            Some("round_dialogues") => return round_dialogues(catalog, ui, node, translated_row),
             Some("draw") if node.get("round_limit").is_none() && node.get("draw").is_none() => {
                 return false;
             }
@@ -120,13 +121,16 @@ pub(super) fn show(
     };
     ui.strong(crate::i18n::key("usability.combat.common"));
     for field in fields.iter().filter(|field| {
-        !GROUPS
+        !LAYOUT.contains(&field[0].as_str().unwrap_or("")) && !GROUPS
             .iter()
             .any(|(_, keys)| keys.contains(&field[0].as_str().unwrap()))
     }) {
         changed |= draw(ui, node, field);
+        if field[0] == "background" {
+            changed |= layout_controls(ui, node);
+            ui.small(crate::i18n::key("editor.combat.background_hint"));
+        }
     }
-    ui.small(crate::i18n::key("editor.combat.background_hint"));
     let problem = ui
         .ctx()
         .data(|data| data.get_temp::<String>(egui::Id::new("problem-field")));
@@ -160,6 +164,85 @@ pub(super) fn show(
                 }
             });
     }
+    changed
+}
+
+const LAYOUT: [&str; 9] = [
+    "enemy_width",
+    "enemy_height",
+    "enemy_scale",
+    "enemy_x",
+    "enemy_y",
+    "background_width",
+    "background_height",
+    "background_x",
+    "background_y",
+];
+
+fn layout_controls(ui: &mut Ui, node: &mut Value) -> bool {
+    use crate::i18n::key;
+    let custom = node["character"]
+        .as_str()
+        .is_some_and(|id| id.starts_with("user:"));
+    let mut changed = false;
+    let problem = ui
+        .ctx()
+        .data(|data| data.get_temp::<String>(egui::Id::new("problem-field")));
+    egui::CollapsingHeader::new(key("combat.layout"))
+        .id_salt(("combat-layout", node["id"].as_str().unwrap_or(""), custom))
+        .default_open(custom || LAYOUT.iter().any(|field| node.get(*field).is_some()))
+        .open(problem.as_deref().filter(|field| LAYOUT.contains(field)).map(|_| true))
+        .show(ui, |ui| {
+            for (actor, fields) in [(true, &LAYOUT[..5]), (false, &LAYOUT[5..])] {
+                if actor && !custom {
+                    ui.small(key("combat.official"));
+                    if !fields.iter().any(|field| node.get(*field).is_some()) {
+                        continue;
+                    }
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(key(if actor {
+                        "combat.actor"
+                    } else {
+                        "combat.scene"
+                    }));
+                    let fit = actor && custom && ui.small_button(key("combat.fit")).clicked();
+                    let reset = ui.small_button(key("combat.reset")).clicked();
+                    if fit || reset {
+                        if let Some(object) = node.as_object_mut() {
+                            for &field in fields {
+                                if reset || !matches!(field, "enemy_width" | "enemy_height") {
+                                    changed |= object.remove(field).is_some();
+                                }
+                            }
+                        }
+                    }
+                });
+                if actor && !custom {
+                    continue;
+                }
+                egui::Grid::new(("combat-dimensions", actor)).show(ui, |ui| {
+                    for &field in fields {
+                        let offset = field.ends_with("_x") || field.ends_with("_y");
+                        let mut n = node[field].as_i64().unwrap_or(if offset { 0 } else { 100 });
+                        ui.label(key(&format!("field.combat.{field}")));
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut n)
+                                    .range(if offset { -200..=200 } else { 10..=400 })
+                                    .suffix("%"),
+                            )
+                            .changed()
+                        {
+                            node[field] = json!(n);
+                            changed = true;
+                        }
+                        ui.end_row();
+                    }
+                });
+            }
+            ui.small(key("combat.layer_hint"));
+        });
     changed
 }
 
@@ -198,7 +281,7 @@ fn round_limit(ui: &mut Ui, node: &mut Value) -> bool {
     changed
 }
 
-fn round_dialogues(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
+fn round_dialogues(catalog: &Catalog, ui: &mut Ui, node: &mut Value, translated_row: &mut Option<RowEdit>) -> bool {
     use crate::i18n::key;
     const SPEAKERS: [(&str, &str); 4] = [
         ("player", "editor.combat.dialogue_player"),
@@ -257,6 +340,7 @@ fn round_dialogues(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
     }
     if let Some(index) = removed {
         lines.remove(index);
+        *translated_row = Some(RowEdit::Remove("round_dialogues", index));
         changed = true;
     }
     if ui.button(key("editor.combat.add_round_dialogue")).clicked() {

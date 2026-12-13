@@ -19,7 +19,7 @@ impl App {
             self.error = Some(crate::i18n::key("video.patch_unavailable"));
             return;
         }
-        self.tools_panel.refresh_game();
+        self.tools_panel.refresh_installation();
         if !self.tools_panel.ready_to_play() {
             self.open_tool_page(ToolPage::Game);
             self.status = crate::i18n::key("video.setup_required");
@@ -55,6 +55,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.add_space(8.0);
                         ui.label(crate::i18n::key("video.hint"));
+                        ui.small(crate::i18n::key("movie.sidecar"));
                         ui.checkbox(
                             &mut dialog.settings.background,
                             crate::i18n::key("video.background"),
@@ -271,7 +272,14 @@ impl App {
                 .set_file_name(filename)
                 .save_file()
             {
-                dialog.output = Some(path);
+                if path.exists() || crate::video_render::timeline::sidecar(&path).exists() {
+                    match crate::video_render::timeline::next_output(&path) {
+                        Ok(fresh) => dialog.output = Some(fresh),
+                        Err(e) => { dialog.output = None; dialog.error = Some(e.to_string()); }
+                    }
+                } else {
+                    dialog.output = Some(path);
+                }
             }
         }
         if start {

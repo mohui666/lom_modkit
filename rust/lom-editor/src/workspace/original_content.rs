@@ -38,6 +38,11 @@ impl App {
             return;
         }
         self.flush();
+        if self.story()["vanilla_import"]["schema"] == 2 {
+            self.center = Center::Node;
+            self.source_at(self.selected);
+            return;
+        }
         let existing = self
             .project
             .stories

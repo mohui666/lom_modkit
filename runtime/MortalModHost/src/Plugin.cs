@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.6.27";
+        public const string VERSION = "1.7.0";
 
         internal static Plugin Instance { get; private set; }
 
@@ -527,6 +527,7 @@ namespace MortalModHost
                 PatchSteamRestart();
                 _harmonyPatched = true;
                 _runtimeReady = true;
+                PlaytestReview.Publish(true);
                 Logger.LogInfo("Harmony patch 已挂载：ExecuteLuaScript / NewGameData / MOD 手动、自动、universe 存档隔离 / Free 自动与地点剧情抑制 / GetExecuteScript / UpdateTranslations / ShowMood / CharacterIntroPanel / GameOver/EndGamePanel/EndGame / NewGamePlus / DiceRevolution / CustomAudio / SoundManager / LoadNewScene / Combat/Battle 结果回流");
             }
             catch (Exception ex)
@@ -551,6 +552,8 @@ namespace MortalModHost
             }
             BattleNamedCharacterPatch.Ready = false;
             _harmonyPatched = false;
+            PlaytestReview.End("stopped");
+            PlaytestReview.Publish(false);
             _runtimeReady = false;
         }
 
@@ -645,6 +648,14 @@ namespace MortalModHost
                 return;
             }
             if (!_enabled.Value || !_runtimeReady) { DevelopmentNavigationRuntime.Clear(); return; }
+            PlaytestReview.Tick();
+            var reviewKeyboard = Keyboard.current;
+            if (!VideoRenderRuntime.Busy && reviewKeyboard != null && reviewKeyboard.shiftKey.isPressed
+                && !reviewKeyboard.ctrlKey.isPressed && !reviewKeyboard.altKey.isPressed)
+            {
+                if (reviewKeyboard[Key.F6].wasPressedThisFrame) PlaytestReview.HandleChord(KeyCode.F6);
+                if (reviewKeyboard[Key.F10].wasPressedThisFrame) PlaytestReview.HandleChord(KeyCode.F10);
+            }
             AutoDialogueRuntime.Tick();
             VideoRenderRuntime.Tick();
             UpdateOverlaySceneTracking();
@@ -796,8 +807,8 @@ namespace MortalModHost
         private void HandlePreviewRequest()
         {
             if (_pendingPreviewScan != null && !_pendingPreviewScan.Task.IsCompleted) return;
-            if (Time.unscaledTime < _nextPreviewPoll) return;
-            _nextPreviewPoll = Time.unscaledTime + 0.35f;
+            if (_pendingPreviewScan == null && Time.unscaledTime < _nextPreviewPoll) return;
+            _nextPreviewPoll = Time.unscaledTime + (RuntimeTrace.Active ? 0.09f : 0.35f);
             string pluginDir = Path.Combine(Paths.PluginPath, "MortalModHost");
             string requestPath = Path.Combine(pluginDir, "preview-request.json");
             if (!File.Exists(requestPath))
@@ -862,6 +873,7 @@ namespace MortalModHost
                     Logger.LogInfo("收到新的 F5 试玩包，清理当前开发演出并从节点 " + request.NodeId + " 重启。");
                     try
                     {
+                        PlaytestReview.End("replaced");
                         ModDisclosure.PrepareDevelopmentHotReload();
                         RuntimeTrace.PrepareHotReload(request.NodeId);
                         CleanupDevelopmentPlayback();
@@ -927,6 +939,7 @@ namespace MortalModHost
                 && RuntimeTrace.IsDevelopmentPackage(target)
                 && scene == "Story";
             PlaytestStatusRuntime.Dispatch();
+            PlaytestReview.Start(request);
             if (request.FreshCampaign)
             {
                 try { EventTestRuntime.Arm(target, request); }
@@ -1104,6 +1117,8 @@ namespace MortalModHost
 
         private void OnDestroy()
         {
+            PlaytestReview.End("exit");
+            PlaytestReview.Publish(false);
             DevelopmentNavigationRuntime.Clear();
             ModMenuTheme.Release();
             VideoRenderRuntime.Shutdown();
@@ -1421,6 +1436,7 @@ namespace MortalModHost
         private void OnGUI()
         {
             if (VideoRenderRuntime.Busy) return;
+            if (_enabled != null && _enabled.Value && _runtimeReady) PlaytestReview.Draw(Event.current);
             HandleStoryBookmarkKey(Event.current);
             if (_enabled != null && _enabled.Value && RuntimeTrace.Active && _showDebugger)
             {

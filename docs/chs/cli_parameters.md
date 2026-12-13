@@ -1,6 +1,6 @@
 # CLI 命令与参数
 
-本文对应 1.6.11。主入口 `lom-editor.exe --cli COMMAND ... --json`，不需要 Python；Windows 正式附件只有内置组件的 exe。独立 `lomc` 提供下表的核心命令；操作类命令由编辑器提供。Python 调用方法见 [接口参考](python_api.md)。SDK 根目录的 `README.md` 对应仓库创作指南，两份参考文件与它同目录。
+本文对应 1.7.0。主入口 `lom-editor.exe --cli COMMAND ... --json`，不需要 Python；Windows 正式附件只有内置组件的 exe。独立 `lomc` 提供下表的核心命令；操作类命令由编辑器提供。Python 调用方法见 [接口参考](python_api.md)。SDK 根目录的 `README.md` 对应仓库创作指南，两份参考文件与它同目录。
 
 所有 JSON 输出为 UTF-8，退出码：0 成功；1 参数／校验／执行失败；水印未检出为 2。命令失败输出 `{ok:false,errors:[...]}` 或 `{ok:false,issues:[...]}`。issues 带 severity/code/story_id/node_id/message。--json 可放命令前后。自动化不要解析默认中文文本输出。
 
@@ -36,7 +36,7 @@
 | `detect-watermark IMAGE` | 无 | 图片来源水印检测 |
 | `detect-watermark-video VIDEO` | --ffmpeg 路径、--interval 秒默认2、--max-frames 默认12 | 视频检测，需可用 FFmpeg |
 
-工程请求字段：source（可选旧工程）、mode（新建模式）、target（原版补丁目标）、manifest（顶层合并）、stories（完整替换章节集合）、scenario（完整替换，null移除）、assets（路径或内嵌JSON）、remove_assets（明确移除路径）。完整示例见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/ai_cli.md#工程请求字段)，SDK 中为本地 `README.md`。相对 source/资源路径相对请求文件；-o 相对命令工作目录。
+工程请求字段：source（可选旧工程）、mode（新建模式）、target（原版补丁目标）、manifest（顶层合并）、stories（完整替换章节集合）、scenario（完整替换，null移除）、assets（路径或内嵌JSON）、remove_assets（明确移除路径）。完整示例见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/ai_cli.md#工程请求字段)，SDK 中为本地 `README.md`。相对 source/资源路径相对请求文件；-o 相对命令工作目录。
 
 `schema catalog --filter 关键词` 不区分大小写，匹配条目的 ID、名称和其他文本／数字，以及映射目录的条目键；不按目录分类名称筛选。命中时保留整条记录和 schema 编号，无匹配的分类保留空数组／对象。省略 --filter 仍返回完整目录。
 
@@ -59,12 +59,14 @@
 | `preview` | project、script、node | library、game | 返回离线最终预览状态及模拟／渲染／素材能力说明；不生成图片 |
 | `render-preview` | project、script、node、output | library、game、width=1280、height=720、time | 直接输出新的纯舞台 PNG，复用编辑器绘制，不打开编辑器或游戏 |
 | `render-previews` | project、frames、output | library、game、width=1280、height=720 | 一个隐藏图形会话批量输出舞台 PNG、对照图和帧清单 |
-| `render-video` | project、game、output | script、node、end_node、scope、width/height、fps、auto_speed、choices、choice_hold、background、runtime、overwrite | 复用游戏原生画面与声音生成 MP4；默认后台，等待成片完成，stderr 输出进度 JSON，stdout 返回最终结果 |
+| `render-video` | project、game、output | script、node、end_node、scope、width/height、fps、auto_speed、choices、choice_hold、background、runtime、overwrite、reuse_from | 复用游戏原生画面与声音生成 MP4；默认后台，等待成片完成，stderr 输出进度 JSON，stdout 返回最终结果 |
+| `video-seek` | video 和定位参数 | occurrence | 校验 MP4 与同目录索引，返回执行过的步骤、帧和备注 |
+| `video-note` | video、text 和定位参数 | occurrence | 在该索引增加本地备注 |
 | `preview-adjust` | project、script、node、target、x、y、output | scale=100、effect_scale=[x,y] | 复用预览拖动规则，保存调整后的完整工程 |
-| `prepare-playtest` | project、script、output | node=章节入口 | 生成隔离演出包，不写游戏、不推进任务 |
+| `prepare-playtest` | project、script、output | node=章节入口、simulate_result | 生成隔离演出包，不写游戏、不推进任务 |
 | `prepare-event-playtest` | project、event_id、output | entry_mode、source_script、year、month、stage、values、include_official_events、developer_mode | 生成保留条件和调度规则的隔离事件包，不写游戏；准备完成不代表执行了原版前置 |
 | `playtest-event` | project、event_id、game | 同上，另有 runtime=内置Host | 从指定原版前置章实际播放并沿真实调度进入事件，或显式测试入口边界；返回可查询的 request_id |
-| `playtest` | project、script、game | node=入口、runtime=内置Host | 安装／更新试玩所需Host，返回 request_id 及确认阶段；需要重启时不发送给旧 Host |
+| `playtest` | project、script、game | node=入口、runtime=内置Host、simulate_result | 安装／更新试玩所需Host，返回 request_id 及确认阶段；需要重启时不发送给旧 Host |
 | `playtest-status` | game、request_id | 无 | 查询一次状态、来源证据及游戏进程是否仍运行，不启动游戏或持续轮询 |
 | `extract-assets` | game、output | 无 | 只读游戏；在output父目录内创建新预览库，返回 output_dir |
 | `extract-story` | game | target | 原版章节清单或指定章节源码／译文 |
@@ -91,6 +93,8 @@ output 省略时直接打开原输入，不自动保存。打开目标不存在�
 
 `playtest/playtest-event/render-video/capture-effects/install-play-bundle` 有游戏副作用；普通 build/export/preview 不会自动执行这些命令。实际音画、随机事件、战斗与存档结果由作者实机验收。
 
+`playtest` 与 `prepare-playtest` 可在指定的战斗或结果步骤传入 `simulate_result`，取 `win`、`lose` 或适用的 `draw`。省略时正常试玩。模拟通过临时包直接进入对应分支，正式工程和导出内容保持原样。切勿把模拟结果计为正常战斗通过。
+
 ### 游戏原生视频
 
 ```json
@@ -115,6 +119,16 @@ Windows 正式 exe 内置专用于原生导出的精简 FFmpeg，保留 H.264、
 剧情选项由预设自动处理，战斗、商店及交互面板等限制与界面入口一致。仅固定的临时演出包参与渲染，原工程不改写；原版前置流程衔接仍用 playtest-event 单独检查。
 
 进度以 `{"event":"video_progress","progress":...}` 的 JSON 行写到 stderr，包含任务编号、状态、帧数和时长等阶段信息。stdout 只返回最终 JSON；成功含 output、job_id、frames、seconds、width/height、fps、background 和 renderer=native-game，成片落盘后才成功。visual_review_performed=false 表示尚未替作者观看验收。
+
+录制会在 MP4 旁写入 `.lomvideo.json`。`render-video` 的 `reuse_from` 指向此前的 MP4，另给一个新 `output` 路径。复用取决于版本、素材、范围、画面参数和实际路线。重录可能需要从片头回放逻辑或改录完整尾段。详见[视频校对](author_tools.md#从视频回到问题步骤)。
+
+`video-seek` 与 `video-note` 的请求从 `frame`、`seconds` 和 `script` 加 `node` 三种定位方式中任选一种。帧从 0 开始，步骤执行次数 `occurrence` 从 1 开始，默认第一次。下列三行各自是一份独立的请求文件内容。
+
+```jsonl
+{"video":"rain.mp4","seconds":83}
+{"video":"rain.mp4","script":"main","node":"rain","occurrence":1}
+{"video":"rain.mp4","frame":2490,"text":"核对停顿和下一句的衔接"}
+```
 
 ### 纯舞台图与关键帧对照
 
@@ -163,4 +177,4 @@ Windows 正式 exe 内置专用于原生导出的精简 FFmpeg，保留 H.264、
 
 可选 `developer_mode=true` 必须同时设置 `include_official_events=true`。它为本次隔离事件测试授权游戏内的开发者跳转入口；进入养成后按默认 F8，勾选开发测试，可改日期或从原版章节开头开始。`developer_mode` 不写回作者工程，也不重建更早的历史或改变事件的条件、概率、优先级。此功能的实时请求使用 `format=3`，并要求完整的跟踪事件字段；旧 Host 会明确拒绝它，常规事件请求仍保持 `format=2`。离线 `prepare-event-playtest` 只准备包，不表示已经授权运行中的游戏。
 
-1.6.0 顶层 `lom-editor --help`／`--version` 直接输出文字，不准备组件、不打开窗口。查询不支持该顶层入口的旧版时使用 `lom-editor --cli --version`，避免误开窗口。版本变化以对应 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.11) 为准，仓库不保留版本 notes。
+1.6.0 顶层 `lom-editor --help`／`--version` 直接输出文字，不准备组件、不打开窗口。查询不支持该顶层入口的旧版时使用 `lom-editor --cli --version`，避免误开窗口。版本变化以对应 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0) 为准，仓库不保留版本 notes。

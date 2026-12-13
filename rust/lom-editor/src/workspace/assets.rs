@@ -22,6 +22,7 @@ impl App {
 
     pub(super) fn assets(&mut self, ui: &mut egui::Ui) {
         ui.strong(tr("作品素材"));
+        self.inventory_ui(ui);
         ui.add_space(4.0);
         if ui.button(tr("导入素材…")).clicked() && self.apply_pending_drafts() {
             self.image_import_target = None;

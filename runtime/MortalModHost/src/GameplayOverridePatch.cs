@@ -700,7 +700,7 @@ namespace MortalModHost
                 {
                     RendererLayout[] layout = CaptureRendererLayout(controller);
                     Apply(controller, raw);
-                    RestoreRendererLayout(controller, layout);
+                    RestoreRendererLayout(controller, layout, true);
                 }
                 catch (Exception ex)
                 {
@@ -860,7 +860,7 @@ namespace MortalModHost
         }
 
         private static void RestoreRendererLayout(
-            CombatEnemyController controller, RendererLayout[] layouts)
+            CombatEnemyController controller, RendererLayout[] layouts, bool custom = false)
         {
             if (layouts == null) return;
             var valid = new bool[layouts.Length];
@@ -871,7 +871,13 @@ namespace MortalModHost
                 ? layouts[sharedIndex].TargetBounds : default(Bounds);
             bool useShared = sharedIndex >= 0
                 && shared.size.x > 0.001f && shared.size.y > 0.001f;
-            Transform idleTransform = null;
+            // Measure each image in world space. Attack/Hurt can have different
+            // pixel sizes and Charge even has a different parent transform.
+            float width = custom ? CombatLayout.Factor("enemy_width") : 1f;
+            float height = custom ? CombatLayout.Factor("enemy_height") : 1f;
+            float imageScale = custom ? CombatLayout.Factor("enemy_scale") : 1f;
+            float dx = custom ? CombatLayout.Offset("enemy_x") : 0f;
+            float dy = custom ? CombatLayout.Offset("enemy_y") : 0f;
             for (int i = 0; i < layouts.Length; i++)
             {
                 RendererLayout layout = layouts[i];
@@ -882,27 +888,15 @@ namespace MortalModHost
                 Bounds current = renderer.bounds;
                 if (current.size.x <= 0.001f || current.size.y <= 0.001f) continue;
                 float scale = CombatSpriteLayoutPolicy.FitScale(
-                    target.size.x, target.size.y, current.size.x, current.size.y);
+                    target.size.x * width, target.size.y * height, current.size.x, current.size.y) * imageScale;
                 if (scale <= 0f) continue;
                 renderer.transform.localScale *= scale;
                 current = renderer.bounds;
                 Vector3 offset = new Vector3(
-                    CombatSpriteLayoutPolicy.AlignCenterX(target.center.x, current.center.x),
-                    CombatSpriteLayoutPolicy.AlignCenterY(target.center.y, current.center.y),
+                    CombatSpriteLayoutPolicy.AlignCenterX(target.center.x + dx * target.size.x, current.center.x),
+                    CombatSpriteLayoutPolicy.AlignCenterY(target.center.y + dy * target.size.y, current.center.y),
                     0f);
                 renderer.transform.position += offset;
-                if (idleTransform == null) idleTransform = renderer.transform;
-            }
-            if (idleTransform != null)
-            {
-                for (int i = 0; i < layouts.Length; i++)
-                {
-                    SpriteRenderer renderer = layouts[i] != null ? layouts[i].Renderer : null;
-                    if (renderer == null || renderer.transform == idleTransform) continue;
-                    renderer.transform.localPosition = idleTransform.localPosition;
-                    renderer.transform.localRotation = idleTransform.localRotation;
-                    renderer.transform.localScale = idleTransform.localScale;
-                }
             }
             PinSpriteTransforms(controller, layouts);
         }
@@ -998,7 +992,7 @@ namespace MortalModHost
             texture.wrapMode = TextureWrapMode.Clamp;
             texture.filterMode = FilterMode.Bilinear;
             Sprite sprite = Sprite.Create(texture,
-                new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0f), 100f);
+                new Rect(0f, 0f, texture.width, texture.height), new Vector2(0.5f, 0f), 100f, 0, SpriteMeshType.FullRect);
             Textures.Add(texture);
             Sprites.Add(sprite);
             return sprite;

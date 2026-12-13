@@ -10,6 +10,10 @@ namespace MortalModHost
         internal double ChoiceHold, MaxSeconds;
         internal string Encoder, Speed;
         internal string EntryStory, EntryNode, EndNode;
+        // A new worker replays the original entry without submitting prefix
+        // pictures. The old suffix is eligible only at the exact captured duration.
+        internal int SkipVisits, ReturnVisit, ReturnLength;
+        internal string ReturnLocation;
         internal readonly Dictionary<string, int> Choices = new Dictionary<string, int>(StringComparer.Ordinal);
         internal readonly HashSet<string> Terminals = new HashSet<string>(StringComparer.Ordinal);
         internal readonly HashSet<string> Cards = new HashSet<string>(StringComparer.Ordinal);
@@ -46,6 +50,23 @@ namespace MortalModHost
                 throw new FormatException("找不到视频编码器");
             if (result.EntryStory != preview.ScriptId || result.EntryNode != preview.NodeId)
                 throw new FormatException("视频任务与试玩入口不匹配");
+            if (root.ContainsKey("retake"))
+            {
+                var cut = root["retake"] as Dictionary<string, object>;
+                if (cut == null) throw new FormatException("重录位置无效");
+                result.SkipVisits = Integer(cut, "start");
+                if (result.SkipVisits < 0 || result.SkipVisits >= 200000)
+                    throw new FormatException("重录起点超出范围");
+                if (cut.ContainsKey("return_visit"))
+                {
+                    result.ReturnVisit = Integer(cut, "return_visit");
+                    result.ReturnLength = Integer(cut, "return_frames");
+                    result.ReturnLocation = Text(cut, "return_location");
+                    if (result.ReturnVisit <= result.SkipVisits || result.ReturnVisit >= 200000
+                        || result.ReturnLength <= 0 || result.ReturnLength >= result.Fps * result.MaxSeconds)
+                        throw new FormatException("重录终点超出范围");
+                }
+            }
             object choices;
             var routes = root.TryGetValue("choices", out choices) ? choices as Dictionary<string, object> : null;
             if (routes == null) throw new FormatException("视频预设选项无效");

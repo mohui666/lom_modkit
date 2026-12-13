@@ -10,6 +10,10 @@ use std::{
 
 #[path = "preview/assets.rs"]
 mod assets;
+#[path = "preview/combat.rs"]
+mod combat;
+#[path = "preview/dialogue.rs"]
+pub(crate) mod dialogue;
 use assets::AssetSource;
 #[path = "preview_effects.rs"]
 pub(crate) mod effects;
@@ -341,7 +345,7 @@ fn highlight_editing_character(
         actor["dimmed"] = json!(false);
     }
 }
-fn initial_state(story: &Value) -> Value {
+pub(crate) fn initial_state(story: &Value) -> Value {
     let mut state = json!({"actors":{},"dimming":{},"overlays":{},"official_pictures":{},"background":null,"view":null,"custom_cg":null,"dialog":null,"choice":null,"blackout":{"amount":0.0,"dir":"lr"},"reached":false,"steps":0});
     state["hidden_actors"] = json!({});
     state["dimming_modes"] = json!({});
@@ -380,7 +384,37 @@ fn simulate_until(story: &Value, target: &str, include_target: bool) -> Value {
     state
 }
 pub fn build_playtest_prelude(story: &Value, target: &str) -> Vec<Value> {
-    let mut state = simulate_until(story, target, false);
+    let state = simulate_until(story, target, false);
+    stage_steps(story, state, target)
+}
+
+/// Simulate the approach from the original chapter entry to the first recorded
+/// step. After that, the actual test route wins over any shorter path to a merge.
+pub(crate) fn replay_prelude(
+    story: &Value,
+    first: &str,
+    prior: &[String],
+) -> anyhow::Result<Vec<Value>> {
+    let Some(start) = prior.first() else {
+        return Ok(build_playtest_prelude(story, first));
+    };
+    let mut state = simulate_until(story, start, false);
+    let nodes: BTreeMap<_, _> = story["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|n| (text(n, "id"), n))
+        .collect();
+    for id in prior {
+        let node = nodes
+            .get(id.as_str())
+            .ok_or_else(|| anyhow::anyhow!("重试路线中的步骤 {id} 已被删除，请重新试玩"))?;
+        apply(&mut state, node);
+    }
+    Ok(stage_steps(story, state, first))
+}
+
+pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<Value> {
     restore_narration_highlight(&mut state);
     let mut nodes = Vec::new();
     nodes.extend(
@@ -469,7 +503,7 @@ pub fn build_playtest_prelude(story: &Value, target: &str) -> Vec<Value> {
             nodes.push(json!({"type":"move","character":id,"from":holder,"to":actor["position"],"duration":0}));
         }
         if actor["layout_active"] == true {
-            nodes.push(json!({"type":"offset","character":id,"x":number(actor,"offset_x",0.0),"y":number(actor,"offset_y",0.0),"absolute":true,"scale":number(actor,"layout_scale",100.0),"duration":0}));
+            nodes.push(json!({"type":"offset","character":id,"x":number(actor,"offset_x",0.0),"y":number(actor,"offset_y",0.0),"absolute":true,"scale":actor.get("layout_scale").cloned().unwrap_or(json!(100)),"duration":0}));
             if number(actor, "rotation", 0.0) != 0.0 {
                 nodes.push(
                     json!({"type":"rotate","character":id,"angle":actor["rotation"],"duration":0}),
@@ -600,7 +634,23 @@ fn apply_narration_highlight(state: &mut Value, node: &Value) -> bool {
     true
 }
 
-fn apply(s: &mut Value, n: &Value) {
+fn cue_portrait(state: &mut Value, cue: &Value) {
+    let id = text(cue, "character");
+    if state["actors"].get(id).is_some() {
+        state["actors"][id]["portrait"] = cue["portrait"].clone();
+    }
+}
+pub(crate) fn apply(s: &mut Value, n: &Value) {
+    apply_base(s, n);
+    if n["type"] == "say" && n.get("cues").is_some() {
+        for cue in lom_core::cues::ordered(n) {
+            if cue["type"] == "portrait" {
+                cue_portrait(s, cue);
+            }
+        }
+    }
+}
+fn apply_base(s: &mut Value, n: &Value) {
     begin_step(s);
     let kind = text(n, "type");
     let cid = if kind == "say" && n["mode"] == "offscreen" {
@@ -1062,7 +1112,7 @@ fn dialogue_preview_speed(node: &Value) -> Option<f64> {
         .as_i64()
         .filter(|&speed| (1..=200).contains(&speed))
         .map(|speed| speed as f64)
-        .or_else(|| (node["auto_continue"] == true).then_some(60.0))
+        .or_else(|| (node["auto_continue"] == true || node.get("cues").is_some()).then_some(60.0))
 }
 
 pub fn playback_duration(node: &Value) -> f64 {
@@ -1075,8 +1125,11 @@ pub fn playback_duration(node: &Value) -> f64 {
     } else {
         match text(node, "type") {
             "say" => {
-                let reveal = dialogue_preview_speed(node)
-                    .map_or(0.0, |speed| text(node, "text").chars().count() as f64 / speed);
+                let reveal = if node.get("cues").is_some(){
+                    dialogue::reveal_time(node)
+                }else{
+                    dialogue_preview_speed(node).map_or(0.0, |speed| text(node, "text").chars().count() as f64 / speed)
+                };
                 let wait_seconds = number(node, "auto_wait_seconds", 0.0);
                 if wait_seconds > 0.0 {
                     reveal + wait_seconds
@@ -1159,6 +1212,23 @@ fn animate_frame(state: &mut Value, before: &Value, node: &Value, elapsed: f64, 
     } else {
         before
     };
+    if node["type"] == "say" && node.get("cues").is_some() {
+        let mut initial = before.clone();
+        apply_base(&mut initial, node);
+        state["actors"] = initial["actors"].clone();
+        for (t, cue) in dialogue::timeline(node) {
+            if elapsed < t {
+                break;
+            }
+            if cue["type"] == "portrait" {
+                cue_portrait(state, cue);
+            }
+            if cue["type"] == "shock" {
+                animate_action(state, &initial, node, cue, elapsed - t, positions);
+            }
+        }
+        return;
+    }
     let actions = lom_core::parallel::actions(node);
     if node["type"] == "parallel"
         && actions
@@ -1473,7 +1543,7 @@ fn preview_character_title(project: &Project, state: &Value, id: &str) -> String
     String::new()
 }
 
-fn character_display_name(project: &Project, id: &str) -> String {
+pub(crate) fn character_display_name(project: &Project, id: &str) -> String {
     if let Some(content_id) = id.strip_prefix("user:") {
         for (path, bytes) in &project.assets {
             if !path.ends_with("/content.json") {
@@ -1566,6 +1636,7 @@ fn editable_mood<'a>(node: &'a Value, character: &str) -> Option<(Option<usize>,
 pub struct Preview {
     pub(crate) resolution: [u32; 2],
     pub(crate) stage_only: bool,
+    pub(crate) drop_rect: Option<Rect>,
     pub(crate) missing_images: std::collections::BTreeSet<String>,
     pub(crate) stage_snapshot: Value,
     pub(crate) stage_time: Option<f64>,
@@ -1594,6 +1665,7 @@ pub struct Preview {
     layout_command: Option<LayoutCommand>,
     layout_clipboard: Option<LayoutClipboard>,
     layout_snap: bool,
+    layout_locks: Vec<(String, LayoutTarget)>,
     effect_clock: effects::Clock,
     effect_library: Option<std::sync::Arc<effects::Library>>,
     effect_library_error: Option<String>,
@@ -1660,6 +1732,7 @@ impl Preview {
         Self {
             resolution: resolution::DEFAULT,
             stage_only: false,
+            drop_rect: None,
             missing_images: Default::default(),
             stage_snapshot: Value::Null,
             stage_time: None,
@@ -1688,6 +1761,7 @@ impl Preview {
             layout_command: None,
             layout_clipboard: None,
             layout_snap: true,
+            layout_locks: Vec::new(),
             effect_clock: effects::Clock::default(),
             effect_library,
             effect_library_error,
@@ -1727,6 +1801,18 @@ impl Preview {
 
     /// The caller must change the revision whenever the selected story changes,
     /// including chapter switches, undo and project loading.
+    pub(crate) fn update_line(&mut self, index: usize, node: &Value, revision: u64) {
+        if self.simulation_cache.update_line(index, node, revision) {
+            self.simulation = None;
+        }
+    }
+
+    pub(crate) fn prefer_incoming(&mut self, story: &Value, revision: u64, from: &str, to: &str) {
+        let fresh = self.simulation_cache.synchronize(story, Some(revision));
+        if self.simulation_cache.prefer_incoming(from, to) || fresh {
+            self.simulation = None;
+        }
+    }
     pub fn state_versioned(&mut self, story: &Value, target: &str, revision: u64) -> &Value {
         self.state_with_revision(story, target, Some(revision))
     }
@@ -2067,6 +2153,64 @@ impl Preview {
             AssetSource::Library(canon),
             Arc::new(meta),
         ))
+    }
+    pub(crate) fn thumbnail(
+        &mut self,
+        ctx: &egui::Context,
+        p: &Project,
+        name: &str,
+        face: Option<&str>,
+    ) -> Option<(TextureHandle, Rect)> {
+        let (path, source, _) = self.asset(p, name, face.is_some(), face.unwrap_or(""))?;
+        let key = match &source {
+            AssetSource::Project(a) => format!(
+                "project:thumb:{}:{path}:{}",
+                self.asset_revision,
+                a.revision()
+            ),
+            AssetSource::Library(f) => {
+                let meta = std::fs::metadata(f).ok()?;
+                format!(
+                    "library:thumb:{}:{}:{path}:{}:{:?}",
+                    self.library_revision,
+                    self.library.display(),
+                    meta.len(),
+                    meta.modified().ok()?
+                )
+            }
+        };
+        self.tick += 1;
+        if let Some(entry) = self.cache.get_mut(&key) {
+            entry.touched = self.tick;
+            return Some((
+                entry.texture.clone(),
+                if face.is_some() { entry.opaque } else { uv() },
+            ));
+        }
+        let pixels = self.load_image(
+            ctx,
+            &key,
+            source,
+            path,
+            if face.is_some() { 320 } else { 560 },
+        )?;
+        let bytes = pixels.image.pixels.len() * 4;
+        self.trim_texture_cache(bytes);
+        let texture = ctx.load_texture(&key, pixels.image, egui::TextureOptions::LINEAR);
+        let visible = if face.is_some() { pixels.opaque } else { uv() };
+        self.cache.insert(
+            key,
+            Cached {
+                texture: texture.clone(),
+                gif: None,
+                filter_image: None,
+                opaque: pixels.opaque,
+                source_size: pixels.source_size,
+                bytes,
+                touched: self.tick,
+            },
+        );
+        Some((texture, visible))
     }
     fn texture(
         &mut self,
@@ -2492,6 +2636,11 @@ impl Preview {
         {
             ui.small(crate::i18n::key("editor.preview.camera_approximation"));
         }
+        let resolved = crate::workspace::address::resolve(&ctx, p, text(story, "id"), node);
+        let node = resolved.as_ref().unwrap_or(node);
+        if resolved.is_some() && state["dialog"].is_object() {
+            state["dialog"] = node.clone();
+        }
         if let Some(elapsed) = elapsed.filter(|_| !self.layout_mode) {
             animate_frame(
                 &mut state,
@@ -2721,6 +2870,22 @@ impl Preview {
                 }
             }
         }
+        if node["type"] == "combat"
+            && (node["character"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("user:"))
+                || [
+                    "background_width",
+                    "background_height",
+                    "background_x",
+                    "background_y",
+                ]
+                .iter()
+                .any(|k| node.get(*k).is_some()))
+        {
+            self.show_combat(ui, p, node);
+            return None;
+        }
         self.mood_clocks
             .retain(|cid, _| state["actors"][cid].is_object());
         if !self.stage_only && state["raw_preview"].is_object() {
@@ -2739,6 +2904,7 @@ impl Preview {
                 .rect_filled(outer, 8.0, Color32::from_black_alpha(4));
         }
         let rect = viewport::fit(outer, self.resolution);
+        self.drop_rect = Some(rect);
         let previous_clip = ui.clip_rect();
         ui.set_clip_rect(previous_clip.intersect(rect));
         let painter = ui.painter().with_clip_rect(rect);
@@ -3440,20 +3606,17 @@ impl Preview {
             });
         }
         if let Some(dialog) = state["dialog"].as_object() {
-            let txt = dialog.get("text").and_then(Value::as_str).unwrap_or("");
             let mode = dialog
                 .get("mode")
                 .and_then(Value::as_str)
                 .unwrap_or("character");
-            let dr = if mode == "center" {
-                rect.shrink2(Vec2::new(rect.width() * 0.08, rect.height() * 0.25))
-            } else {
-                Rect::from_min_max(
-                    Pos2::new(rect.left() + 12.0, rect.bottom() - rect.height() * 0.28),
-                    Pos2::new(rect.right() - 12.0, rect.bottom() - 9.0),
-                )
+            let metrics = dialogue::Layout::new(&state["dialog"],self.resolution);
+            let unit=(rect.width()/1920.).min(rect.height()/1080.);
+            let dr = if mode == "center" {rect} else {
+                Rect::from_min_max(Pos2::new(rect.left(),rect.bottom()-250.*unit),rect.right_bottom())
             };
-            painter.rect_filled(dr, 5.0, Color32::from_black_alpha(195));
+            painter.rect_filled(dr, 0., Color32::from_black_alpha(195));
+            let speaker = Pos2::new(rect.center().x-410.*unit,dr.top()+21.*unit);
             let character = dialog
                 .get("character")
                 .and_then(Value::as_str)
@@ -3463,17 +3626,17 @@ impl Preview {
                     let title = preview_character_title(p, &state, character);
                     if !title.is_empty() {
                         painter.text(
-                            dr.left_top() + Vec2::new(12.0, -8.0),
-                            egui::Align2::LEFT_BOTTOM,
+                            speaker - Vec2::new(0.,3.*unit),
+                            egui::Align2::RIGHT_BOTTOM,
                             title,
-                            FontId::proportional(11.0),
+                            FontId::proportional((37.*unit).max(1.)),
                             Color32::from_rgb(246, 241, 221),
                         );
                     }
                 }
                 painter.text(
-                    dr.left_top() + Vec2::new(12.0, 9.0),
-                    egui::Align2::LEFT_TOP,
+                    speaker,
+                    egui::Align2::RIGHT_TOP,
                     if mode == "offscreen" {
                         dialog
                             .get("speaker_name")
@@ -3488,78 +3651,13 @@ impl Preview {
                             .map(str::to_owned)
                             .unwrap_or_else(|| character_display_name(p, character))
                     },
-                    FontId::proportional(13.0),
+                    FontId::proportional((54.*unit).max(1.)),
                     Color32::from_rgb(221, 168, 110),
                 );
             }
-            let font_size = dialog
-                .get("font_size")
-                .and_then(Value::as_i64)
-                .unwrap_or(match dialog.get("font_size").and_then(Value::as_str) {
-                    Some("small") => 24,
-                    Some("large") => 60,
-                    _ => 0,
-                });
-            // Explicit sizes share one scale across all dialogue modes. Only
-            // default 0 resolves to the live dialog's own default (28 or 45).
-            let resolved_size = if font_size > 0 {
-                font_size as f32
-            } else if mode == "center" {
-                45.0
-            } else {
-                28.0
-            };
-            let font_scale = resolved_size / 28.0;
-            let centered = mode == "center"
-                && dialog.get("text_align").and_then(Value::as_str) != Some("left");
-            let left_margin = if matches!(mode, "narrative" | "center")
-                && dialog.get("text_align").and_then(Value::as_str) == Some("left")
-            {
-                dr.width() * 0.05
-            } else {
-                12.0
-            };
-            let mut job = egui::text::LayoutJob::simple(
-                txt.to_owned(),
-                FontId::proportional((rect.width() / 38.0).clamp(12.0, 19.0) * font_scale),
-                Color32::from_rgb(246, 241, 221),
-                dr.width() - left_margin * 2.0,
-            );
-            if let (Some(elapsed), Some(speed)) = (elapsed, dialogue_preview_speed(node)) {
-                let revealed =
-                    ((elapsed * speed) as usize).saturating_add(usize::from(node["auto_continue"] == true));
-                if let Some((byte, _)) = txt.char_indices().nth(revealed) {
-                    // Reserve the full line's width so a word doesn't shift as it appears.
-                    let mut hidden = job.sections[0].clone();
-                    hidden.byte_range.start = byte;
-                    hidden.format.color = Color32::TRANSPARENT;
-                    job.sections[0].byte_range.end = byte;
-                    job.sections.push(hidden);
-                }
-            }
-            job.halign = if centered {
-                egui::Align::Center
-            } else {
-                egui::Align::Min
-            };
-            let galley = painter.layout_job(job);
-            painter.galley(
-                dr.left_top()
-                    + Vec2::new(
-                        if centered {
-                            dr.width() / 2.0
-                        } else {
-                            left_margin
-                        },
-                        if mode == "character" || mode == "think" || mode == "offscreen" {
-                            30.0
-                        } else {
-                            12.0
-                        },
-                    ),
-                galley,
-                Color32::WHITE,
-            );
+            let reveal = elapsed.zip(dialogue_preview_speed(node)).map(|(t,speed)|
+                ((dialogue::typing_time(node,t)*speed) as usize).saturating_add(usize::from(node["auto_continue"] == true && node.get("cues").is_none())));
+            metrics.paint(&painter,rect,self.resolution,reveal);
         }
         if let Some(card) = card_data(p, node) {
             if card.kind == "ending" {
@@ -4457,8 +4555,9 @@ pub fn graph(
     story: &Value,
     selected: usize,
     revision: u64,
+    coverage: Option<&crate::playtest::Coverage>,
 ) -> Option<usize> {
-    flow_graph::show(ui, project, story, selected, revision)
+    flow_graph::show(ui, project, story, selected, revision, coverage)
 }
 #[cfg(test)]
 mod tests {

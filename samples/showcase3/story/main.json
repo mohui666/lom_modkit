@@ -98,6 +98,9 @@
     {
       "id": "show1",
       "type": "show",
+      "_editor": {
+        "note": "站位坐标指舞台 Transform 锚点，不是原图可见脚底。体型与落地位置需结合原画布、透明边界及实际画面确认；可用 SDK 的 render-preview / asset-query 辅助检查。"
+      },
       "character": "player",
       "position": "L1",
       "initial_x": -42,
@@ -107,9 +110,9 @@
       "fadeDuration": 0,
       "moveDuration": 0,
       "appearance": "beautified",
+      "scale": 115,
       "wait_for_completion": true,
-      "wait_after": 0.2,
-      "scale": 115
+      "wait_after": 0.2
     },
     {
       "action": "set",
@@ -202,6 +205,43 @@
       "mode": "character",
       "voice": "user:showcase.lin_greeting",
       "mood_icon": "laugh1"
+    },
+    {
+      "id": "lin_lover",
+      "type": "stat_set",
+      "key": "lover",
+      "value": 9,
+      "show_message": false,
+      "_editor": {"note": "素材林灯的心系编号为 9。打开状态中的属性页，悬停赵活查看头像和姓名。第二章会切换回原版人物。"}
+    },
+    {
+      "id": "courier_choice",
+      "type": "choice",
+      "options": [
+        {"text": "替林灯送信", "goto": "courier_reply", "remember": "echo_showcase_letter"},
+        {"text": "请驿卒转交", "goto": "courier_reply"}
+      ],
+      "dialog": "Options"
+    },
+    {
+      "id": "courier_reply",
+      "type": "say",
+      "character": "user:showcase.lin_deng",
+      "portrait": "normal",
+      "text": "【当前称呼】，听，驿站的铃响了。",
+      "address": {
+        "name": "林灯称呼来客",
+        "character": "user:showcase.lin_deng",
+        "fallback": "客官",
+        "rules": [
+          {"text": "恩公", "min": 20, "choice": "echo_showcase_letter"},
+          {"text": "老朋友", "min": 40}
+        ]
+      },
+      "cues": [
+        {"type": "pause", "at": 7, "word": "听", "duration": 0.3},
+        {"type": "sound", "at": 12, "word": "铃", "name": "user:showcase.lantern_chime"}
+      ]
     },
     {
       "id": "say2_reply",
@@ -910,6 +950,14 @@
       "fade_out": 0.8
     },
     {
+      "id": "march_to_pass",
+      "type": "cg",
+      "action": "show",
+      "kind": "march",
+      "key": "Home",
+      "key2": "A1"
+    },
+    {
       "id": "cg1",
       "type": "cg",
       "action": "show",
@@ -1028,6 +1076,11 @@
       "type": "dice",
       "max": 99,
       "header": "灯影下的命运检定",
+      "modifiers": [
+        {"source": "stat", "key": "mental", "op": ">=", "threshold": 0, "name": "心相", "value": 5},
+        {"source": "talent", "key": "1010", "op": ">=", "threshold": 1, "name": "金钟罩", "value": 2},
+        {"source": "affinity", "key": "user:showcase.lin_deng", "op": "<", "threshold": 50, "name": "交情尚浅", "value": -3}
+      ],
       "bonus": 5,
       "bands": [
         {

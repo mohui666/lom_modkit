@@ -147,6 +147,23 @@ impl LayoutDrag {
 }
 
 impl Preview {
+    fn layer_locked(&self, target: &LayoutTarget) -> bool {
+        self.layout_locks
+            .iter()
+            .any(|(chapter, t)| chapter == &self.layout_context.0 && t == target)
+    }
+    fn set_layer_locked(&mut self, target: LayoutTarget, locked: bool) {
+        self.layout_locks
+            .retain(|(chapter, t)| chapter != &self.layout_context.0 || t != &target);
+        if locked {
+            self.layout_locks
+                .push((self.layout_context.0.clone(), target));
+            self.layout_drag = None;
+            self.layout_edit = None;
+            self.layout_command = None;
+        }
+    }
+
     pub(super) fn layout_controls(&mut self, ui: &mut egui::Ui, project: &Project, state: &Value) {
         let mut choices = Vec::new();
         for cid in state["actors"]
@@ -240,10 +257,15 @@ impl Preview {
                             if !crate::forms::resource_matches("", label, query) {
                                 continue;
                             }
+                            let line = if self.layer_locked(target) {
+                                format!("{} · {}", crate::i18n::key("layers.locked"), label)
+                            } else {
+                                label.clone()
+                            };
                             let response = ui.selectable_value(
                                 &mut self.layout_selected,
                                 Some(target.clone()),
-                                label,
+                                line,
                             );
                             if response.clicked() {
                                 ui.close();
@@ -253,8 +275,24 @@ impl Preview {
                             }
                         }
                     });
+                let locked = self
+                    .layout_selected
+                    .as_ref()
+                    .is_some_and(|t| self.layer_locked(t));
+                if let Some(t) = self.layout_selected.clone() {
+                    let mut lock = locked;
+                    if ui
+                        .checkbox(&mut lock, crate::i18n::key("layers.lock"))
+                        .on_hover_text(crate::i18n::key("layers.lock_hint"))
+                        .changed()
+                    {
+                        self.set_layer_locked(t, lock);
+                    }
+                }
                 let reset = ui.add_enabled(
-                    self.layout_selected.is_some(),
+                    self.layout_selected
+                        .as_ref()
+                        .is_some_and(|t| !self.layer_locked(t)),
                     egui::Button::new(crate::i18n::tr(
                         if matches!(self.layout_selected, Some(LayoutTarget::Effect { .. })) {
                             "位置归中"
@@ -297,7 +335,9 @@ impl Preview {
             if !movable_book_picture
                 && (pictures["picture"].is_object() || pictures["event"].is_object())
             {
-                ui.small(crate::i18n::key("editor.preview.book_picture_adjustment_hint"));
+                ui.small(crate::i18n::key(
+                    "editor.preview.book_picture_adjustment_hint",
+                ));
             }
             if choices.is_empty() {
                 ui.small(crate::i18n::key("editor.preview.no_adjustment_targets"));
@@ -408,19 +448,18 @@ impl Preview {
             .iter()
             .find(|object| Some(&object.target) == self.layout_selected.as_ref());
         let mut handles = Vec::new();
-        if let Some(object) = selected {
+        if let Some(object) = selected.filter(|o| !self.layer_locked(&o.target)) {
             let corners = object.corners();
             painter.add(egui::Shape::closed_line(
                 corners.to_vec(),
                 Stroke::new(1.5_f32, Color32::from_rgb(25, 130, 220)),
             ));
-            for (index, corner) in corners
-                .iter()
-                .enumerate()
-                .filter(|_| {
-                    !matches!(object.target, LayoutTarget::Mood(_) | LayoutTarget::EventPicture)
-                })
-            {
+            for (index, corner) in corners.iter().enumerate().filter(|_| {
+                !matches!(
+                    object.target,
+                    LayoutTarget::Mood(_) | LayoutTarget::EventPicture
+                )
+            }) {
                 if !corner.is_finite() {
                     continue;
                 }
@@ -464,6 +503,9 @@ impl Preview {
             }
         }
         for (index, object) in objects.iter().enumerate() {
+            if self.layer_locked(&object.target) {
+                continue;
+            }
             let response = ui
                 .interact(
                     object.bounds.intersect(stage),
@@ -505,7 +547,10 @@ impl Preview {
             let object = if resize.is_some() {
                 selected
             } else {
-                objects.iter().rev().find(|object| object.contains(origin))
+                objects
+                    .iter()
+                    .rev()
+                    .find(|object| !self.layer_locked(&object.target) && object.contains(origin))
             };
             if let Some(object) = object {
                 stage_response.request_focus();
@@ -531,7 +576,7 @@ impl Preview {
                 && drag.resize_anchor.is_none()
                 && point.distance(drag.origin) > 0.5
             {
-                alignment::snap(drag, stage, &painter);
+                alignment::snap(drag, stage, objects, &painter);
             }
             let released = ui.input(|input| {
                 input.events.iter().any(|event| {

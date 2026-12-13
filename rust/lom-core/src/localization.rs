@@ -61,6 +61,15 @@ pub fn iter_localizable_texts(story: &Value) -> BTreeMap<String, String> {
         for field in fields {
             add(&mut out, format!("{id}.{field}"), &node[*field]);
         }
+        if kind=="say"{
+            for (i, row) in node["cues"].as_array().into_iter().flatten().enumerate() {
+                add(&mut out, format!("{id}.cues.{i}.word"), &row["word"]);
+            }
+            add(&mut out,format!("{id}.address.fallback"),&node["address"]["fallback"]);
+            for (i,row) in node["address"]["rules"].as_array().into_iter().flatten().enumerate(){
+                add(&mut out,format!("{id}.address.rules.{i}.text"),&row["text"]);
+            }
+        }
         if kind == "choice" {
             for (i, option) in node["options"].as_array().into_iter().flatten().enumerate() {
                 add(&mut out, format!("{id}.options.{i}.text"), &option["text"]);
@@ -72,6 +81,11 @@ pub fn iter_localizable_texts(story: &Value) -> BTreeMap<String, String> {
             }
         }
         if kind == "dice" {
+            for (i, row) in node["modifiers"].as_array().into_iter().flatten().enumerate() {
+                for field in ["name", "status"] {
+                    add(&mut out, format!("{id}.modifiers.{i}.{field}"), &row[field]);
+                }
+            }
             if let Some(bands) = node["bands"].as_array() {
                 for (i, band) in bands.iter().enumerate() {
                     add(&mut out, format!("{id}.bands.{i}.text"), &band["text"]);
@@ -201,6 +215,14 @@ pub fn apply_story_locale(story: &Value, locale: &str) -> Result<Value> {
             .ok_or_else(|| anyhow::anyhow!("翻译路径不存在: {path}"))?;
         }
         *target = Value::String(value);
+    }
+    if let Some(nodes) = out["nodes"].as_array_mut() {
+        let source = story["nodes"].as_array().into_iter().flatten();
+        for (original, line) in source.zip(nodes) {
+            if line["type"] == "say" && line["cues"].is_array() {
+                crate::cues::align_translation(original, line, locale)?;
+            }
+        }
     }
     if let Some(obj) = out.as_object_mut() {
         obj.remove("localization");

@@ -28,7 +28,58 @@ fn store_pages(metadata: &mut Value, pages: Vec<Value>, had_pages: bool) {
     }
 }
 
+fn lover_binding(ui: &mut egui::Ui, metadata: &mut Value, catalog: &Catalog) {
+    use lom_core::character_profile::LOVER_IDS;
+    let values = catalog.data["lover_values"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let taken = |n: i64| {
+        values.iter().any(|row| {
+            row["character"].is_string()
+                && row["character"] != metadata["id"]
+                && row["id"].as_str().and_then(|v| v.parse::<i64>().ok()) == Some(n)
+        })
+    };
+    let mut enabled = metadata.get("lover_id").is_some();
+    let mut number = metadata["lover_id"].as_i64().unwrap_or_else(|| {
+        LOVER_IDS
+            .into_iter()
+            .find(|&v| !taken(v))
+            .unwrap_or(*LOVER_IDS.start())
+    });
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        changed |= ui
+            .checkbox(&mut enabled, i18n::key("profile.lover"))
+            .changed();
+        if enabled {
+            changed |= ui
+                .add(egui::DragValue::new(&mut number).range(LOVER_IDS))
+                .changed();
+        }
+    });
+    if enabled {
+        ui.small(i18n::key("profile.lover_help"));
+        if taken(number) {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                i18n::key("profile.lover_duplicate"),
+            );
+        }
+    }
+    if changed {
+        if enabled {
+            metadata["lover_id"] = json!(number);
+        } else if let Some(object) = metadata.as_object_mut() {
+            object.remove("lover_id");
+        }
+    }
+}
+
 pub fn content(ui: &mut egui::Ui, metadata: &mut Value, catalog: &Catalog) {
+    if metadata["extends"].as_str().is_none_or(str::is_empty) {
+        lover_binding(ui, metadata, catalog);
+    }
     let native_affinity = metadata["extends"]
         .as_str()
         .is_some_and(lom_core::character_profile::uses_native_affinity);

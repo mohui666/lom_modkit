@@ -1,6 +1,6 @@
 # Python API 接口参考
 
-本文对应 1.6.11 配套 SDK；完整教程见 [对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.6.11/docs/chs/ai_cli.md)，SDK 中对应本地 `README.md`，命令参数见 [CLI 参数](cli_parameters.md)。Python 3.10+，只用标准库。SDK 必须从使用中的 exe 导出，不能复用已退役的旧 Python 编辑器模块。Windows 正式发布只提供该内置组件 exe，不另发 SDK 安装包。
+本文对应 1.7.0 配套 SDK；完整教程见 [对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/ai_cli.md)，SDK 中对应本地 `README.md`，命令参数见 [CLI 参数](cli_parameters.md)。Python 3.10+，只用标准库。SDK 必须从使用中的 exe 导出，不能复用已退役的旧 Python 编辑器模块。Windows 正式发布只提供该内置组件 exe，不另发 SDK 安装包。
 
 ```powershell
 .\lom-editor.exe --cli sdk -o .\authoring --json
@@ -18,7 +18,7 @@
 | `node.to_dict()` | 返回独立 JSON 对象 |
 | `node.replace(**fields)` | 返回重新检查过的新节点 |
 | `node.action()` | 生成 Parallel 子动作，删除流程 id；不允许 goto 或不支持的动作类型 |
-| `Option(*, text, goto)` | Choice 选项对象 |
+| `Option(*, text, goto, remember=None)` | 选项对象。可给需要记住的选项设置作品内唯一的 `echo_` 编号，例如 `echo_letter`。省略时保留旧选项格式 |
 | `Chapter(*, id, title, nodes, start=None, **metadata)` | 默认 start 为首节点 ID；检查节点 ID、重复 ID 与入口。localization、mood、_editor 等沿用章节字段 |
 
 所有顶层节点必须有 id；Parallel 子动作不填 id。Python 关键字字段用尾下划线：`Move(from_="M", to="R", character="player")`。章节 ID 允许短横线，节点 ID 只用字母、数字、下划线。不要从 UI 百分比猜存储单位，查 schema 和格式文档。
@@ -29,6 +29,14 @@ chapter = Chapter(id="main", title="开场", nodes=[
     End(id="e", next_script="chapter2"),
 ])
 ```
+
+### 选项、称呼与演出参数
+
+`Say(address=..., cues=...)` 接受称呼规则字典和触发点列表。可用 `text.index("听")` 取第一个“听”的原文位置。`Dice(modifiers=[...])` 按实际状态逐项加减，明细非空时取代旧的 `bonus`。`Cg(kind="march", action="show", key="Home", key2="A1")` 使用有方向的行军路线。
+
+`Combat(character="user:demo.lamp", win="won", lose="lost", enemy_width=125, enemy_height=115, enemy_scale=95, background_width=110, background_height=110)` 把对手放入拓宽的区域，背景宽高各放大 10%。目标步骤和人物素材须已在工程中定义。构造函数核对字段和类型，跨节点引用与数值范围由 Rust 在构建和导出时检查。
+
+完整送信示例见[对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/ai_cli.md#从一个选择写到下一句称呼)，导出 SDK 后也能在本地 `README.md` 中找到。
 
 ## 可选演出助手
 
@@ -92,13 +100,24 @@ entry 默认首章；mode=story/addon/sandbox/vanilla_patch，最后一种需要
 
 `Project.open` 的 recipe 通常依靠 source 保留资源，没有 assets 键也正常。删除章节、scenario 或资源后另存新目录。不要更换旧作品的 campaign_id。assets 可传路径映射，也可传下面的素材对象列表。
 
-预览、素材查询和试玩状态便利方法需要配套编辑器的 `--cli` 操作入口；独立 `lomc` 只提供核心命令。`operation` 仍可调用完整协议；project/game/runtime/output/library/cache_dir 路径会先转为绝对路径，其他选项按原字段传递。
+预览、素材查询和试玩状态便利方法需要配套编辑器的 `--cli` 操作入口；独立 `lomc` 只提供核心命令。`operation` 仍可调用完整协议；project/game/runtime/output/library/cache_dir/video/reuse_from 路径会先转为绝对路径，其他选项按原字段传递。
 
 `query_assets` 返回缩略图、实际画布、透明边界和有出处的锚点／裁切资料；未知半身／全身标注仍需看图，不拿舞台锚点当脚底。`render_preview(s)` 的 `rendering_performed` 表示实际绘制编辑器舞台，缺失素材单独报告，`visual_review_performed=false` 不代表人工看过。`preview`／`--smoke-preview` 的模拟状态数不能当成已生成或检查的图片数。
 
 `playtest` 用 `cli.operation("playtest", project=..., script=..., game=...)`，返回 request_id 后再按需调用一次 `playtest_status`。sent／game_started 不表示目标脚本已进入；chapter_entered／node_entered 来自实际 Host Lua／节点证据，restart_required 需退出游戏后重发。`playtest_event` 对 story_entry 默认实际播放原版前置章，沿真实调度确认所测事件 ID、event_entered 和 event_node_entered；准备章不算成功，event_not_triggered 表示已到原版目标却未进入所测事件。SDK 不自动轮询，所有状态都不代替连续画面验收。
 
 `render_video` 默认游戏自动播放速度，选项预设从0编号，未指定默认首个可用项；后台 Worker 用任务独立的 Host、临时包与存档，结束后退出。它取游戏原生合成帧和音轨，普通试玩与视频均关闭可见、隐藏水印；包身份和存档归属仍校验。CPU／GPU 与音轨生成会实际执行，SDK 方法等到成片落盘才返回，实时进度需直接读取 CLI stderr。
+
+### 指定战斗结果与回看视频
+
+`cli.operation("prepare-playtest", project="作品", script="combat_demo", node="combat1", simulate_result="lose", output="战败试玩.lommod")` 只生成隔离包。结果可选 `win`、`lose`，或已编排僵持分支时的 `draw`。省略时按正常战斗处理。
+
+```python
+visit = cli.operation("video-seek", video="雨夜.mp4", seconds=83)
+cli.operation("video-note", video="雨夜.mp4", seconds=83, text="核对停顿")
+```
+
+保留成片旁的 `.lomvideo.json`。时间单位为秒，帧号从 0 开始。同一步出现多次时可改用 `script="main", node="rain", occurrence=2` 定位第二次。调用 `cli.render_video` 时可传 `reuse_from="雨夜.mp4"` 并使用不同的输出文件名。是否能复用由录制环境、内容和实际路线决定。
 
 ## 事件与任务
 
@@ -125,13 +144,13 @@ entry 默认首章；mode=story/addon/sandbox/vanilla_patch，最后一种需要
 | `Localization` | default_locale=chs、fallback_locale=默认语言、translations=[Translation]；也接受语言到译文表的映射 |
 | `ImageAsset` | id、name、main=本地图片 |
 | `AudioAsset` | id、name、main、audio_kind=music/sound/env，可选 character |
-| `CharacterAsset` | id、name、main、portraits={表情ID:本地图片}，以及 scale/extends/portrait_layouts 等 metadata |
+| `CharacterAsset` | id、name、main、portraits={表情ID:本地图片}，可设置 scale、extends、portrait_layouts 等。独立人物可用 `lover_id=9` 绑定心系，允许 9～98 内未占用的整数，不能同时扩展原版人物 |
 | `CharacterAsset.from_folder` | id、name、folder、prefix=""，以及人物 metadata；读取当前目录中的 PNG、JPEG 和 GIF，前缀筛选后生成独立表情 |
 | `Asset` | type/id/name/main，额外 files={文件名:本地路径} 与类型字段；支持全部七种内容类型，包括 item/martial/support/skill |
 | `ChoiceStep` | node、option（0 基下标） |
 | `RouteTest` | name、story，choices=()、reaches_node=()、reaches_ending=True、flags/variables/initial_flags/initial_variables |
 
-素材对象的 `.ref` 是 user:namespace.name，供节点引用；`Project(assets=[...])` 自动生成内嵌 content.json 与资源路径映射。高级 metadata 及嵌套玩法字段沿用 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.6.2/docs/chs/user_content.md)，Rust 负责语义校验。翻译路径用 `cli.run("texts", chapter_path)` 查询；默认语言不重复放入 translations。
+素材对象的 `.ref` 是 user:namespace.name，供节点引用；`Project(assets=[...])` 自动生成内嵌 content.json 与资源路径映射。高级 metadata 及嵌套玩法字段沿用 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/user_content.md)，Rust 负责语义校验。翻译路径用 `cli.run("texts", chapter_path)` 查询；默认语言不重复放入 translations。
 
 ```python
 chapter = Chapter(..., _editor={"tests":[
@@ -158,6 +177,6 @@ except CLIError as error:
 
 构造参数问题抛 TypeError/ValueError，文件缺失抛 FileNotFoundError；Rust 命令失败抛 CLIError，含 result 和 returncode。不要捕获后仍声称成功。build 不自动执行游戏；open_editor 会开窗口，playtest/playtest_event/render_video/capture-effects 会执行明确的游戏操作。
 
-复杂可运行示例和一键重跑方法见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.6.2/docs/chs/ai_cli.md#复杂样例与重跑)，SDK 根目录也提供 `complex_story.py` 和本地 `README.md`。
+复杂可运行示例和一键重跑方法见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.0/docs/chs/ai_cli.md#复杂样例与重跑)，SDK 根目录也提供 `complex_story.py` 和本地 `README.md`。
 
 画外音使用 `Say(id="voice", mode="offscreen", text="救命！", speaker_name="？？？")`，不需要人物或立绘。临时高亮使用 `Dim(character="player", dimmed=False, mode="until_dialogue")`；解除持续亮暗使用 `Dim(character="player", dimmed=False, mode="auto")`。这些选项需要 Host 1.5.1，SDK 应由配套编辑器重新导出。

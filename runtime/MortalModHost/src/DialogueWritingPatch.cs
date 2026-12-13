@@ -29,10 +29,12 @@ namespace MortalModHost
             _waitSeconds = waitSeconds;
         }
 
-        internal static void Clear() { _target = null; }
+        internal static void Clear() { _target = null; DialogueCues.Clear(); }
 
         private static void Prefix(Writer __instance, List<TextTagToken> tokens)
         {
+            DialogueCues.Attach(__instance, tokens);
+            VideoRenderRuntime.LineStarted(__instance);
             bool continueAfterText = false;
             if (_target != null && _target.gameObject == __instance.gameObject)
             {
@@ -40,7 +42,7 @@ namespace MortalModHost
                 // Released Lua disables fade for automatic lines. Let the active panel
                 // fade once its writer is idle, including after an authored hold.
                 if (continueAfterText) _target.FadeWhenDone = true;
-                Clear();
+                _target = null;
                 if (_speed > 0)
                 {
                     // The native panel already measured the authored dialogue.

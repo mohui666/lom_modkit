@@ -34,6 +34,8 @@ $Sources = @(
     [ordered]@{
         name = "x264-$X264Commit"; archive = "x264-$X264Commit.tar.gz"
         url = "https://code.videolan.org/videolan/x264/-/archive/$X264Commit/x264-$X264Commit.tar.gz"
+        mirror = "https://codeload.github.com/mirror/x264/tar.gz/$X264Commit"
+        mirrorSha256 = "d0967a1348c85dfde363bb52610403be898171493100561efa0dd05d5fd1ae50"
     }
 )
 foreach ($RequiredTool in @(
@@ -51,7 +53,26 @@ foreach ($Source in $Sources) {
     if (Test-Path -LiteralPath (Join-Path $SourcesDirectory "$($Source.name)/configure") -PathType Leaf) { continue }
     $Archive = Join-Path $SourcesDirectory $Source.archive
     if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) {
-        Invoke-WebRequest -Uri $Source.url -OutFile $Archive
+        try { Invoke-WebRequest -Uri $Source.url -OutFile $Archive -ErrorAction Stop }
+        catch { if (-not $Source.Contains("mirror")) { throw } }
+    }
+    # VideoLAN may return a 200 HTML challenge in place of the archive.
+    if ($Source.Contains("mirror")) {
+        $IsArchive = $false
+        if (Test-Path -LiteralPath $Archive -PathType Leaf) {
+            $Reader = [IO.File]::OpenRead($Archive)
+            try { $IsArchive = $Reader.ReadByte() -eq 31 -and $Reader.ReadByte() -eq 139 }
+            finally { $Reader.Dispose() }
+        }
+        if (-not $IsArchive) {
+            $Archive = Join-Path $SourcesDirectory ("mirror-" + $Source.archive)
+            if (-not (Test-Path -LiteralPath $Archive -PathType Leaf) -or (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Source.mirrorSha256) {
+                Invoke-WebRequest -Uri $Source.mirror -OutFile $Archive -ErrorAction Stop
+            }
+            if ((Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash -ne $Source.mirrorSha256) {
+                throw "Downloaded x264 source did not match the pinned mirror archive."
+            }
+        }
     }
     & (Join-Path $env:SystemRoot "System32/tar.exe") -xf $Archive -C $SourcesDirectory
     if ($LASTEXITCODE -ne 0) { throw "Source extraction failed: $Archive" }
@@ -118,13 +139,13 @@ bash ./configure \
   --disable-ffplay --disable-ffprobe --disable-doc --disable-debug \
   --disable-pthreads --enable-w32threads \
   --enable-gpl --enable-version3 --enable-libx264 \
-  --enable-encoder=libx264,aac \
-  --enable-decoder=rawvideo,h264,pcm_f32le,pcm_s16le \
-  --enable-parser=h264 \
+  --enable-encoder=libx264,aac,rawvideo \
+  --enable-decoder=rawvideo,h264,aac,pcm_f32le,pcm_s16le \
+  --enable-parser=h264,aac \
   --enable-demuxer=rawvideo,wav,mov \
-  --enable-muxer=mp4 \
+  --enable-muxer=mp4,rawvideo \
   --enable-protocol=file,pipe \
-  --enable-filter=amix,scale,format,aresample,aformat,null,anull,trim,atrim \
+  --enable-filter=amix,scale,format,aresample,aformat,null,anull,trim,atrim,concat,setpts,asetpts,apad,afade,split,asplit \
   --extra-cflags='-O3 -ffunction-sections -fdata-sections' \
   --extra-ldflags='-static -static-libgcc -Wl,--gc-sections' \
   > "$root/logs/ffmpeg-configure.txt" 2>&1
@@ -148,10 +169,10 @@ $Manifest = [ordered]@{
         commit = "946fcce07b6dcd0331c8cc609192aeff5e1924f8"
         archive = $Sources[0].url
     }
-    x264 = [ordered]@{ commit = $X264Commit; archive = $Sources[1].url }
+    x264 = [ordered]@{ commit = $X264Commit; archive = $Sources[1].url; mirror = $Sources[1].mirror; mirror_sha256 = $Sources[1].mirrorSha256 }
     artifact_license = "GPL-3.0-or-later"; x264_license = "GPL-2.0-or-later"
     source_directory = $SourcesDirectory
-    profile = "native RGBA+PCM to libx264/AAC MP4 only; legacy detector uses external FFmpeg"
+    profile = "native H.264/AAC MP4 capture, frame review and cut assembly; legacy detector uses external FFmpeg"
     build = [ordered]@{
         entry = "scripts/build-video-encoder.ps1"; shell = $BashPath
         toolchain = $ToolchainDirectory; perl = $PerlDirectory; jobs = $Jobs

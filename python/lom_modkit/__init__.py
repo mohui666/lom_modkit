@@ -49,7 +49,7 @@ def _valid(tag, value):
         return type(value) is bool
     if tag == "list":
         return isinstance(value, list)
-    if tag == "expr":
+    if tag in ("expr", "object"):
         return isinstance(value, dict)
     if tag == "talent_level":
         return type(value) in (int, float) and value in (1, -1)
@@ -153,14 +153,21 @@ globals().update({cls.__name__: cls for cls in NODE_TYPES.values()})
 
 
 class Option:
-    def __init__(self, *, text: str, goto: str):
+    def __init__(self, *, text: str, goto: str, remember: str | None = None):
         if not isinstance(text, str) or not text:
             raise ValueError("Option.text must not be empty")
         _identifier(goto, "Option.goto")
-        self.text, self.goto = text, goto
+        if remember is not None:
+            _identifier(remember, "Option.remember", chapter=True)
+            if not remember.startswith("echo_") or len(remember) == 5:
+                raise ValueError("Option.remember needs a unique echo_ name, e.g. echo_letter")
+        self.text, self.goto, self.remember = text, goto, remember
 
     def to_dict(self):
-        return {"text": self.text, "goto": self.goto}
+        option = {"text": self.text, "goto": self.goto}
+        if self.remember is not None:
+            option["remember"] = self.remember
+        return option
 
 
 class Chapter:
@@ -287,7 +294,7 @@ class CLI:
         playtest/playtest-event/render-video/capture-effects execute game operations only when explicitly called.
         """
         request = _plain(request)
-        for key in ("project", "game", "runtime", "output", "library", "cache_dir"):
+        for key in ("project", "game", "runtime", "output", "library", "cache_dir", "video", "reuse_from"):
             if key in request:
                 request[key] = str(Path(request[key]).resolve())
         with tempfile.TemporaryDirectory(prefix="lom-operation-") as directory:

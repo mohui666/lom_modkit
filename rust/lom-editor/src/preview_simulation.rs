@@ -166,6 +166,63 @@ pub(super) struct Cache {
     last_applied_nodes: usize,
 }
 impl Cache {
+    // An explicitly followed link overrides only the destination's
+    // predecessor. Never turn a loop back-edge into a parent pointer cycle.
+    pub(super) fn prefer_incoming(&mut self, from: &str, to: &str) -> bool {
+        if self
+            .routes
+            .previous
+            .get(to)
+            .is_none_or(|e| e.node.as_deref() == Some(from))
+        {
+            return false;
+        }
+        let Some(path) = self.routes.path(from) else {
+            return false;
+        };
+        if path.iter().any(|id| id == to) {
+            return false;
+        }
+        let Some(story) = self.story.as_ref() else {
+            return false;
+        };
+        let Some(&index) = self.routes.nodes.get(from) else {
+            return false;
+        };
+        if !lom_core::analysis::successors(story, index)
+            .iter()
+            .any(|id| id == to)
+        {
+            return false;
+        }
+        let Some(edge) = self.routes.previous.get_mut(to) else {
+            return false;
+        };
+        edge.node = Some(from.into());
+        edge.depth = path.len() + 1;
+        let mut dependents = BTreeMap::<String, Vec<String>>::new();
+        for (id, edge) in &self.routes.previous {
+            if let Some(parent) = &edge.node {
+                dependents
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+        let mut todo = vec![(to.to_owned(), path.len() + 1)];
+        while let Some((id, depth)) = todo.pop() {
+            for child in dependents.remove(&id).into_iter().flatten() {
+                if let Some(e) = self.routes.previous.get_mut(&child) {
+                    e.depth = depth + 1;
+                }
+                todo.push((child, depth + 1));
+            }
+        }
+        self.checkpoints.clear();
+        self.checkpoint_bytes = 0;
+        true
+    }
+
     pub(super) fn node_path(&self, target: &str) -> Vec<Option<usize>> {
         self.routes
             .path(target)
@@ -173,6 +230,28 @@ impl Cache {
             .iter()
             .map(|id| self.routes.nodes.get(id).copied())
             .collect()
+    }
+
+    pub(super) fn update_line(&mut self, index: usize, node: &Value, revision: u64) -> bool {
+        if self.revision != Some(revision) {
+            return false;
+        }
+        let Some(story) = &mut self.story else {
+            return false;
+        };
+        let Some(previous) = story["nodes"].get_mut(index) else {
+            return false;
+        };
+        if previous["id"] != node["id"] {
+            return false;
+        }
+        *previous = node.clone();
+        if let Some(route) = self.routes.previous.get(text(node, "id")) {
+            self.checkpoints.retain(|point| point.depth < route.depth);
+            self.checkpoint_bytes = self.checkpoints.iter().map(|point| point.bytes).sum();
+        }
+        self.revision = Some(revision.wrapping_add(1));
+        true
     }
 
     pub(super) fn synchronize(&mut self, story: &Value, revision: Option<u64>) -> bool {

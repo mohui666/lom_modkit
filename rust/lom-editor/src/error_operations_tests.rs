@@ -124,7 +124,7 @@ fn http_status_and_empty_download_failures_keep_download_instructions() {
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let mut request = [0; 4096];
-            connection.read(&mut request).unwrap();
+            assert!(connection.read(&mut request).unwrap() > 0);
             write!(
                 connection,
                 "HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

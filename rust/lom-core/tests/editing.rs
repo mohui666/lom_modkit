@@ -163,3 +163,27 @@ fn campaign_flags_share_mod_session_namespace_without_claiming_entry_state() {
     assert_eq!(s["unused"], false);
     assert!(s["possibly_read_before_write"].is_null());
 }
+
+#[test]
+fn author_shorthands_keep_old_choices_and_support_cues_and_address_rules() {
+    let original = json!({"id":"main","start":"done","nodes":[{"id":"done","type":"end"}]});
+    let mut options = json!({"story":original, "options":[
+        {"text":"送伞","goto":"done","remember":"echo_umbrella"},["自己撑","done"]]});
+    let first = lom_core::story_api::execute("add_choice", &options).unwrap();
+    assert_eq!(first["result"]["options"][0]["remember"], "echo_umbrella");
+    assert_eq!(
+        first["result"]["options"][1],
+        json!({"text":"自己撑","goto":"done"})
+    );
+    options["options"][0]["remember"] = json!("bad");
+    assert!(lom_core::story_api::execute("add_choice", &options).is_err());
+    let mut params = json!({"story":first["after"],"mode":"narrative","text":"雨停了，【当前称呼】。",
+        "cues":[{"type":"pause","at":1,"word":"停","duration":0.25}],
+        "address":{"name":"旧事","fallback":"客人","rules":[{"choice":"echo_umbrella","text":"恩人"}]}});
+    let result = lom_core::story_api::execute("add_say", &params).unwrap();
+    for key in ["address", "cues"] {
+        assert_eq!(result["result"][key], params[key]);
+    }
+    params["text"] = json!("天晴了，【当前称呼】。");
+    assert!(lom_core::story_api::execute("add_say", &params).is_err());
+}

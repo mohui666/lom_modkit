@@ -174,7 +174,11 @@ impl App {
             ChapterAction::New => Project::new().stories["main"].clone(),
             // A chapter copy retains explicit destinations and test semantics. Only
             // its own identity/title changes; it must not silently retarget the story.
-            ChapterAction::Duplicate(story) => story.clone(),
+            ChapterAction::Duplicate(story) => {
+                let mut copy=story.clone();
+                if let Some(nodes)=copy["nodes"].as_array_mut(){echo::rekey(nodes);}
+                copy
+            },
             ChapterAction::NewGroup | ChapterAction::RenameGroup(_) => unreachable!(),
         };
         let id = (1..)
@@ -291,6 +295,17 @@ impl App {
             replacement != chapter && self.project.stories.contains_key(&replacement),
             "请选择一个仍存在的替代章节。"
         );
+        if let Some(error) = echo::removing(
+            &self.project,
+            &chapter,
+            self.project.stories[&chapter]["nodes"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+            None,
+        ) {
+            anyhow::bail!(error);
+        }
         let name = self.project.stories[&chapter]["title"]
             .as_str()
             .unwrap_or(&chapter)
@@ -382,6 +397,7 @@ impl App {
                     .unwrap();
                 chapter["nodes"][index]["id"] = json!(new);
                 retarget(chapter, &BTreeMap::from([(node.clone(), new.clone())]));
+                super::original_context::rename_step(chapter, &node, &new);
                 rename_translations(chapter, &node, &new);
             }
             RenameTarget::Chapter(old) => {
@@ -572,6 +588,7 @@ impl App {
                 .unwrap_or(0);
                 self.view = View::Stage;
                 self.search.clear();
+                self.source_at(self.selected);
                 self.status = "已定位到整章导入的原版步骤。".into();
             } else {
                 self.vanilla.focus_bookmark(mark);
@@ -611,13 +628,17 @@ impl App {
         self.clear_recovery();
         self.project = p;
         self.checkpoint_entries = None;
-        self.document_revision = self.document_revision.wrapping_add(1);
+        self.invalidate_document();
         self.last_auto_save = Instant::now();
         self.center = Center::Node;
         self.scenario_selection = Default::default();
         self.advanced = Default::default();
         self.content_panel.reset();
         self.vanilla = Default::default();
+        self.original_context = Default::default();
+        self.compose = None;
+        self.migration = None;
+        self.extraction = None;
         self.chapter_dialog = None;
         self.project_choice = None;
         self.delete_chapter_dialog = None;
@@ -625,6 +646,7 @@ impl App {
         self.rename_dialog = None;
         self.asset_import_dialog = None;
         self.video_dialog = None;
+        self.movie = Default::default();
         self.font_conversion_dialog = None;
         self.image_import_target = None;
         self.audio.stop();
@@ -650,9 +672,25 @@ impl App {
         self.selected = 0;
         self.multiselect.clear();
         self.undo.clear();
+        self.revision_tools = Default::default();
+        self.review = Default::default();
+        self.link_draft = None;
+        self.split = None;
+        self.routes = None;
+        self.file_drop = None;
+        self.gallery.stop();
+        self.recordings = None;
+        self.reading = Default::default();
+        self.stages = None;
+        self.checkpoint_range = None;
+        self.transfer = None;
+        self.inventory = Default::default();
         self.redo.clear();
         self.pending_history = None;
         self.last = snapshot(&self.project);
+        // This exact document is now our baseline. The first frame only needs
+        // to inspect edits made after installation (including legacy repairs).
+        let _ = self.project.stories.take_changes();
         self.mark_saved();
         self.asset_dirty = false;
         self.needs_compile = true;

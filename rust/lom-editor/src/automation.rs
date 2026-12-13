@@ -19,15 +19,17 @@ pub fn schema() -> Value {
         "preview":{"required":["project","script","node"],"optional":["library","game"],"result":"offline state and explicit simulation/rendering/asset capability assessment; no image rendered"},
         "render-preview":{"required":["project","script","node","output"],"optional":["library","game","width","height","time"],"result":"pure editor-stage PNG, actual image rendering, no human visual review or game execution"},
         "render-previews":{"required":["project","frames","output"],"optional":["library","game","width","height"],"result":"ordered PNGs, contact sheet and frames.json; one hidden graphics session, shared texture cache"},
-        "render-video":{"required":["project","game","output"],"optional":["script","node","end_node","scope","width","height","fps","auto_speed","choices","choice_hold","runtime","overwrite","background"],"side_effect":"renders native game frames and audio to MP4, default isolated background worker; scope=segment requires script, node and end_node; blocks until completion, progress JSON on stderr and one final result on stdout"},
+        "video-seek":{"required":["video"],"optional":["frame","seconds","script","node","occurrence"],"result":"actual game visit, frame and notes"},
+        "video-note":{"required":["video","text"],"optional":["frame","seconds","script","node","occurrence"],"side_effect":"appends a local note to the verified .lomvideo.json index"},
+        "render-video":{"required":["project","game","output"],"optional":["script","node","end_node","scope","width","height","fps","auto_speed","choices","choice_hold","runtime","overwrite","background","reuse_from"],"side_effect":"renders native game frames and audio to MP4, default isolated background worker; scope=segment requires script, node and end_node; blocks until completion, progress JSON on stderr and one final result on stdout"},
         "open-editor":{"required":["project"],"optional":["output","script","node"],"side_effect":"imports optionally to output directory, opens a new editor window at script/node"},
         "preview-adjust":{"required":["project","script","node","target","x","y","output"],"optional":["scale","effect_scale"],
             "target":{"kind":["character","mood","overlay","cg","effect"],"id":"character/slot ID","node":"effect source node","action":"optional parallel child index"}},
-        "prepare-playtest":{"required":["project","script","output"],"optional":["node"],"result":"isolated presentation-only .lommod, no game writes"},
+        "prepare-playtest":{"required":["project","script","output"],"optional":["node","simulate_result"],"result":"isolated presentation-only .lommod, no game writes"},
         "prepare-event-playtest":{"required":["project","event_id","output"],"optional":["entry_mode","source_script","year","month","stage","values","include_official_events","developer_mode"],"result":"isolated event scenario .lommod, preserving conditions and priorities; no game writes or original context execution"},
         "playtest-event":{"required":["project","event_id","game"],"optional":["entry_mode","source_script","year","month","stage","values","include_official_events","developer_mode","runtime"],"side_effect":"installs a temporary event campaign and starts real scheduling; developer_mode explicitly enables in-game navigation in its isolated slot and requires original events"},
         "playtest-status":{"required":["game","request_id"],"result":"one status snapshot with execution evidence, last host observation and current process presence"},
-        "playtest":{"required":["project","script","game"],"optional":["node","runtime"],"side_effect":"installs preview/Host and starts playback; returns a queryable request_id, not a claim of visual acceptance"}})
+        "playtest":{"required":["project","script","game"],"optional":["node","runtime","simulate_result"],"side_effect":"installs preview/Host and starts playback; returns a queryable request_id, not a claim of visual acceptance"}})
 }
 
 pub fn run(args: &[String]) -> Option<Result<Value>> {
@@ -143,6 +145,9 @@ pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Val
             Ok(status)
         }
         "asset-query" => crate::asset_query::query(request, base),
+        "video-seek"|"video-note"=>{
+            crate::video_render::timeline::locate(&file(base,request,"video")?,request,command=="video-note")
+        }
         "render-video" => {
             let output = file(base, request, "output")?;
             let overwrite = request
@@ -152,7 +157,10 @@ pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Val
                 .unwrap_or(false);
             crate::video_render::validate_output(&output, overwrite)?;
             let project = Project::open(&file(base, request, "project")?)?;
-            let prepared = crate::video_render::prepare_request(&project, request)?;
+            let mut prepared = crate::video_render::prepare_request(&project, request)?;
+            if request.get("reuse_from").is_some(){
+                prepared.reuse_from=Some(file(base,request,"reuse_from")?);
+            }
             crate::video_render::render(
                 prepared,
                 &file(base, request, "game")?,
@@ -273,7 +281,9 @@ pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Val
                 .get("node")
                 .map(|v| v.as_str().context("node 必须是字符串"))
                 .transpose()?
-                .unwrap_or(story["start"].as_str().context("章节缺少 start")?);
+                .unwrap_or(story["start"].as_str().context("章节缺少 start")?)
+                .to_owned();
+            let node = node.as_str();
             let index = story["nodes"]
                 .as_array()
                 .context("章节缺少 nodes")?
@@ -344,18 +354,22 @@ pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Val
                     )
                 }
                 "prepare-playtest" => {
-                    let preview = crate::tools_panel::prepare_preview(&project, script, node)?;
+                    let mode = crate::playtest::Mode::from_request(request)?;
+                    let preview = crate::tools_panel::prepare_preview_with_mode(
+                        project, script, node, &mode,
+                    )?;
                     let output = preview.export(&file(base, request, "output")?)?;
                     Ok(
-                        json!({"ok":true,"output":output,"script":script,"node":node,"game_modified":false}),
+                        json!({"ok":true,"output":output,"script":script,"node":node,"game_modified":false,"test_mode":mode.label()}),
                     )
                 }
-                "playtest" => crate::tools_panel::play_project_tracked(
-                    &project,
+                "playtest" => crate::tools_panel::play_with_mode(
+                    project,
                     script,
                     node,
                     &file(base, request, "game")?,
                     &runtime(base, request)?,
+                    &crate::playtest::Mode::from_request(request)?,
                 ),
                 _ => anyhow::bail!("未知自动化操作"),
             }

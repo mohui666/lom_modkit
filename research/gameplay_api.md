@@ -1,5 +1,22 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-13 决斗构图、心系、骰子和对白
+
+针对 Windows Build 27232455（`release_1.0.6001.4`），先核对本页和历史接口片段，再用 ILSpy 定向读取本机安装的相关类型。本节记录调用点和本次观测。历史 `gameplay_api_contract.json` 保留其原始日期，未用程序集摘要推断兼容性。
+
+| 功能 | 实际读取或调用的接口 | 处理方式 |
+| --- | --- | --- |
+| 自定义对手 | `Mortal.Combat.CombatEnemyController.SetData()`、`CombatManager.LoadCombatLevelAsset()`、`CombatManager.OnDisable()` | 原版设置完成后读取各 `SpriteRenderer.bounds`。攻击、受击和蓄力的父变换或图片尺寸可能不同。以同一待机区域等比适配各帧，再将每张图中心对齐。沿用每场的关卡实例，退出时恢复。 |
+| 背景 | `CombatManager.LoadCombatLevelAsset()` 的 `_backSprite` 和 `_backImage` | 原版同时使用场景渲染器和 UI 图片。按各自原尺寸、位置处理这两个实例，恢复各自的变换。保留素材 Sprite 和相机。 |
+| 心系 | `Mortal.Core.PropertyStatPanel.OnPanelOpen/ShowHoverObject(bool)/UpdateData`、`LoverInfoPanel.UpdateStatus()`、`GameStat.FinalValue`、`SpriteCollectionData.GetByKey(string)` | 属性页悬停通过 `_loverInfo` 读数值与头像。对本机预置键 0～8、99 保留原逻辑。在可用的 MOD 槽且原版未提供图片时，按本槽可用作品解析 9～98。未绑定或跨包同号时隐藏空 Image，显示说明。换回原版时恢复颜色、比例和启用状态。 |
+| 人际资料 | `SocialStatPanel.OnPanelOpen/UpdateInfo/CharacterButtonOnActive/CharacterInfoOnActive`、`SocialCharacterInfoToggle.SetInteractable/RaiseActiveEvent(bool)` | 人际选项卡和属性页心系是两条不同路径。首次进入人物选择可读页，保留锁定状态和作者定义的页次。 |
+| 骰子 | `Mortal.Story.CheckPointManager.Dice(string,int)`、`DiceMenuDialog.Setup/UpdateAddition/UpdateSelection`、`RollStatAddition.Setup(string,string,int,int)` | 只对本次 MOD 检定使用计算得到的总点数和明细。每个参与项传入显示名、状态、值和正负号。按闭区间上限选档。多项检定仅调整这次创建的行实例的 `_nameText`、`_statusText`、`_signImage` 和 `_valueText`。保留正负图标、`RollStatAddition.ResetValue/Clear` 的计数动画和原版按钮。 |
+| 大地图 | `Mortal.Story.StoryMainUI.ShowMap(string,string)/HideMap()`、`StoryMap.Show(string,string)/Hide()` | 复用原版移动、到达和淡出协程。从当前剧情调用梳理 61 条有向路线。编译时按起终点对检查。隔离存档对照 `MissionManagerData.Main`、`_subMissions.List`、`_isTriggerSubMission`、`_triggerSubMissionKey` 和 `FlagsCollection` 内的 `FlagData.State`，本次去程和跳过返程均保持不变。 |
+| 词上演出与视频标记 | `Fungus.SayDialog.DoSay/StoryTextObject`、`Writer.Write/ProcessTokens`、`TextTagParser.Tokenize`、`WriterSignals.OnTextTagToken` | `Write` 清空旧文本后将本句 token 交到 `ProcessTokens`。按该次 Writer 的实际文本和 token 身份触发，停顿使用 `TokenType.Wait`。重录时同时观察实际显示时机，避免在步骤刚进入时拼回旧字幕。 |
+| 试玩与反馈 | `Mortal.Story.StoryManager.Menu(bool)/IsStoryPause`、`Fungus.MenuDialog.ActiveMenuDialog/CachedButtons/DisplayedOptionsCount/IsActive` | 记录 Host 实际进入的脚本、步骤和选择路径。定位标记及反馈浮窗只释放自己取得的暂停。预设选项按可见且可交互的按钮触发。 |
+| 舞台与插入 | `Mortal.Story.CharacterPlaceholder.Get(string)`、`Fungus.Character.State`、`PortraitState.onScreen/holder/portrait`、`Stage.GetActiveStage/CharactersOnStage`、`Mortal.Story.FlowchartPlaceholder.LoadView/ShowView`、`ViewFlowchartController.ShowView` | 按在场状态及 holder 对照换装前后的位置、朝向、缩放和明暗。舞台恢复只发出演出步骤，数值和旗标继续由本来的剧情逻辑管理。 |
+| 读档验证 | `Mortal.Core.SaveSystem.GetUserFolder/GetSaveDataFile/GetLegendDataFile/GetBackupDataFile/SaveGameData/LoadGameData`、`PlayerStatManagerData.SetStoryScript/SetStartScript`、`SceneController.LoadStory()` | 本机探针校验四类路径都在隔离 profile 内，再在该槽保存和读档。重新进入下一章核对选项伏笔和称呼。测试跳章和正式作品的自然衔接分别验证。 |
+
 ## 2026-11-24 原版剧情检索
 
 原版章节索引从 `LuaManager.ExecuteLuaScript` 使用的 Story 资源目录读取章节。旗标名称来自 `MissionManagerData.FlagsCollection` 中的 `FlagData.DevNote`，与脚本中 `StatModifyManager.SetFlag/AddFlag` 和 `LuaManager.GetFlagData` 的字面 ID 关联。任务保留 `MissionCheckData.StartScript` 和配置备注。检定索引只读取 `CheckPointManager.Condition/Switch/Dice/Position` 的调用位置，战斗索引使用 `LuaManager.ChangeScene` 的场景和关卡参数。结局标题来自 `LibrarySystem.EndGame`。检索和构建索引不会调用原版任务检查或检定求值，也不会写入旗标。

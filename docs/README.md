@@ -1,6 +1,6 @@
 # lom_modkit 文档
 
-当前版本为 **1.6.27**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.6.27/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.6.27)
+当前发布版为 **1.7.0**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.0/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0)
 
 支持原版整章差量导出。运行差量包前请同步游戏 Host。 [差量包契约](chs/mod_format.md#1-包结构)
 
@@ -10,6 +10,7 @@
 | --- | --- |
 | [Windows 快速开始](chs/windows_quick_start.md) | 安装、升级、配置游戏和提取素材 |
 | [软件使用](chs/software_usage.md) | 章节编辑、F5 试玩、预览和导出 |
+| [创作工具](chs/author_tools.md) | 1.7.0 的演出、检定、改稿、原版插入、试玩定位和视频回看 |
 | [原版剧情编辑与路线图](chs/software_usage.md#原版剧情编辑与路线图) | 整章导入、条件插入、游戏标记与定位 |
 | [原版指令库](chs/software_usage.md#原版指令库) | 分类浏览、搜索指令、拆分已导入的整章 |
 | [议题面板](chs/software_usage.md#议题面板) | 自定义议题、修改原版议题、替换背景和立绘 |
