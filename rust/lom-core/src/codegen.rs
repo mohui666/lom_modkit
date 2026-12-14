@@ -2159,7 +2159,7 @@ fn emit_dice(node: &Value) -> Result<Vec<String>> {
             // Byte-identical legacy output is required for package ownership.
             args.extend([n(node, "bonus", json!(0)), q(node, "bonus_name"), q(node, "bonus_status")]);
         } else {
-            for row in arr(node, "modifiers") {
+            for (index, row) in arr(node, "modifiers").iter().enumerate() {
                 let amount = n(row, "value", json!(0));
                 let key = q(row,"key");
                 let value = match s(row, "source") {
@@ -2174,7 +2174,18 @@ fn emit_dice(node: &Value) -> Result<Vec<String>> {
                 } else {
                     let op = s(row, "op");
                     anyhow::ensure!(matches!(op, ">="|">"|"<="|"<"|"=="|"~="), "骰子条件运算符无效");
-                    format!("(({value} {op} {}) and {amount} or 0)", n(row,"threshold",json!(0)))
+                    let threshold = n(row, "threshold", json!(0));
+                    if row.get("multiplier").is_some() {
+                        let units = crate::dice::hundredths(row)
+                            .ok_or_else(|| anyhow::anyhow!("骰子倍率无效"))?;
+                        let x = format!("dice_value_{index}");
+                        let y = format!("dice_delta_{index}");
+                        out.push(format!("\tlocal {x} = {value}"));
+                        out.push(format!("\tlocal {y} = ({x} {op} {threshold}) and ({x} * {units} / 100) or 0"));
+                        format!("math.max(-9999, math.min(9999, {y} < 0 and math.ceil({y}) or math.floor({y})))")
+                    } else {
+                        format!("(({value} {op} {threshold}) and {amount} or 0)")
+                    }
                 };
                 args.extend([points, q(row,"name"), q(row,"status")]);
             }

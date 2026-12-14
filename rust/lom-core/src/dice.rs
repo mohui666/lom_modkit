@@ -1,5 +1,5 @@
 //! Inclusive, equally likely rolls (0..=max) before the player's reroll.
-//! A row contributes its signed value once if the comparison succeeds.
+//! Each matching row contributes a fixed or scaled signed amount once.
 use serde_json::Value;
 
 pub const MAX_ROWS: usize = 8;
@@ -20,11 +20,46 @@ pub fn applies(row: &Value, observed: i64) -> bool {
     }
 }
 
+/// Keep the product integral until division in both Rust and MoonSharp.
+pub fn hundredths(row: &Value) -> Option<i64> {
+    let factor = row.get("multiplier")?.as_f64()?;
+    let units = (factor * 100.).round();
+    (units.abs() <= 999900. && units / 100. == factor).then_some(units as i64)
+}
+
+pub fn contribution(row: &Value, observed: i64) -> i64 {
+    if !applies(row, observed) {
+        return 0;
+    }
+    let amount = match hundredths(row) {
+        Some(units) => observed.saturating_mul(units) / 100,
+        None => row["value"].as_i64().unwrap_or_default(),
+    };
+    amount.clamp(-9999, 9999)
+}
+
 pub fn range(node: &Value) -> (i64, i64) {
     if let Some(rows) = node["modifiers"].as_array().filter(|rows| !rows.is_empty()) {
         rows.iter().fold((0, 0), |(low, high), row| {
             let value = row["value"].as_i64().unwrap_or(0).clamp(-9999, 9999);
-            if row["source"] == "fixed" {
+            if hundredths(row).is_some() {
+                // A scaled amount is monotone on either side of the threshold.
+                let (min, max) = match row["source"].as_str() {
+                    Some("affinity") => (0, 100),
+                    Some("talent") => (0, i32::MAX as i64),
+                    _ => (i32::MIN as i64, i32::MAX as i64),
+                };
+                let t = row["threshold"]
+                    .as_i64()
+                    .unwrap_or_default()
+                    .clamp(min, max);
+                let values =
+                    [min, max, (t - 1).max(min), t, (t + 1).min(max)].map(|x| contribution(row, x));
+                (
+                    low + values.iter().min().unwrap(),
+                    high + values.iter().max().unwrap(),
+                )
+            } else if row["source"] == "fixed" {
                 (low + value, high + value)
             } else {
                 (low + value.min(0), high + value.max(0))
@@ -172,6 +207,46 @@ mod tests {
         }
         assert!(suggest(&rows, 4, 100, 0, (0, 0), 0.4).is_none());
         assert!(suggest(&rows, 1, 1, 0, (0, 0), 0.4).is_none());
+    }
+
+    #[test]
+    fn scaled_dice_match_thresholds_and_truncate_toward_zero() {
+        let mut row = json!({"source":"affinity","key":"sister1","op":">=","threshold":50,
+            "multiplier":-0.5,"name":"交情"});
+        assert_eq!(contribution(&row, 49), 0);
+        assert_eq!(contribution(&row, 50), -25);
+        assert_eq!(contribution(&row, 55), -27);
+        assert_eq!(range(&json!({"modifiers":[row]})), (-50, 0));
+        row["multiplier"] = json!(0.29);
+        assert_eq!(contribution(&row, 100), 29);
+        row["op"] = json!("==");
+        assert_eq!(range(&json!({"modifiers":[row]})), (0, 14));
+        row["multiplier"] = json!(9999);
+        assert_eq!(contribution(&row, 50), 9999);
+        row["source"] = json!("stat");
+        row["op"] = json!("<");
+        assert_eq!(contribution(&row, -50), -9999);
+    }
+
+    #[test]
+    fn dice_reject_ambiguous_or_invalid_scaling() {
+        let validate = |row: &Value| {
+            crate::validate::dice_modifiers(
+                &json!({"modifiers":[row]}),
+                crate::validate::editor_data(),
+            )
+        };
+        let mut row = json!({"source":"affinity","key":"sister1","op":">=","threshold":1,
+            "multiplier":1.5,"name":"交情"});
+        assert!(validate(&row).is_ok());
+        row["value"] = json!(3);
+        assert!(validate(&row).is_err());
+        row.as_object_mut().unwrap().remove("value");
+        for bad in [json!(1.001), json!(-10000), json!("2"), Value::Null] {
+            row["multiplier"] = bad;
+            assert!(validate(&row).is_err());
+        }
+        assert!(validate(&json!({"source":"fixed","name":"固定","multiplier":1})).is_err());
     }
 
     #[test]

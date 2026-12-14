@@ -1052,11 +1052,20 @@ pub(crate) fn dice_modifiers(n: &Value, catalog: &Value) -> Result<()> {
                 || row["status"].is_string() && s(row, "status").encode_utf16().count() <= 32,
             "{label}：说明最长 32 字"
         );
-        ensure!(
-            int_range(&row["value"], -9999, 9999),
-            "{label}：加减值必须为 -9999~9999 的整数"
-        );
         let source = s(row, "source");
+        if row.get("multiplier").is_some() {
+            ensure!(
+                source != "fixed"
+                    && row.get("value").is_none()
+                    && crate::dice::hundredths(row).is_some(),
+                "{label}：请选择属性、天赋或好感度，倍率限 -9999~9999，最多两位小数，不能同时填写固定加减值"
+            );
+        } else {
+            ensure!(
+                int_range(&row["value"], -9999, 9999),
+                "{label}：加减值必须为 -9999~9999 的整数"
+            );
+        }
         if source == "fixed" {
             allowed(row, &["source", "value", "name", "status"], &label)?;
             continue;
@@ -1069,6 +1078,7 @@ pub(crate) fn dice_modifiers(n: &Value, catalog: &Value) -> Result<()> {
                 "op",
                 "threshold",
                 "value",
+                "multiplier",
                 "name",
                 "status",
             ],

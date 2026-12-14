@@ -1,6 +1,6 @@
 # 测试入口与验证边界
 
-本版变化见 [1.7.0 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.1 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.1)。本页记录测试入口、观察结果和覆盖范围。
 
 ## 1.7.0 创作、重开与性能回归
 
