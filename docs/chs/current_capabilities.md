@@ -1,6 +1,6 @@
 # 当前能力与边界
 
-下文记录 **1.7.0** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.7.0 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+下文记录 **1.7.1** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.7.1 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.1) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
 
 MOD 智能自动播放使用游戏的自动按钮，从文字显示完成后按有效字数计算阅读时间；有语音时等待结束并保留 0.3 秒。支持个人速度三档、菜单／日志暂停、手动继续、快进和选项等待；接口及既有证据见 [API 实证](../../research/gameplay_api.md#2026-11-09-mod-智能自动播放)。需要 Host 1.5.3。
 

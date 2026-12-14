@@ -1,6 +1,6 @@
 use super::*;
 use crate::i18n::key;
-use lom_core::dice::{applies, range, suggest, through, MAX_ROWS};
+use lom_core::dice::{applies, contribution, range, suggest, through, MAX_ROWS};
 
 fn integer(
     ui: &mut Ui,
@@ -46,7 +46,12 @@ fn row_ui(c: &Catalog, ui: &mut Ui, row: &mut Value, scope: egui::Id) -> bool {
                 object.remove(field);
             }
         }
-        if next != "fixed" {
+        if next == "fixed" {
+            if let Some(obj) = row.as_object_mut() {
+                obj.remove("multiplier");
+                obj.entry("value").or_insert(json!(1));
+            }
+        } else {
             row["key"] = json!("");
             row["op"] = json!(">=");
             row["threshold"] = json!(1);
@@ -67,8 +72,12 @@ fn row_ui(c: &Catalog, ui: &mut Ui, row: &mut Value, scope: egui::Id) -> bool {
             c.options(kind, row, &[], &[]),
         );
     }
+    if next == "affinity" {
+        ui.small(key("dice.affinity_hint"));
+    }
     ui.horizontal_wrapped(|ui| {
         if next != "fixed" {
+            ui.label(key("dice.condition"));
             let op = row["op"].as_str().unwrap_or(">=").to_string();
             egui::ComboBox::from_id_salt("cmp")
                 .width(52.)
@@ -83,9 +92,44 @@ fn row_ui(c: &Catalog, ui: &mut Ui, row: &mut Value, scope: egui::Id) -> bool {
                 });
             changed |= integer(ui, row, "threshold", 1, i32::MIN as i64..=i32::MAX as i64);
         }
-        ui.label(key("dice.delta"));
-        changed |= integer(ui, row, "value", 0, -9999..=9999);
     });
+    ui.horizontal_wrapped(|ui| {
+        if next != "fixed" {
+            let scaled = row.get("multiplier").is_some();
+            let mut mode = scaled;
+            ui.label(key("dice.mode"));
+            ui.selectable_value(&mut mode, false, key("dice.fixed"));
+            ui.selectable_value(&mut mode, true, key("dice.scaled"));
+            if mode != scaled {
+                let obj = row.as_object_mut().unwrap();
+                obj.remove(if mode { "value" } else { "multiplier" });
+                row[if mode { "multiplier" } else { "value" }] = json!(1);
+                changed = true;
+            }
+        }
+        if let Some(multiplier) = row.get_mut("multiplier") {
+            let mut factor = multiplier.as_f64().unwrap_or(1.);
+            ui.label("×");
+            if ui
+                .add(
+                    egui::DragValue::new(&mut factor)
+                        .speed(0.01)
+                        .max_decimals(2)
+                        .range(-9999.0..=9999.0),
+                )
+                .changed()
+            {
+                *multiplier = json!((factor * 100.).round() / 100.);
+                changed = true;
+            }
+        } else {
+            ui.label(key("dice.delta"));
+            changed |= integer(ui, row, "value", 0, -9999..=9999);
+        }
+    });
+    if row.get("multiplier").is_some() {
+        ui.small(key("dice.scale_hint"));
+    }
     changed |= line(ui, row, "name", "dice.name");
     ui.collapsing(key("dice.status"), |ui| {
         changed |= line(ui, row, "status", "dice.status");
@@ -101,12 +145,14 @@ fn row_ui(c: &Catalog, ui: &mut Ui, row: &mut Value, scope: egui::Id) -> bool {
             {
                 ui.data_mut(|d| d.insert_temp(id, trial));
             }
-            let n = if applies(row, trial) {
-                row["value"].as_i64().unwrap_or(0)
+            let n = contribution(row, trial);
+            if !applies(row, trial) {
+                ui.strong(format!("{} → 0", key("dice.unmet")));
+            } else if let Some(factor) = row["multiplier"].as_f64() {
+                ui.strong(format!("{trial} × {factor} → {n:+}"));
             } else {
-                0
-            };
-            ui.strong(format!("→ {n:+}"));
+                ui.strong(format!("{} → {n:+}", key("dice.met")));
+            }
         });
     }
     changed
@@ -191,13 +237,12 @@ fn details(
         node["bonus"].as_i64().unwrap_or(0).clamp(-9999, 9999)
     } else {
         rows.iter()
-            .filter(|row| {
-                applies(
+            .map(|row| {
+                contribution(
                     row,
                     ui.data(|d| d.get_temp(trial_key(scope, row))).unwrap_or(0),
                 )
             })
-            .map(|row| row["value"].as_i64().unwrap_or_default().clamp(-9999, 9999))
             .sum()
     };
     if changed {
@@ -464,4 +509,55 @@ pub(super) fn show(
         changed = true;
     }
     changed
+}
+
+#[test]
+fn dice_affinity_switches_modes_and_previews_the_same_total() {
+    let catalog = Catalog::new();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let scope = egui::Id::new("dice-test");
+    let mut node = json!({"modifiers":[{"source":"affinity","key":"sister1","op":">=",
+        "threshold":50,"name":"交情","value":7}]});
+    let id = trial_key(scope, &node["modifiers"][0]);
+    let frame = |node: &mut Value, trial: i64, events| {
+        ctx.data_mut(|d| d.insert_temp(id, trial));
+        let mut total = 0;
+        let output = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    total = details(&catalog, ui, node, scope, &mut None).1;
+                });
+            },
+        );
+        (
+            total,
+            output.platform_output.accesskit_update.unwrap().nodes,
+        )
+    };
+    assert_eq!(frame(&mut node, 49, vec![]).0, 0);
+    let (total, nodes) = frame(&mut node, 50, vec![]);
+    assert_eq!(total, 7);
+    let target = nodes
+        .iter()
+        .find(|(_, n)| n.label().or(n.value()) == Some(key("dice.scaled").as_str()))
+        .unwrap()
+        .0;
+    let event = egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+        action: egui::accesskit::Action::Click,
+        target,
+        data: None,
+    });
+    assert_eq!(frame(&mut node, 50, vec![event]).0, 50);
+    assert!(node["modifiers"][0].get("value").is_none());
+    node["modifiers"][0]["multiplier"] = json!(-0.5);
+    let (total, nodes) = frame(&mut node, 55, vec![]);
+    assert_eq!(total, -27);
+    assert!(nodes
+        .iter()
+        .any(|(_, n)| n.value().or(n.label()) == Some("55 × -0.5 → -27")));
 }

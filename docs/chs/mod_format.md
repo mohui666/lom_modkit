@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.7.0 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.0)
+1.7.1 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.1)
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -278,7 +278,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | --- | --- | --- |
 | `branch` | `cases`(≥1)；可选 `source`("mod"默认/"game"/"stat"/"flag_value"/"condition")。键字段：source=stat 时用 `stat`（属性 id，editor_data stats 清单），其余来源用 `flag`（非空） | 条件分支，五来源：mod=按 modflags 是否已设；game=官方检查点 `checkpointmanager.Switch(flag)`；stat=主角属性 `luamanager.GetStatData(stat, 1)`；flag_value=官方任务旗标 `tonumber(luamanager.GetFlagData(flag))`；condition=官方条件检查点 `checkpointmanager.Condition(flag)`（bool）。case 结构按来源：mod/condition 用 `[{"value","goto"}]`（value 仅 1/2：mod=已设/未设，condition=真/假）；game 用 `[{"value","goto"}]`（任意整数）；stat/flag_value 用 `[{"op","value","goto"}]`（op 缺省 ">="，允许 >=/>/<=/</==）。未命中一律 else 落顺序下一节点（末节点且未覆盖全部取值 → LomcError；mod/condition 两 case 齐则覆盖） |
 | `branch`（多条件） | `source:"multiple"`、`conditions`（至少一条）、`success`、`failure`，可选 `match:"all"`（默认）或 `"any"` | 每条条件可从同样的五种来源选择。`mod`／`condition` 条件填 `flag`，用 `invert:true` 检查不成立。`game`／`flag_value` 条件填 `flag`，`stat` 条件填 `stat`，这三种还需填整数 `value`，可选 `op`（`game` 默认 `==`，其余默认 `>=`）。按列表顺序判定，得到结果就跳往成立或不成立节点。 |
-| `dice` | 必填 `max`(1～9999)、`header`、`bands`(2～4 条)；可选 `bonus`、`bonus_name`、`bonus_status`。除最后一档外每档必填递增的 `upper`，且须位于 bonus～max+bonus-1 的可达总点数内；每档必填 `text`,`goto` | 不再选择 `CH_*` 官方检查点。Host 生成 0～max 的随机点数并加固定 bonus，按从低到高的 upper 匹配结果；最后一档接收剩余点数。界面继续复用原版 `DiceMenuDialog`，各档文字和跳转均由作者直接设置 |
+| `dice` | 必填 `max`(1～9999)、`header`、`bands`(2～4 条)；可选 `bonus`、`bonus_name`、`bonus_status`。除最后一档外每档必填递增的 `upper`，且须位于 bonus～max+bonus-1 的可达总点数内；每档必填 `text`,`goto` | 不再选择 `CH_*` 官方检查点。Host 生成 0～max 的随机点数并加上明细合计或固定 bonus，按从低到高的 upper 匹配结果；最后一档接收剩余点数。界面继续复用原版 `DiceMenuDialog`，各档文字和跳转均由作者直接设置 |
 | `legend_text` | `text`（非空、多行，每步最多 5000 个 UTF-16 字符单位） | 执行时将正文记入本局传奇。以 MOD、章节、步骤去重，保留首次记录的正文和解锁顺序。结局保存传奇后，在讲经堂的传奇档位阅读或导出。导出含此节点的作品要求 Host 1.6.22。 |
 | `goto_scene` | `scene`("Free"/"Title"/"Combat"/"Battle"/"GameOver"/"End"/"Story"/"DemoEnd")；可选 `key`(Combat=战斗id/Battle=战役id/GameOver=死亡画面id/End=结局标识), `next`, `title`, `desc`(均为 str，仅 End/GameOver 用), `image`(str，**仅 End 用**：`user:命名空间.图片ID` 或 `assets/ending.png` 这样的旧版包内路径) | 普通场景仍为 `luamanager.ChangeScene(scene,key,next)`。**End 特例按原版汗青书流程**：缓存自定义标题/正文/插图 → `runwait(endgamepanel.Open("__MORTAL_MOD_END__"))` → 玩家确认 → 黑幕 → Title；运行时 patch 真正的 `EndGamePanel`，完整复用官方版式；`image` 写入左页 `_picImage`，留空时借原版结局 20047 的 Picture 占位；图片缺失/损坏只警告并回退占位。End/GameOver 的 next 无效（原版按钮固定为读档/标题），旧值忽略并警告（旧兼容值 Story 按 Title 处理、不警告）。只有不带自定义内容且给官方 key 时才直接打开官方结局条目（按原版解锁/记录并给警告）。mod 专属 End key 若无 title/desc/image、mod 专属 GameOver key 若无 title/desc，直接校验失败，避免空白卡 |
 | `panel` | `panel`("martial"/"weapon"/"poison"/"cg"/"cgvideo"/"shop"/"newshop"/"credit"/"endgame")；可选 `key`(cg/cgvideo/endgame 的 id), `discount`(shop 用, 默认0), `mode`(martial 用, 默认0) | 打开系统面板，除 newshop 外均 `runwait`：`martialpanel.Open(mode)`/`weaponupgradepanel.Open()`/`poisonupgradepanel.Open()`/`cgpanel.Open(key)`/`cgvideopanel.Open(key,0)`/`shoppanel.Open(discount)`/`shoppanel.NewShop()`/`creditpanel.Open()`/`endgamepanel.Open(key)` |
@@ -357,6 +357,8 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 #### 直接参数骰子
 
 `dice.modifiers` 最多 8 项。非空时替代 `bonus`，空列表或未设置时保留原加值。使用旧 `check/options` 的节点要先转换成 `max/header/bands`。每项的 `name` 为 1～24 个 UTF-16 单元，可选 `status` 最长 32 个单元，`value` 为 −9999～9999 的整数。来源 `fixed` 直接计入。`stat`、`talent`、`affinity` 另需 `key`、`op` 和整数 `threshold`，支持 `>=`、`>`、`<=`、`<`、`==`、`~=`。每项用投骰时的状态独立判断一次。
+
+后三种来源可以用 `multiplier` 替代 `value`，两者只能填一个。倍率为 −9999～9999 的数，最多两位小数。满足条件时，当前值乘以倍率，舍去小数部分并限制在 ±9999 点内。未满足时计 0。属性取 `LuaManager.GetStatData(key, 1)`，天赋取当前等级，原版好感取 `RelationshipStat.Value` 点数，作品好感取当前作品存档中的点数。例：好感 55 点、门槛 ≥50、倍率 −0.5，贡献 −27 点。旧工程保留固定加减值。
 
 ```json
 {
