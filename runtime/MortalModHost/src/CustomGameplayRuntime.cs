@@ -170,6 +170,13 @@ namespace MortalModHost
             CustomCombatSkillRuntime.Attach(actor);
             CombatManager manager = CombatManager.Instance;
             CombatActionController player = manager != null ? manager.GetActionController(CombatCharacterType.我方) : null;
+            // InitSkill has already installed the actor's talent effects.
+            string effects = GameplaySession.ConfigString(actor == player ? "player_effects" : "enemy_effects");
+            if (effects.Length != 0)
+            {
+                foreach (string key in effects.Split(','))
+                    if (!actor.ExistEffect(key)) yield return actor.AddStateEffect(key, 0);
+            }
             string field = actor == player ? "player_supports" : "enemy_supports";
             string encoded = GameplaySession.ConfigString(field);
             if (string.IsNullOrEmpty(encoded)) yield break;
@@ -237,6 +244,30 @@ namespace MortalModHost
             }
         }
 
+        private static void CheckState(CombatStateEffectDatabase database, string field, string key)
+        {
+            var effect = database != null ? database.GetByKey(key) : null;
+            if (effect == null || (effect.StateType != CombatStateType.Buff && effect.StateType != CombatStateType.Debuff)
+                || effect.Units == null || Array.Exists(effect.Units, unit => unit == null))
+                throw new InvalidOperationException(field + " 当前游戏缺少有效的决斗效果，请重新选择：" + key);
+        }
+
+        internal static void ValidateDuelEffects(CombatStateEffectDatabase database)
+        {
+            foreach (string field in new[] { "player_effects", "enemy_effects" })
+            {
+                string value = GameplaySession.ConfigString(field);
+                if (value.Length == 0) continue;
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (string key in value.Split(','))
+                {
+                    if (!seen.Add(key) || seen.Count > 16)
+                        throw new InvalidOperationException(field + " 每方最多选择 16 个不同的决斗效果：" + key);
+                    CheckState(database, field, key);
+                }
+            }
+        }
+
         internal static void ValidateOfficialSupports(CombatStateEffectDatabase database)
         {
             foreach (string field in new[] { "player_supports", "enemy_supports" })
@@ -245,7 +276,13 @@ namespace MortalModHost
                 if (value.Length == 0) continue;
                 foreach (string raw in value.Split(','))
                 {
-                    if (ContentRef.IsUserRef(raw)) continue;
+                    if (ContentRef.IsUserRef(raw))
+                    {
+                        var custom = ResolveContent(CurrentPackage(), raw);
+                        foreach (var action in custom.Gameplay.Effects)
+                            if (action.Type == "effect") CheckState(database, field, action.Key);
+                        continue;
+                    }
                     var support = database != null ? database.GetByKey(raw) : null;
                     if (support == null || support.StateType != CombatStateType.Support)
                         throw new InvalidOperationException("当前游戏版本没有该原版支援：" + raw);

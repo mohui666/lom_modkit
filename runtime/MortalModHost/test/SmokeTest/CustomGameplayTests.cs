@@ -19,6 +19,10 @@ namespace MortalModHost
             var newMartial = Parse("{\"levels\":[{\"points\":10,\"talents\":[{\"talent\":\"user:demo.awakening\",\"level\":1}]}]}", "martial");
             Require(newMartial.Levels[0].Talents[0].Talent == "user:demo.awakening" && newMartial.Levels[0].Talents[0].Level == 1, "升级天赋定义丢失");
             Reject<FormatException>(() => Parse("{\"levels\":[{\"points\":10,\"talents\":[{\"talent\":\"user:demo.awakening\",\"level\":0}]}]}", "martial"));
+            var scripted = Parse("{\"support_lua\":\"compiled\",\"script_actions\":[{\"type\":\"effect\",\"target\":\"enemy\",\"key\":\"D101\",\"when\":{\"field\":\"self_hp\",\"op\":\"<=\",\"limit\":50}}]}", "support");
+            Require(scripted.Effects[0].Key == "D101" && scripted.Effects[0].Matches(1, 50, 100)
+                && !scripted.Effects[0].Matches(1, 51, 20), "脚本援助条件失效");
+            Reject<FormatException>(() => Parse("{\"support_lua\":\"bad\"}", "support"));
             var support = Parse("{\"effects\":[{\"type\":\"heal\",\"target\":\"self\",\"value\":25}]}", "support");
             Require(support.Trigger == "round_start" && support.Chance == 100 && support.Uses == 1, "援助默认值不一致");
             foreach (string invalid in new[] {

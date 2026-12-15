@@ -1253,9 +1253,55 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
             );
             integer(ui, draft, "chance", "触发概率（%）", 0, 100);
             integer(ui, draft, "uses", "可用次数", 1, 99);
-            ui.weak(tr(
-                "在决斗节点的我方／对手自定义援助中选择。一次触发会执行下列全部效果并消耗一次。",
-            ));
+            ui.weak(tr("在决斗 → 技能、援助与招式 → 我方援助或对手援助中选择。"));
+            let mut scripted = draft["support_lua"].is_string();
+            if ui.checkbox(&mut scripted, tr("使用受限 Lua 脚本")).changed() {
+                if scripted {
+                    let source = draft.get("_script_draft").and_then(Value::as_str)
+                        .unwrap_or(lom_core::support_script::EXAMPLE).to_owned();
+                    draft["support_lua"] = json!(source);
+                } else if let Some(fields) = draft.as_object_mut() {
+                    if let Some(source) = fields.remove("support_lua") {
+                        fields.insert("_script_draft".into(), source);
+                    }
+                    fields.remove("script_actions");
+                }
+            }
+            if scripted {
+                ui.weak(tr("仅执行脚本。round 为回合，self_hp / enemy_hp 为气血百分比。没有符合条件的动作时不消耗次数。"));
+                ui.weak("heal / stamina / damage / effect  ·  self / enemy");
+                let error_id = ui.make_persistent_id(("support-import", draft["id"].as_str()));
+                if ui.button(tr("导入援助脚本（.lua）")).clicked() {
+                    let result = (|| -> anyhow::Result<()> {
+                        if let Some(path) = crate::file_dialog::asset_files("Lua", &["lua"], false)?
+                            .and_then(|paths| paths.into_iter().next()) {
+                            anyhow::ensure!(std::fs::metadata(&path)?.len() <= 16384, "援助脚本最多 16 KiB");
+                            let source = std::fs::read_to_string(&path)?;
+                            let source = source.trim_start_matches('\u{feff}');
+                            lom_core::support_script::compile(source)
+                                .map_err(|e| anyhow::anyhow!("{}：{e}", path.display()))?;
+                            draft["support_lua"] = json!(source);
+                        }
+                        Ok(())
+                    })();
+                    ui.data_mut(|data| {
+                        data.remove::<String>(error_id);
+                        if let Err(error) = result { data.insert_temp(error_id, error.to_string()); }
+                    });
+                }
+                if let Some(error) = ui.data(|data| data.get_temp::<String>(error_id)) {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                let mut source = draft["support_lua"].as_str().unwrap_or_default().to_owned();
+                if ui.add(egui::TextEdit::multiline(&mut source).code_editor()
+                    .desired_rows(8).desired_width(f32::INFINITY)).changed() {
+                    draft["support_lua"] = json!(source);
+                }
+                if let Err(error) = lom_core::support_script::compile(&source) {
+                    ui.colored_label(ui.visuals().error_fg_color, error.to_string());
+                }
+                return;
+            }
             let Some(effects) = draft["effects"].as_array_mut() else {
                 return;
             };

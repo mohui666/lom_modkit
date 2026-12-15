@@ -2,6 +2,28 @@
 use super::*;
 
 impl App {
+    pub(super) fn new_story_node(&self, kind: &str) -> Value {
+        let mut node = self.catalog.new_node(kind, self.next_id(kind));
+        if kind == "death" {
+            node["death_id"] = json!(self.available_death_ids().next().unwrap());
+        }
+        node
+    }
+
+    fn available_death_ids(&self) -> impl Iterator<Item = String> + '_ {
+        let used: BTreeSet<_> = self.project.stories.values()
+                .flat_map(|story| story["nodes"].as_array().into_iter().flatten())
+                .filter_map(|n| match n["type"].as_str()? {
+                    "death" => n["death_id"].as_str(),
+                    "goto_scene" if n["scene"] == "GameOver" => n["key"].as_str(),
+                    _ => None,
+                })
+                .map(|id| id.trim_start_matches('0'))
+                .collect();
+        (900001_u64..).map(|id| id.to_string())
+            .filter(move |id| !used.contains(id.as_str()))
+    }
+
     pub(super) fn next_id(&self, kind: &str) -> String {
         let s = self.story();
         let ids: BTreeSet<_> = s["nodes"]
@@ -37,7 +59,7 @@ impl App {
             return;
         }
         self.flush();
-        let mut node = self.catalog.new_node(kind, self.next_id(kind));
+        let mut node = self.new_story_node(kind);
         if let Some(Value::Object(preset)) = preset {
             let fields = node.as_object_mut().unwrap();
             fields.extend(preset);
@@ -111,6 +133,12 @@ impl App {
         self.flush();
         let mut clones = self.clipboard.clone();
         echo::rekey(&mut clones);
+        if clones.iter().any(|n| n["type"] == "death") {
+            for (node, id) in clones.iter_mut().filter(|n| n["type"] == "death")
+                .zip(self.available_death_ids()) {
+                node["death_id"] = json!(id);
+            }
+        }
         let story = self.story();
         let imported = story.get("vanilla_import").is_some();
         if imported

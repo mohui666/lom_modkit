@@ -412,8 +412,10 @@ impl App {
                 });
                 ui.separator();
                 if matches!(self.view, View::Stage | View::Portraits) {
+                    let mut size = self.preview.read_size;
+                    let read_size = (self.view == View::Stage).then_some(&mut size);
                     if let Some(resolution) =
-                        preview::resolution::controls(ui, self.preview.resolution)
+                        preview::resolution::controls(ui, self.preview.resolution, read_size)
                     {
                         match preview::resolution::save(
                             &user_root().join("rust/preferences.json"),
@@ -424,6 +426,15 @@ impl App {
                                 self.preview.resolution = resolution;
                             }
                             Err(error) => self.error = Some(crate::error_ui::capture(error)),
+                        }
+                    }
+                    if self.view == View::Stage {
+                        if size != self.preview.read_size {
+                            match preview::resolution::save_setting(&user_root().join("rust/preferences.json"),
+                                "preview_read_size", json!(size)) {
+                                Ok(()) => self.preview.read_size = size,
+                                Err(error) => self.error = Some(crate::error_ui::capture(error)),
+                            }
                         }
                     }
                     ui.separator();

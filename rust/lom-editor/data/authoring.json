@@ -2727,6 +2727,18 @@
           true
         ],
         [
+          "player_effects",
+          "我方决斗效果",
+          "combat_effect_list",
+          true
+        ],
+        [
+          "enemy_effects",
+          "对手决斗效果",
+          "combat_effect_list",
+          true
+        ],
+        [
           "player_supports",
           "我方援助",
           "support_list",

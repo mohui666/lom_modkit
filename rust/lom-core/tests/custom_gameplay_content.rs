@@ -369,3 +369,21 @@ fn activity_only_custom_reward_is_included() {
     let lua = codegen::compile_story(&project.stories["main"], None, None, None).unwrap();
     assert!(lua.contains("mod_item(\"misc\", \"user:demo.token\", 2)"));
 }
+
+#[test]
+fn scripted_support_preserves_source_and_regenerates_actions() {
+    let mut project = fixture();
+    let key = "assets/user/support/demo.friend/content.json";
+    let mut meta = metadata("support", "demo.friend");
+    meta["support_lua"] = json!(lom_core::support_script::EXAMPLE);
+    meta["script_actions"] = json!([{"type":"unknown"}]);
+    project.assets.insert(key.into(), lom_core::stable_json(&meta).unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let out = folder.path().join("script.lommod");
+    project.export(&out).unwrap();
+    let reopened = Project::open(&out).unwrap();
+    assert_eq!(reopened.manifest["min_host_version"], "1.7.2");
+    let saved = reopened.assets[key].json().unwrap();
+    assert_eq!(saved["support_lua"], meta["support_lua"]);
+    assert_eq!(saved["script_actions"][1]["key"], "D101");
+}

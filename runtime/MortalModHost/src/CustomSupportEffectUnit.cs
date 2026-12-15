@@ -36,7 +36,11 @@ namespace MortalModHost
         }
         private IEnumerator Cast(CombatStateEffectParameter param)
         {
-            if (_remaining <= 0 || _casting || param.Source == null || param.Source.IsDead
+            if (_remaining <= 0 || _casting || param.Source == null || param.Source.IsDead) yield break;
+            int round = param.CombatManager.CurrentRounds;
+            float selfHp = param.Source.Stat.CurrentHealthPct;
+            float enemyHp = param.Target != null ? param.Target.Stat.CurrentHealthPct : float.NaN;
+            if (!Definition.Effects.Exists(a => a.Matches(round, selfHp, enemyHp))
                 || Random.Range(0, 100) >= Definition.Chance) yield break;
             _casting = true;
             try
@@ -46,9 +50,11 @@ namespace MortalModHost
                 if (param.Effect.UI != null) yield return param.Effect.UI.Cast();
                 foreach (CustomSupportAction action in Definition.Effects)
                 {
+                    if (!action.Matches(round, selfHp, enemyHp)) continue;
                     CombatActionController target = action.Target == "self" ? param.Source : param.Target;
                     if (target == null || target.IsDead) continue;
-                    if (action.Type == "stamina") yield return target.ModifyStamina(action.Value);
+                    if (action.Type == "effect") yield return target.AddStateEffect(action.Key, 0);
+                    else if (action.Type == "stamina") yield return target.ModifyStamina(action.Value);
                     else yield return target.ModifyHealth(action.Type == "damage" ? -action.Value : action.Value);
                 }
                 if (param.Effect.UI != null)

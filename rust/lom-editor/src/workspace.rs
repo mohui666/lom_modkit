@@ -682,6 +682,7 @@ impl App {
             .unwrap_or(json!({}));
         let theme = shell::Theme::from_id(prefs["ui_theme"].as_str().unwrap_or("classic"));
         preview.resolution = preview::resolution::from_preferences(&prefs);
+        preview.read_size = preview::resolution::read_size(&prefs);
         shell::apply_theme(ctx, theme);
         preview.legacy_character_rotation = prefs["legacy_character_rotation"]
             .as_bool()

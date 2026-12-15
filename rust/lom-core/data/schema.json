@@ -523,6 +523,8 @@
         "player_karma": "num",
         "player_training": "num",
         "player_talents": "list",
+        "player_effects": "list",
+        "enemy_effects": "list",
         "player_supports": "list",
         "enemy_supports": "list",
         "player_skills": "list",

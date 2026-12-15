@@ -164,12 +164,48 @@ fn released_combat_and_battle_nodes_round_trip_with_per_fight_music() {
     assert_eq!(reopened.manifest["min_host_version"], "1.6.8");
     assert_eq!(reopened.stories, edited.stories);
     assert!(reopened.assets.same_contents(&edited.assets).unwrap());
-    let mut entries = package::read_package(&output).unwrap();
+    let entries = package::read_package(&output).unwrap();
     for (chapter, _, music) in selections {
         let lua = std::str::from_utf8(&entries[&format!("lua/{chapter}.lua")]).unwrap();
         assert!(lua.contains(&format!("music={music}")));
     }
 
+    reject_unrelated_combat_lua(&output, &temp);
+}
+
+#[test]
+fn released_duel_accepts_independent_effects_and_rejects_invalid_lists() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../lom-editor/tests/fixtures/showcase3-legacy.lommod");
+    let mut project = Project::open(&fixture).unwrap();
+    let story = project.stories.get_mut("combat_demo").unwrap();
+    let index = story["nodes"].as_array().unwrap().iter()
+        .position(|node| node["type"] == "combat").unwrap();
+    for invalid in [json!(["S905","S905"]), json!(["C011_1"]), json!(["user:demo"]),
+                    json!(["missing"]), json!("S905")] {
+        story["nodes"][index]["player_effects"] = invalid;
+        assert!(validate::validate_story(story).is_err());
+    }
+    story["nodes"][index]["player_effects"] = json!(["S905", "S907"]);
+    story["nodes"][index]["enemy_effects"] = json!(["D101", "S905"]);
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("project");
+    project.save_to(&source).unwrap();
+    let edited = Project::open(&source).unwrap();
+    let output = temp.path().join("effects.lommod");
+    edited.export(&output).unwrap();
+    let reopened = Project::open(&output).unwrap();
+    assert_eq!(reopened.manifest["min_host_version"], "1.7.2");
+    assert_eq!(reopened.stories, edited.stories);
+    assert!(reopened.assets.same_contents(&edited.assets).unwrap());
+    let entries = package::read_package(&output).unwrap();
+    let lua = std::str::from_utf8(&entries["lua/combat_demo.lua"]).unwrap();
+    assert!(lua.contains("player_effects=S905,S907;enemy_effects=D101,S905"));
+    reject_unrelated_combat_lua(&output, &temp);
+}
+
+fn reject_unrelated_combat_lua(output: &Path, temp: &tempfile::TempDir) {
+    let mut entries = package::read_package(output).unwrap();
     entries.remove("package-content.sha256");
     entries
         .get_mut("lua/combat_demo.lua")

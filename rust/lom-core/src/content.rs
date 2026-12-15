@@ -699,6 +699,11 @@ fn normalize_gameplay_metadata(data: &Value, meta: &mut Value) -> Result<()> {
             }
         }
         "support" => {
+            if let Some(script) = data.get("support_lua") {
+                let source = script.as_str().context("support_lua 必须是文本")?;
+                meta["script_actions"] = crate::support_script::compile(source)?;
+                meta["support_lua"] = script.clone();
+            }
             let trigger = data.get("trigger").and_then(Value::as_str).unwrap_or(
                 if data.get("trigger").is_none() {
                     "round_start"
@@ -1045,6 +1050,8 @@ pub fn content_metadata_payload(meta: &Value) -> Value {
             "cost",
             "levels",
             "trigger",
+            "support_lua",
+            "script_actions",
             "chance",
             "uses",
             "effects",

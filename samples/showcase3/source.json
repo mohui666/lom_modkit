@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.7.0",
+    "min_host_version": "1.7.2",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十四节点实机验收",
@@ -1855,6 +1855,12 @@
           "weapon_rate": 0.1,
           "ultimate_rate": 0.05,
           "block_rate": 0.25,
+          "player_effects": [
+            "S104"
+          ],
+          "enemy_effects": [
+            "D101"
+          ],
           "player_supports": [
             "C011_1",
             "user:showcase.lin_aid"
