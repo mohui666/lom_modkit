@@ -379,6 +379,7 @@ impl Workspace {
             old.auto_save_checkpoints,
         );
         let legacy_rotation = old.preview.legacy_character_rotation;
+        let read_size = old.preview.read_size;
         let preview_resolution = old.preview.resolution;
         let startup = old.check_updates_on_startup;
         let library = old.preview.library.clone();
@@ -405,6 +406,7 @@ impl Workspace {
         ) = auto_save;
         next.preview.legacy_character_rotation = legacy_rotation;
         next.preview.resolution = preview_resolution;
+        next.preview.read_size = read_size;
         next.check_updates_on_startup = startup;
         next.recent = recent;
         next.templates = templates;

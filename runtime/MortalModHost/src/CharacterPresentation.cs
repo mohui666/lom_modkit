@@ -16,10 +16,10 @@ namespace MortalModHost
         {
             SayDialog dialog = SayDialog.GetSayDialog();
             if (dialog == null) throw new InvalidOperationException("当前没有可显示画外音的对白框");
-            string previous = dialog.NameText;
-            Color previousColor = dialog.SpeakingCharacter != null ? dialog.SpeakingCharacter.NameColor : Color.white;
             dialog.SetCharacterName(name, Color.white);
-            return () => { if (dialog != null) dialog.SetCharacterName(previous, previousColor); };
+            // Keep the legacy callback ABI. The outgoing box may still be visible
+            // during its fade. SayDialog.SetCharacter owns the next name and color.
+            return () => { };
         }
         private static Vector2 _originalOffsetMin, _originalOffsetMax;
 

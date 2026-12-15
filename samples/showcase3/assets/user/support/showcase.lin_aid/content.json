@@ -6,6 +6,7 @@
   "trigger": "round_start",
   "chance": 100,
   "uses": 3,
+  "support_lua": "if self_hp < 100 then\n    heal(\"self\", 15)\nend\nstamina(\"self\", 5)",
   "effects": [
     {
       "type": "heal",

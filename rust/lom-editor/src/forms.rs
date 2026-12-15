@@ -38,7 +38,7 @@ pub struct Catalog {
     pub schema: Value,
     pub data: Value,
     story_titles: std::collections::BTreeMap<String, String>,
-    character_options:
+    cached_options:
         std::cell::RefCell<std::collections::BTreeMap<(String, String), Vec<(String, String)>>>,
     pub(crate) stage_characters: Option<std::collections::BTreeSet<String>>,
     staged_characters_only: std::cell::Cell<bool>,
@@ -237,7 +237,7 @@ impl Catalog {
                 .expect("embedded authoring schema"),
             data: lom_core::validate::editor_data().clone(),
             story_titles: Default::default(),
-            character_options: Default::default(),
+            cached_options: Default::default(),
             stage_characters: None,
             staged_characters_only: Default::default(),
             parameter_defaults: Default::default(),
@@ -253,7 +253,7 @@ impl Catalog {
             .collect();
     }
     pub fn sync_assets(&mut self, assets: &lom_core::project::Assets) {
-        self.character_options.get_mut().clear();
+        self.cached_options.get_mut().clear();
         self.data = lom_core::validate::catalog_with_assets(assets)
             .unwrap_or_else(|_| lom_core::validate::editor_data().clone());
         self.data["user_images"] = json!([]);
@@ -405,17 +405,17 @@ impl Catalog {
         nodes: &[String],
         stories: &[String],
     ) -> Vec<(String, String)> {
-        let cache_key = is_character_selector(kind)
+        let cache_key = (is_character_selector(kind) || kind == "combat_effect")
             .then(|| (crate::i18n::locale().to_owned(), kind.to_owned()));
         if let Some(options) = cache_key
             .as_ref()
-            .and_then(|key| self.character_options.borrow().get(key).cloned())
+            .and_then(|key| self.cached_options.borrow().get(key).cloned())
         {
             return options;
         }
         let options = self.build_options(kind, node, nodes, stories);
         if let Some(key) = cache_key {
-            self.character_options
+            self.cached_options
                 .borrow_mut()
                 .insert(key, options.clone());
         }
@@ -725,6 +725,15 @@ impl Catalog {
                 })
                 .unwrap_or_default();
         }
+        if kind == "combat_effect" {
+            return rows(&self.data["combat_effects"])
+                .into_iter()
+                .map(|(id, name)| {
+                    let label = crate::i18n::term("combat_effects", &id, &name);
+                    (id.clone(), format!("{label}（{id}）"))
+                })
+                .collect();
+        }
         if kind == "support" {
             let mut options = rows(&self.data["combat_supports"])
                 .into_iter()
@@ -773,7 +782,6 @@ impl Catalog {
             "mode" => "modes",
             "effect" => "effects",
             "menu_dialog" => "menu_dialogs",
-            "death_id" => "death_ids",
             "user_image" | "ending_image" | "intro_image" => "user_images",
             "item" => "items",
             _ => "",
@@ -1415,6 +1423,9 @@ impl Catalog {
     ) -> bool {
         let activity = lom_core::activity_menu::is_activity(node);
         let kind = if activity && kind == "options" { "activity_options" } else { kind };
+        if kind == "death_id" {
+            ui.small(crate::i18n::key("editor.death.number_hint"));
+        }
         if kind == "game_flag" || key == "flag" && node["source"] == "flag_value" {
             return crate::game_flags::field(ui, &self.data, node, key, label, optional);
         }
@@ -2010,6 +2021,7 @@ impl Catalog {
                         | "dice_bands"
                         | "vars"
                         | "combat_talents"
+                        | "combat_effect_list"
                         | "support_list"
                         | "skill_list"
                         | "battle_faction_list"
@@ -2748,7 +2760,6 @@ fn is_selector(kind: &str) -> bool {
                 | "battle_skill"
                 | "effect"
                 | "menu_dialog"
-                | "death_id"
                 | "user_image"
                 | "ending_image"
                 | "intro_image"
@@ -3091,6 +3102,7 @@ fn default_for(kind: &str) -> Value {
         | "dice_bands"
         | "vars"
         | "combat_talents"
+        | "combat_effect_list"
         | "support_list"
         | "skill_list"
         | "battle_faction_list"
@@ -3108,7 +3120,7 @@ fn row_template(kind: &str) -> Value {
         "dice_bands" => json!({"text":"结果","goto":""}),
         "vars" => json!({"name":"","value":""}),
         "combat_talents" => json!({"key":"","level":1}),
-        "support_list" | "skill_list" => json!(""),
+        "combat_effect_list" | "support_list" | "skill_list" => json!(""),
         "battle_faction_list" => json!({"id":"","people":1}),
         "official_characters" => json!("player"),
         "custom_shop_items" => json!({"category":"misc","item":"","count":1}),
@@ -3322,12 +3334,8 @@ fn array_editor(
         }
         changed = true;
     }
-    let reference_kind = if kind == "skill_list" {
-        "skill"
-    } else {
-        "support"
-    };
-    let reference_list = matches!(kind, "support_list" | "skill_list");
+    let reference_kind = kind.strip_suffix("_list").unwrap_or(kind);
+    let reference_list = matches!(kind, "combat_effect_list" | "support_list" | "skill_list");
     let can_add = if kind == "activity_options" {
         ui.small(crate::i18n::key("activity.free_row_help"));
         array.len() < lom_core::activity_menu::MAX_ROWS
@@ -6581,18 +6589,16 @@ fn number(ui: &mut Ui, row: &mut Value, key: &str, min: i64, max: i64) -> bool {
 }
 fn typed_row(c: &Catalog, ui: &mut Ui, row: &mut Value, kind: &str) -> Option<bool> {
     let mut changed = false;
-    if matches!(kind, "support_list" | "skill_list") {
-        let reference_kind = if kind == "skill_list" {
-            "skill"
-        } else {
-            "support"
-        };
+    if matches!(kind, "combat_effect_list" | "support_list" | "skill_list") {
+        let reference_kind = kind.strip_suffix("_list").unwrap_or(kind);
         let mut selected = json!({"support":row.clone()});
         changed |= pick(
             ui,
             &mut selected,
             "support",
-            if kind == "skill_list" {
+            if kind == "combat_effect_list" {
+                "决斗效果"
+            } else if kind == "skill_list" {
                 "自创招式"
             } else {
                 "决斗援助"
@@ -6759,6 +6765,33 @@ mod catalog_parity_tests {
         number_duplicate_labels(&mut aliases);
         assert!(aliases.iter().all(|(_, name)| name == "同名"));
     }
+    #[test]
+    fn duel_effects_and_feitian_disciple_are_searchable() {
+        let catalog = Catalog::new();
+        let options = |kind| catalog.options(kind, &Value::Null, &[], &[]);
+        let effects = options("combat_effect");
+        assert!(effects.iter().any(|(id, label)| id == "S905" && label.contains("S905")));
+        assert!(effects.iter().any(|(id, _)| id == "D101"));
+        assert!(!effects.iter().any(|(id, _)| id == "C011_1"));
+        for kind in ["character", "official_character"] {
+            assert!(options(kind).iter().any(|(id, label)| id == "trainee431"
+                && ["飞天女弟子", "飛天女弟子", "비천문 여제자"].iter().any(|name| label.contains(name))));
+        }
+        let mut node = json!({"type":"combat","id":"duel","character":"artist1",
+            "player_effects":["S905","S907"],"enemy_effects":["D101"]});
+        let before = node.clone();
+        let ctx = egui::Context::default();
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("problem-field"), "player_effects".to_string()));
+        for _ in 0..2 {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(!catalog.node_form(ui, &mut node, &[], &[]).changed);
+                });
+            });
+            assert_eq!(node, before);
+        }
+    }
+
     #[test]
     fn character_numbers_agree_across_selectors_and_preserve_user_names() {
         let mut catalog = Catalog::new();

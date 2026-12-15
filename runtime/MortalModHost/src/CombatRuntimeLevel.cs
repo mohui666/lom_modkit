@@ -49,6 +49,7 @@ namespace MortalModHost
         {
             if (config == null || config.List == null)
                 throw new InvalidOperationException("CombatLevelConfig 不可用");
+            CustomGameplayRuntime.ValidateDuelEffects(CombatManager.Instance.EffectDatabase);
             CustomGameplayRuntime.ValidateOfficialSupports(CombatManager.Instance.EffectDatabase);
             string character = GameplaySession.ConfigString("character");
             CombatStat identity = CombatCharacterPolicy.IsUserCharacter(character) ? null

@@ -1240,3 +1240,14 @@ fn dragging_a_parallel_track_is_one_undoable_edit_and_roundtrips() {
         resized
     );
 }
+
+#[test]
+fn death_numbers_skip_used_values_across_chapters() {
+    let mut app = app();
+    app.project.stories.insert("another".into(), json!({"nodes":[
+        {"type":"death","death_id":"0900001"},
+        {"type":"goto_scene","scene":"GameOver","key":"900002"}
+    ]}));
+    assert_eq!(app.new_story_node("death")["death_id"], "900003");
+    assert!(app.catalog.options("death_id", &Value::Null, &[], &[]).is_empty());
+}

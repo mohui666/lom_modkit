@@ -2,11 +2,11 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.7.1 · Windows x64 · 只需一个 exe**
+**当前版本 1.7.2 · Windows x64 · 只需一个 exe**
 
-骰子检定可按属性、天赋等级或好感点数计算加成。例如嘴力 50，倍率设为 0.5，满足条件后就会加 25 点。编辑时可以输入试算值，查看加减明细和各档概率。
+决斗可分别为双方添加原版状态，自定义援助可按回合和气血百分比触发。画面预览支持独立调节字号，死亡画面会自动分配编号。[决斗效果与脚本援助](docs/chs/author_tools.md#决斗效果与脚本援助) · [预览字号](docs/chs/software_usage.md#预览字号)
 
-[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.1/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.7.1/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.1) · [全部文档](docs/README.md)
+[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.2/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.7.2/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.2) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -19,7 +19,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「重新配置游戏环境」同步 Host 1.7.1，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「重新配置游戏环境」同步 Host 1.7.2，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |

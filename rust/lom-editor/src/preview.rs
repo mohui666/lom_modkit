@@ -1635,6 +1635,7 @@ fn editable_mood<'a>(node: &'a Value, character: &str) -> Option<(Option<usize>,
 }
 pub struct Preview {
     pub(crate) resolution: [u32; 2],
+    pub(crate) read_size: u8,
     pub(crate) stage_only: bool,
     pub(crate) drop_rect: Option<Rect>,
     pub(crate) missing_images: std::collections::BTreeSet<String>,
@@ -1731,6 +1732,7 @@ impl Preview {
                 .unwrap_or(json!({}));
         Self {
             resolution: resolution::DEFAULT,
+            read_size: 0,
             stage_only: false,
             drop_rect: None,
             missing_images: Default::default(),
@@ -3612,32 +3614,12 @@ impl Preview {
                 .unwrap_or("character");
             let metrics = dialogue::Layout::new(&state["dialog"],self.resolution);
             let unit=(rect.width()/1920.).min(rect.height()/1080.);
-            let dr = if mode == "center" {rect} else {
-                Rect::from_min_max(Pos2::new(rect.left(),rect.bottom()-250.*unit),rect.right_bottom())
-            };
-            painter.rect_filled(dr, 0., Color32::from_black_alpha(195));
-            let speaker = Pos2::new(rect.center().x-410.*unit,dr.top()+21.*unit);
-            let character = dialog
-                .get("character")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            if mode == "character" || mode == "think" || mode == "offscreen" {
-                if mode != "offscreen" {
-                    let title = preview_character_title(p, &state, character);
-                    if !title.is_empty() {
-                        painter.text(
-                            speaker - Vec2::new(0.,3.*unit),
-                            egui::Align2::RIGHT_BOTTOM,
-                            title,
-                            FontId::proportional((37.*unit).max(1.)),
-                            Color32::from_rgb(246, 241, 221),
-                        );
-                    }
-                }
-                painter.text(
-                    speaker,
-                    egui::Align2::RIGHT_TOP,
-                    if mode == "offscreen" {
+            let reveal = elapsed.zip(dialogue_preview_speed(node)).map(|(t,speed)|
+                ((dialogue::typing_time(node,t)*speed) as usize).saturating_add(usize::from(node["auto_continue"] == true && node.get("cues").is_none())));
+            let character = text(&state["dialog"], "character");
+            let named = matches!(mode, "character" | "think" | "offscreen");
+            let name = if named {
+                if mode == "offscreen" {
                         dialog
                             .get("speaker_name")
                             .and_then(Value::as_str)
@@ -3650,14 +3632,30 @@ impl Preview {
                             .and_then(Value::as_str)
                             .map(str::to_owned)
                             .unwrap_or_else(|| character_display_name(p, character))
-                    },
-                    FontId::proportional((54.*unit).max(1.)),
-                    Color32::from_rgb(221, 168, 110),
-                );
+                    }
+            } else { String::new() };
+            let title = if named && mode != "offscreen" {
+                preview_character_title(p, &state, character)
+            } else { String::new() };
+            let actual = metrics.size * rect.width() / self.resolution[0].max(1) as f32;
+            if !self.stage_only && actual < self.read_size as f32 {
+                dialogue::readable(ui, rect, &state["dialog"], &name, &title, self.read_size as f32, reveal);
+            } else {
+                let dr = if mode == "center" { rect } else {
+                    Rect::from_min_max(Pos2::new(rect.left(), rect.bottom()-250.*unit), rect.right_bottom())
+                };
+                painter.rect_filled(dr, 0., Color32::from_black_alpha(195));
+                let speaker = Pos2::new(rect.center().x-410.*unit, dr.top()+21.*unit);
+                if !title.is_empty() {
+                    painter.text(speaker - Vec2::new(0.,3.*unit), egui::Align2::RIGHT_BOTTOM,
+                        title, FontId::proportional((37.*unit).max(1.)), Color32::from_rgb(246,241,221));
+                }
+                if named {
+                    painter.text(speaker, egui::Align2::RIGHT_TOP, name,
+                        FontId::proportional((54.*unit).max(1.)), Color32::from_rgb(221,168,110));
+                }
+                metrics.paint(&painter,rect,self.resolution,reveal);
             }
-            let reveal = elapsed.zip(dialogue_preview_speed(node)).map(|(t,speed)|
-                ((dialogue::typing_time(node,t)*speed) as usize).saturating_add(usize::from(node["auto_continue"] == true && node.get("cues").is_none())));
-            metrics.paint(&painter,rect,self.resolution,reveal);
         }
         if let Some(card) = card_data(p, node) {
             if card.kind == "ending" {

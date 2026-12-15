@@ -79,16 +79,35 @@ namespace MortalModHost
                     throw new FormatException("援助 trigger 必须是 round_start/after_action/after_hit");
                 data.Chance = Number(root, "chance", 100, 0, 100);
                 data.Uses = Number(root, "uses", 1, 1, 99);
-                foreach (object row in Rows(root, "effects", 1, 16))
+                bool scripted = root.ContainsKey("support_lua");
+                if (scripted && string.IsNullOrWhiteSpace(Text(root, "support_lua", null)))
+                    throw new FormatException("援助脚本不能为空");
+                // Executable input is restricted to the compiler's typed action list.
+                foreach (object row in Rows(root, scripted ? "script_actions" : "effects", 1, 16))
                 {
                     var effect = Object(row, "effects");
                     string action = Text(effect, "type", null), target = Text(effect, "target", null);
-                    if (action != "damage" && action != "heal" && action != "stamina")
-                        throw new FormatException("援助效果 type 必须是 damage/heal/stamina");
+                    if (action != "damage" && action != "heal" && action != "stamina" && !(scripted && action == "effect"))
+                        throw new FormatException("援助动作无效：" + action);
                     if (target != "self" && target != "enemy")
                         throw new FormatException("援助效果 target 必须是 self/enemy");
-                    data.Effects.Add(new CustomSupportAction { Type = action, Target = target,
-                        Value = Number(effect, "value", null, 1, 999999) });
+                    var item = new CustomSupportAction { Type = action, Target = target };
+                    if (action == "effect") {
+                        item.Key = Text(effect, "key", null);
+                        if (string.IsNullOrWhiteSpace(item.Key)) throw new FormatException("援助效果缺少原版编号");
+                    } else item.Value = Number(effect, "value", null, 1, 999999);
+                    if (scripted && effect.ContainsKey("when"))
+                    {
+                        var when = Object(effect["when"], "when");
+                        item.Field = Text(when, "field", null);
+                        item.Op = Text(when, "op", null);
+                        if (item.Field != "round" && item.Field != "self_hp" && item.Field != "enemy_hp")
+                            throw new FormatException("未知援助条件");
+                        if (Array.IndexOf(new[] { "<", ">", "<=", ">=", "==", "~=" }, item.Op) < 0)
+                            throw new FormatException("未知援助比较符");
+                        item.Limit = Number(when, "limit", null, 0, item.Field == "round" ? 999999 : 100);
+                    }
+                    data.Effects.Add(item);
                 }
             }
             else if (type == "talent")
@@ -174,6 +193,26 @@ namespace MortalModHost
     }
     internal sealed class CustomTalentGrant { internal string Talent; internal int Level; }
     internal sealed class CustomStatValue { internal string Stat; internal int Value; }
-    internal sealed class CustomSupportAction { internal string Type, Target; internal int Value; }
+    internal sealed class CustomSupportAction
+    {
+        internal string Type, Target, Key, Field, Op;
+        internal int Value, Limit;
+        internal bool Matches(int round, float selfHp, float enemyHp)
+        {
+            if (Field == null) return true;
+            float actual = Field == "round" ? round : Field == "self_hp" ? selfHp : enemyHp;
+            if (float.IsNaN(actual)) return false;
+            switch (Op)
+            {
+                case "<": return actual < Limit;
+                case ">": return actual > Limit;
+                case "<=": return actual <= Limit;
+                case ">=": return actual >= Limit;
+                case "==": return actual == Limit;
+                case "~=": return actual != Limit;
+                default: return false;
+            }
+        }
+    }
     internal sealed class CustomConsumableEffect { internal string Type, Stat; internal int Value; }
 }

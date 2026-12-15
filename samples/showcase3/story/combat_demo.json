@@ -116,6 +116,12 @@
       "weapon_rate": 0.1,
       "ultimate_rate": 0.05,
       "block_rate": 0.25,
+      "player_effects": [
+        "S104"
+      ],
+      "enemy_effects": [
+        "D101"
+      ],
       "player_supports": [
         "C011_1",
         "user:showcase.lin_aid"

@@ -603,6 +603,12 @@ Steam Build 27232455 复核了上述回合结算序列。`CombatEventConditionRo
 
 `CombatStateEffectDatabase.GetByKey(string)` 读取当前决斗使用的效果，`CombatStateEffectScriptable.StateType` 为 `Support` 时才作为原版支援处理。编辑器目录来源为安装游戏中该数据库的 196 个唯一支援键。Host 调用 `CombatActionController.AddStateEffect(string,int)` 使用原版效果、图标和触发逻辑。
 
+## 2026-12-15 决斗初始状态
+
+用安装版 `Mortal.Combat.dll` 的 `CombatActionController`、`CombatStateEffectDatabase` 和 `CombatStateType` 核对。原版 `IEnumerator InitSkill()` 按天赋优先级调用 `IEnumerator AddStateEffect(string key, int addRounds)`。后者从数据库按键取定义，为当前角色创建状态实例，再交给原版 `AddEffect` 检查条件和生效。Host 在原迭代器完成后、援助之前调用相同入口，额外回合为 0。`bool ExistEffect(string key)` 只检查当前角色已有的状态，避免对天赋产生的同键状态重复施加。原版效果定义不改写。
+
+`sharedassets6.assets` 中 `CombatStateEffectDatabase._items` 按数据库顺序取每个键的首项。将 `Buff` 和 `Debuff` 的 617 个唯一键及显示名收录在 `data/ref/combat_effects.json`。排除 `Support`，开战前用实际数据库检查类型与效果单元。
+
 ## 2026-12-01 对白文字显示速度
 
 本机 `Fungus.SayDialog.GetSayDialog()` 取得活动对白框，`GetWriter()` 从同一物体取 Writer。原版 `Writer.Write(...)` 将台词分词后交给 `ProcessTokens(List<TextTagToken>,bool,Action)`。该方法每句从 `writingSpeed` 初始化当前速度，并处理 `TokenType.SpeedStart`。Host 在选定 Writer 开始本句时插入此 token，以字/秒传入数值。`CharacterSayDialog.DoSay` 在此之前调用 `TextLineSpacingConfig.CheckTextSize(string)` 按原字符串长度选择行距，因此速度只传给 Writer，台词和本地化键沿用原入口。
@@ -644,3 +650,9 @@ Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSl
 本机剧情场景中，`Fungus.LuaBindings.AddBindings` 将 `topmaskgradient` 绑定到 `Mortal.Core.CommonPanel`。节点调用 `CommonPanel.Show(bool)`，显示时原版执行 0.75 秒淡入，关闭时停用该面板对象。
 
 屏幕闪光沿用 `flowcharts.common` 的 `flash` 块。原版从 `FlashName` 选择 `Fungus.SetAnimBool` 的动画参数，并用 `FlashDuration` 作为 `Fungus.Wait` 的秒数。节点先设置两个变量，再执行该块。
+
+## 2026-12-15 画外音与条件援助
+
+定向核对安装版 `Fungus.SayDialog.SetCharacter(Character)`，非空角色会调用 `SetCharacterName(string, Color)` 刷新名字和颜色，空角色清空名字。`Mortal.Core.CharacterSayDialog.SetCharacterName(string, Color)` 同时刷新称号。画外音保留旧 Lua 的收尾回调，不在淡出时写回 narrative 的名字。下一句通过原有 setcharacter 路径接管。
+
+`Mortal.Combat.CombatStateEffectParameter.Source/Target` 对应持有者和对手。`CombatActionController.Stat` 返回 `CombatStatController`，其 `CurrentHealthPct` 已是 0～100 标度。援助在原有触发时机读取该值及 `CombatManager.CurrentRounds`，按触发前快照判断，状态使用同一 `AddStateEffect(string,int)` 入口。

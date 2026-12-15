@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.7.1 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.1)
+1.7.2 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.2)
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -264,6 +264,8 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 1.4 的玩法内容沿用 `content_schema:1`，新增 `item`、`martial`、`support`、`skill` 类型，详细字段见[用户内容库](user_content.md#自定义物品功法援助与招式)。`item`、`item_check`、奖励的物品 ID 可引用本包 `user:` 内容：book 对应 martial，misc/special/consumable 对应同类别 item。事件结果的 item 动作也可使用 `key=user:...`。`custom_shop` 仅允许 book/misc/special，明确拒绝原版界面不展示的 consumable。类别不符、缺失定义或非法引用会拒绝打包。
 
+在「决斗 → 决斗效果」分别添加我方 `player_effects` 和对手 `enemy_effects`。可按名称或 ID 搜索原版增益和减益，例如 `"player_effects":["S905","S907"],"enemy_effects":["D101"]`。每方最多 16 个不同的效果，同一效果可分配给双方。天赋初始化后按列表顺序添加，跳过该方已有的同键状态。持续回合和触发条件沿用原版，效果仅用于本场，不会解锁天赋。支援在援助栏选择。非空列表需要 Host 1.7.2，仍使用 v3 包格式。
+
 `combat` 可选 `player_supports`、`enemy_supports` 字符串列表，各最多 16 项且不重复。列表可混填原版支援 ID（例如 `C011_1`）与本包 `user:` support 引用。`player_skills`、`enemy_skills` 各最多 8 项且不重复，使用本包 `user:` skill 引用。自定义援助和招式需要 Host 1.4.0，原版支援需要 Host 1.6.16。导出时按实际内容设置最低版本。
 
 `combat.background` 保留 `center`、`backmountain` 等既有场景 ID，也接受决斗专用清单 `editor_data.combat_backgrounds` 中的 `combat:<Sprite.name>`，如 `combat:back_combat_backmountain_1`。当前收录 28 项；这些 ID 不可用于 `scene.view`，也不是 `user:` 图片或可自行填写的 Addressables 路径。Host 按原版 `CombatLevel.BackImage` 的精确 Sprite 引用加载，图片不打入作品包。只有使用专用 ID 的导出包自动提高最低 Host 要求到 **1.6.2**，旧背景的最低要求不因此改变。
@@ -285,7 +287,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `wait` | `seconds` | `wait(seconds)` |
 | `end` | 可选 `next_script` | 有：`SetNextScript("MOD_<modid>_<id>")`+`Init()` 链到同包脚本；无：`ChangeScene("Free","","")` 回自由模式 |
 | `free_trigger` | `position`(地图位置 id：Center/Mall/Alchemy/Forge/BackMountain/Room1/Room2/Door/Study/Kitchen/Secret)、`script`(同包脚本 id)；可选 `when_month`(`any` 或 `"1"`~`"12"`)、`when_stage`(`any`/`"1"`/`"2"`/`"3"`)、`when_flag_set`、`when_flag_clear`、`when_affinity`(人物 id，留空=不判定)、`when_affinity_min`、`note`(只给自己看的备注) | **声明型节点**：本身不产生任何运行时指令，只登记一条自由模式触发器；打包时自动汇总进 `manifest.campaign.triggers`（清单里手写的排在前面，其次按「文件名序 → 节点顺序」）。因此它可以放在 `end` 之后而不影响收尾校验——判「末节点能否收尾」时会跳过声明型节点。打包器在顶层 `node_free_triggers` 保存本次生成项的快照；再次导入导出时先移除旧生成项，再按当前节点登记，因此修改或删除节点会同步生效。手写清单项保留原优先级；请勿手改该快照。好感度下限必须为 Int32 整数。放在剧情中间时按普通节点顺延到下一个节点 |
-| `death` | `text`（必填非空，多行合法）、`death_id`（必填）；可选 `title`（str，缺省「勝敗乃兵家常事」）、旧字段 `next` | **死亡文本**：黑屏过渡（view="black"）→ `mod_set_death_text(title, text)`（两参 lua_str 字面量，**不进 texts.json / 已读系统**）→ `luamanager.ChangeScene("GameOver", death_id, "Title")` 进**官方 GameOver 死亡画面**（黑底红字 + 读档/标题按钮，见 §6）；原版不读取自定义 next，旧值忽略并警告。`death_id` 必须是 ≥900000 的 mod 专属数字 id（否则 LomcError，见「死亡/结局 id 约定」）。终止节点（自带流转，不允许显式 goto，可作末节点收尾） |
+| `death` | 新建时跨章节自动分配未使用的专用编号，从 `900001` 起，可手动改成 ≥900000 的数字。原版死亡画面使用 `goto_scene` → `GameOver`。`text`（必填非空，多行合法）、`death_id`（必填）；可选 `title`（str，缺省「勝敗乃兵家常事」）、旧字段 `next` | **死亡文本**：黑屏过渡（view="black"）→ `mod_set_death_text(title, text)`（两参 lua_str 字面量，**不进 texts.json / 已读系统**）→ `luamanager.ChangeScene("GameOver", death_id, "Title")` 进**官方 GameOver 死亡画面**（黑底红字 + 读档/标题按钮，见 §6）；原版不读取自定义 next，旧值忽略并警告。`death_id` 必须是 ≥900000 的 mod 专属数字 id（否则 LomcError，见「死亡/结局 id 约定」）。终止节点（自带流转，不允许显式 goto，可作末节点收尾） |
 | `raw` | `code` | 原生 Lua 逃逸口：原样插入代码（多行合法）。**机制兜底**：任何节点表达不了的官方机制用它 |
 | `native_action` | `operations`，可选 `wait_after` | 普通章节可执行已登记的原版调用与赋值，也可从章节返回。结构化整章使用同一节点承载原版操作，编译时保留原作用域和来源。 |
 | `native_branch` | `condition`、`success`、`failure` | 普通章节和结构化原版整章均可使用表达式分支。成立和不成立分别指向本章的实际节点 ID。 |
@@ -739,6 +741,8 @@ Host 1.5.15 支持在人物 `show` 和 `cg` 的 picture/item/event/big 显示步
 未填写时保留旧提示行为；`stat.display`、`enemy.display` 和 `stat_set.update` 继续支持，新字段优先。`stat_set` 显示变化后仍调用实际设置接口，修复旧 `update=true` 只提示不写值的问题；旧 v3 包可继续导入，重新导出后生效。心上人仍以数值编号保存，编辑器提供人名选择，不改变原版属性上下限。
 
 ### 无立绘画外音（Host 1.5.1）
+
+Host 1.7.2 保留画外音署名直至对白框淡出或下一句更新说话人。旧包沿用原有回调，无需重新导出。
 
 `say` 的 `mode: "offscreen"` 使用对话框显示声音，不加载、聚焦或复用人物立绘。`speaker_name` 可填写显示姓名，省略或空白时显示“？？？”。支持普通对白已有的字号、语音和明确指定人物的本句气泡；下一句对白恢复自己的姓名。
 

@@ -1632,6 +1632,8 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                     &[
                         ("talents", &["key", "level"]),
                         ("player_talents", &["key", "level"]),
+                        ("player_effects", &["id"]),
+                        ("enemy_effects", &["id"]),
                         ("player_supports", &["id"]),
                         ("enemy_supports", &["id"]),
                         ("player_skills", &["id"]),

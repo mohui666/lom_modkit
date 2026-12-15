@@ -1753,8 +1753,22 @@ fn pack_documents(
     }
     entries.insert(STORY_HASH.into(), integrity.into_bytes());
     add_user_content(&mut entries, assets, &stories, scenario.as_ref(), &manifest)?;
-    if has_lover_bindings(&entries)? || stories.values().any(validate::needs_authoring_host) {
-        let required = validate::AUTHORING_MIN_HOST;
+    let combat_effects = stories.values().any(|story| {
+        crate::parallel::story_actions(story).any(|(_, node)| {
+            node["type"] == "combat" && ["player_effects", "enemy_effects"].iter()
+                .any(|field| node[*field].as_array().is_some_and(|rows| !rows.is_empty()))
+        })
+    });
+    let scripted_support = entries.iter().any(|(path, bytes)| {
+        path.starts_with("assets/user/support/") && path.ends_with("/content.json")
+            && serde_json::from_slice::<Value>(bytes).is_ok_and(|meta| meta["support_lua"].is_string())
+    });
+    if scripted_support || combat_effects || has_lover_bindings(&entries)? || stories.values().any(validate::needs_authoring_host) {
+        let required = if scripted_support || combat_effects {
+            "1.7.2"
+        } else {
+            validate::AUTHORING_MIN_HOST
+        };
         if validate::host_below(&manifest, "min_host_version", required)? {
             manifest["min_host_version"] = json!(required);
             if validate::host_below(&manifest, "tested_host_version", required)? {

@@ -431,6 +431,12 @@
     "ja": "趙活の能力値",
     "ko": "조활 능력치"
   },
+  "usability.combat.effects": {
+    "chs": "决斗效果",
+    "cht": "決鬥效果",
+    "ja": "決闘効果",
+    "ko": "결투 효과"
+  },
   "usability.combat.skills": {
     "chs": "技能、援助与招式",
     "cht": "技能、援助與招式",

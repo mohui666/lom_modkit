@@ -73,6 +73,69 @@ fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     TAG.replace_all(body, "")
 }
 
+/// Editor-only reading view. Preserve the full layout while the writer reveals text.
+pub(super) fn readable(ui: &mut egui::Ui, rect: Rect, node: &Value, name: &str,
+    title: &str, size: f32, reveal: Option<usize>) {
+    let center = node["mode"] == "center";
+    let body = visible(text(node, "text"));
+    let width = (rect.width() - 20.).max(1.);
+    let mut job = egui::text::LayoutJob::simple(body.to_string(), FontId::proportional(size),
+        Color32::from_rgb(246, 241, 221), width);
+    if let Some((byte, _)) = reveal.and_then(|n| body.grapheme_indices(true).nth(n)) {
+        let mut hidden = job.sections[0].clone();
+        hidden.byte_range.start = byte;
+        hidden.format.color = Color32::TRANSPARENT;
+        job.sections[0].byte_range.end = byte;
+        job.sections.push(hidden);
+    }
+    if center && node["text_align"] != "left" {
+        job.halign = egui::Align::Center;
+    }
+    let galley = ui.painter().layout_job(job);
+    let header = if name.is_empty() { 0. } else { size * 1.55 };
+    let height = (galley.size().y + header + 12.).min(rect.height() * if center {1.} else {0.55});
+    let mut panel = rect;
+    if !center { panel.min.y = panel.bottom() - height; }
+    ui.painter().rect_filled(panel, 0., Color32::from_black_alpha(206));
+    let mut inner = panel.shrink2(Vec2::new(10., 6.));
+    if center { inner.min.y = inner.min.y.max(rect.center().y - height / 2.); }
+    if !name.is_empty() {
+        let heading = if title.is_empty() { name.to_owned() } else { format!("{name}  ·  {title}") };
+        ui.painter().with_clip_rect(inner).text(inner.left_top(), egui::Align2::LEFT_TOP,
+            heading, FontId::proportional(size), Color32::from_rgb(239,185,120));
+        inner.min.y += header;
+    }
+    if !inner.is_positive() { return; }
+    let mut area = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    area.set_clip_rect(inner.intersect(ui.clip_rect()));
+    let scroll = egui::ScrollArea::vertical().id_salt(("read-dialogue", text(node, "id"), body.as_ref()))
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(&mut area, |ui| {
+            let (space, _) = ui.allocate_exact_size(Vec2::new(width, galley.size().y), egui::Sense::hover());
+            let mut pos = space.left_top();
+            if center && node["text_align"] != "left" { pos.x += width / 2.; }
+            if let Some(n) = reveal {
+                let index = body.graphemes(true).take(n).map(|g| g.chars().count()).sum();
+                let cursor = galley.pos_from_cursor(egui::text::CCursor::new(index));
+                if galley.size().y > inner.height() {
+                    ui.scroll_to_rect(cursor.translate(pos.to_vec2()), None);
+                }
+            }
+            ui.painter().galley(pos, galley, Color32::WHITE);
+        });
+    let total = scroll.content_size.y;
+    if total > inner.height() + 0.5 {
+        let track = Rect::from_min_size(Pos2::new(inner.right() + 3., inner.top()),
+            Vec2::new(3., inner.height()));
+        let thumb = (track.height() * track.height() / total).clamp(1., track.height().max(1.));
+        let progress = (scroll.state.offset.y / (total - track.height())).clamp(0., 1.);
+        ui.painter().rect_filled(track, 1., Color32::from_white_alpha(55));
+        ui.painter().rect_filled(Rect::from_min_size(
+            track.min + Vec2::new(0., (track.height() - thumb) * progress),
+            Vec2::new(3., thumb)), 1., Color32::from_rgb(239,185,120));
+    }
+}
+
 pub(crate) struct Layout {
     pub(crate) bounds: Rect,
     pub(crate) size: f32,
@@ -410,6 +473,25 @@ fn split_markup(source: &str, cuts: &[usize]) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn readable_preview_wraps_long_dialogue_during_reveal_without_editing_it() {
+        let ctx = egui::Context::default();
+        for mode in ["character", "offscreen", "think", "narrative", "center"] {
+            let node = serde_json::json!({"id":"line","mode":mode,"text":"这是很长的一句话。".repeat(50)});
+            let original = node.clone();
+            for cursor in [Some(0), Some(2), Some(80), Some(440), None] {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(320.,180.));
+                        let name = if matches!(mode, "center" | "narrative") { "" } else { "远处的声音" };
+                        super::readable(ui, rect, &node, name, "", 18., cursor);
+                    });
+                });
+            }
+            assert_eq!(node, original);
+        }
+    }
+
     #[test]
     fn split_keeps_paired_markup_quotes_and_combining_characters() {
         let body = format!(

@@ -1966,6 +1966,25 @@
   "editor.combat.dialogue_enemy_guest": {
     "chs": "敌方第三人", "cht": "敵方第三人", "en": "Enemy speaker", "ja": "敵方の第三者", "ko": "적군 제3자"
   },
+  "editor.death.number_hint": {
+    "chs":"自动分配，可改为 900000 及以上的数字。原版死亡画面请用切换场景 → GameOver。",
+    "cht":"自動分配，可改為 900000 及以上的數字。原版死亡畫面請用切換場景 → GameOver。",
+    "ja":"自動採番。900000 以上の数字に変更できます。原作の死亡画面はシーン変更 → GameOver。",
+    "ko":"자동으로 부여되며 900000 이상으로 변경 가능합니다. 원작 화면은 장면 전환 → GameOver에서 선택하세요。",
+    "en":"Assigned automatically. Enter 900000 or higher. Use Change Scene → GameOver for original scenes."
+  },
+  "editor.preview.read_size": {
+    "chs":"预览字号","cht":"預覽字級","ja":"プレビュー文字","ko":"미리보기 글자","en":"Preview text"
+  },
+  "editor.preview.actual_size": {
+    "chs":"原比例","cht":"原比例","ja":"原寸比","ko":"원본 비율","en":"Original scale"
+  },
+  "editor.preview.read_hint": {
+    "chs":"设置预览文字的最小字号，不改变游戏、视频和分行检查。","cht":"設定預覽文字的最小字級，不改變遊戲、影片和分行檢查。",
+    "ja":"プレビューの最小文字サイズ。ゲーム、動画、改行チェックには影響しません。",
+    "ko":"미리보기 최소 글자 크기입니다. 게임, 영상 및 줄바꿈 검사에 영향을 주지 않습니다.",
+    "en":"Minimum preview text size. Game, video and line checks are unchanged."
+  },
   "editor.combat.official_support": {
     "chs": "{name}（原版 {id}）", "cht": "{name}（原版 {id}）", "en": "{name} (Base game {id})", "ja": "{name}（原作 {id}）", "ko": "{name} (본편 {id})"
   },

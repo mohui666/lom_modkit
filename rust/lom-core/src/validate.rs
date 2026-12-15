@@ -37,6 +37,8 @@ pub fn editor_data() -> &'static Value {
     DATA.get_or_init(|| {
         let mut data: Value = serde_json::from_str(include_str!("../../../data/editor_data.json"))
             .expect("embedded official catalog");
+        data["combat_effects"] = serde_json::from_str(include_str!("../../../data/ref/combat_effects.json"))
+            .expect("embedded official duel effect catalog");
         data["combat_supports"] = serde_json::from_str(include_str!("../../../data/ref/combat_supports.json"))
             .expect("embedded official support catalog");
         data
@@ -731,6 +733,8 @@ fn combat(n: &Value, catalog: &Value) -> Result<()> {
     }
     combat_round_script(n)?;
     for field in [
+        "player_effects",
+        "enemy_effects",
         "player_supports",
         "enemy_supports",
         "player_skills",
@@ -744,7 +748,13 @@ fn combat(n: &Value, catalog: &Value) -> Result<()> {
             ensure!(rows.len() <= maximum, "{field} 最多 {maximum} 项");
             let mut seen = BTreeSet::new();
             for raw in rows {
-                if field.ends_with("skills") || user(raw) {
+                if field.ends_with("effects") {
+                    ensure!(
+                        raw.is_string() && array(&editor_data()["combat_effects"])
+                            .iter().any(|entry| entry["id"] == *raw),
+                        "{field} 找不到决斗效果 {raw}，请从原版决斗效果中重新选择，支援请填入援助栏"
+                    );
+                } else if field.ends_with("skills") || user(raw) {
                     user_ref(raw, field)?;
                 } else {
                     ensure!(

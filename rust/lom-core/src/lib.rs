@@ -7,6 +7,7 @@ pub mod character_profile;
 pub mod codegen;
 pub mod conflicts;
 pub mod content;
+pub mod support_script;
 pub mod content_library;
 pub mod cues;
 pub mod dice;

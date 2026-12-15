@@ -39,6 +39,17 @@ pub(crate) fn save(path: &Path, resolution: [u32; 2]) -> anyhow::Result<()> {
         valid(resolution),
         crate::i18n::key("editor.preview.resolution_invalid")
     );
+    save_setting(path, "preview_resolution", json!(resolution))
+}
+
+pub(crate) fn read_size(prefs: &Value) -> u8 {
+    match prefs["preview_read_size"].as_u64() {
+        Some(n @ (0 | 12 | 14 | 16 | 18 | 20)) => n as u8,
+        _ => 14,
+    }
+}
+
+pub(crate) fn save_setting(path: &Path, key: &str, value: Value) -> anyhow::Result<()> {
     let mut prefs = if path.exists() {
         lom_core::load_json(path)?
     } else {
@@ -48,7 +59,7 @@ pub(crate) fn save(path: &Path, resolution: [u32; 2]) -> anyhow::Result<()> {
         prefs.is_object(),
         crate::i18n::key("editor.preview.resolution_preferences_invalid")
     );
-    prefs["preview_resolution"] = json!(resolution);
+    prefs[key] = value;
     lom_core::project::atomic_write(path, &lom_core::stable_json(&prefs)?)
 }
 
@@ -68,7 +79,11 @@ impl Draft {
     }
 }
 
-pub(crate) fn controls(ui: &mut egui::Ui, current: [u32; 2]) -> Option<[u32; 2]> {
+pub(crate) fn controls(
+    ui: &mut egui::Ui,
+    current: [u32; 2],
+    read_size: Option<&mut u8>,
+) -> Option<[u32; 2]> {
     let id = ui.make_persistent_id("preview-resolution-draft");
     let mut draft = ui
         .data_mut(|data| data.get_temp::<Draft>(id))
@@ -92,6 +107,25 @@ pub(crate) fn controls(ui: &mut egui::Ui, current: [u32; 2]) -> Option<[u32; 2]>
                     }
                 }
             });
+        if let Some(size) = read_size {
+            ui.label(crate::i18n::key("editor.preview.read_size"))
+                .on_hover_text(crate::i18n::key("editor.preview.read_hint"));
+            let label = |n: u8| {
+                if n == 0 {
+                    crate::i18n::key("editor.preview.actual_size")
+                } else {
+                    n.to_string()
+                }
+            };
+            egui::ComboBox::from_id_salt("preview-read-size")
+                .width(84.)
+                .selected_text(label(*size))
+                .show_ui(ui, |ui| {
+                    for n in [0, 12, 14, 16, 18, 20] {
+                        ui.selectable_value(size, n, label(n));
+                    }
+                });
+        }
     });
     ui.horizontal_wrapped(|ui| {
         ui.label(crate::i18n::key("editor.preview.resolution_width"));
@@ -152,6 +186,21 @@ mod tests {
     }
 
     #[test]
+    fn preview_read_size_is_local_and_independent_of_resolution() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("preview.json");
+        assert_eq!(read_size(&json!({})), 14);
+        assert_eq!(read_size(&json!({"preview_read_size":999})), 14);
+        for size in [0, 12, 14, 16, 18, 20] {
+            save_setting(&path, "preview_read_size", json!(size)).unwrap();
+            save(&path, [1280, 720]).unwrap();
+            let prefs = lom_core::load_json(&path).unwrap();
+            assert_eq!(read_size(&prefs), size);
+            assert_eq!(from_preferences(&prefs), [1280, 720]);
+        }
+    }
+
+    #[test]
     fn preview_resolution_rejects_invalid_saved_values_and_keeps_supported_bounds() {
         for raw in [
             json!(null),
@@ -198,7 +247,7 @@ mod tests {
                             },
                         )
                     });
-                    assert_eq!(controls(ui, DEFAULT), None);
+                    assert_eq!(controls(ui, DEFAULT, None), None);
                 });
             },
         );
@@ -231,7 +280,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        if let Some(value) = controls(ui, DEFAULT) {
+                        if let Some(value) = controls(ui, DEFAULT, None) {
                             chosen = Some(value);
                         }
                     });

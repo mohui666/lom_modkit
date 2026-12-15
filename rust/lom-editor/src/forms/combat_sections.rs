@@ -1,7 +1,7 @@
 //! Keep common duel settings visible and disclose the remaining parameters by task.
 use super::*;
 
-const GROUPS: [(&str, &[&str]); 6] = [
+const GROUPS: [(&str, &[&str]); 7] = [
     ("editor.combat.round_settings", &["round_limit", "draw", "round_dialogues"]),
     (
         "usability.combat.opponent",
@@ -66,6 +66,7 @@ const GROUPS: [(&str, &[&str]); 6] = [
             "player_training",
         ],
     ),
+    ("usability.combat.effects", &["player_effects", "enemy_effects"]),
     (
         "usability.combat.skills",
         &[

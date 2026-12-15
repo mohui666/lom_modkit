@@ -420,7 +420,7 @@ impl App {
                                 .clicked()
                             {
                                 draft.multi = false;
-                                draft.insert = self.catalog.new_node(kind, self.next_id(kind));
+                                draft.insert = self.new_story_node(kind);
                             }
                         }
                         ui.selectable_value(&mut draft.multi, true, key("edge.lines"));
