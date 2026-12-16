@@ -223,6 +223,18 @@ namespace MortalModHost
             TypeCache.Add(name, matches[0]);
             return matches[0];
         }
+        // A package can define a new state without editing the game's database.
+        internal static Mortal.Combat.CombatStateEffectScriptable SupportState(ModPackage package, string key)
+        {
+            if (package == null || package != _package) return null;
+            var table = package.LegacyExtensions.Tables.SingleOrDefault(t =>
+                t.Type == nameof(Mortal.Combat.CombatStateEffectScriptable)
+                && t.Fields.TryGetValue("_key", out object value) && value as string == key);
+            if (table == null) return null;
+            return (Mortal.Combat.CombatStateEffectScriptable)Resolve(
+                typeof(Mortal.Combat.CombatStateEffectScriptable), table.Name);
+        }
+
         private static Type TableType(LegacyTable table)
         {
             if (table.Type != "CombatStateEffectUnitScriptable") return FindType(table.Type);

@@ -6,8 +6,30 @@ namespace MortalModHost
 {
     internal static class CustomGameplayTests
     {
+        private sealed class OldMissions
+        {
+            internal int Count;
+            public void UpdateCheckMissions() { Count++; }
+        }
+
+        private sealed class NewMissions
+        {
+            internal readonly List<bool> Calls = new List<bool>();
+            public void UpdateCheckMissions(bool fromLoad = false) { Calls.Add(fromLoad); }
+            public void UpdateCheckMissions() { throw new Exception("应优先选择带参数的入口"); }
+        }
+
         internal static void Run(string root)
         {
+            var oldMissions = new OldMissions();
+            MissionRefresh<OldMissions>.Run(oldMissions, true);
+            MissionRefresh<OldMissions>.Run(oldMissions, false);
+            Require(oldMissions.Count == 2, "旧版任务刷新调用次数错误");
+            var missions = new NewMissions();
+            MissionRefresh<NewMissions>.Run(missions, true);
+            MissionRefresh<NewMissions>.Run(missions, false);
+            Require(missions.Calls.Count == 2 && missions.Calls[0] && !missions.Calls[1], "读档与新旬的任务刷新参数错误");
+            Reject<MissingMethodException>(() => MissionRefresh<object>.Run(new object(), true));
             var talent = Parse("{\"description\":\"独立天赋\"}", "talent");
             Require(talent.Description == "独立天赋" && talent.Skill == null && talent.Levels.Count == 0
                 && talent.Effects.Count == 0 && talent.ConsumableEffects.Count == 0, "自定义天赋不得生成任何效果");
@@ -23,6 +45,21 @@ namespace MortalModHost
             Require(scripted.Effects[0].Key == "D101" && scripted.Effects[0].Matches(1, 50, 100)
                 && !scripted.Effects[0].Matches(1, 51, 20), "脚本援助条件失效");
             Reject<FormatException>(() => Parse("{\"support_lua\":\"bad\"}", "support"));
+            var stacked = Parse("{\"uses\":0,\"support_lua\":\"compiled\",\"script_actions\":[" +
+                "{\"type\":\"stat\",\"target\":\"self\",\"stat\":\"dodge\",\"value\":30}," +
+                "{\"type\":\"heal\",\"target\":\"self\",\"value\":2}," +
+                "{\"type\":\"damage\",\"target\":\"enemy\",\"value\":5,\"chance\":20,\"chance_group\":3}," +
+                "{\"type\":\"effect\",\"target\":\"enemy\",\"key\":\"D016\",\"chance\":20,\"chance_group\":3}," +
+                "{\"type\":\"stamina\",\"target\":\"self\",\"value\":1,\"chance\":20}]}", "support");
+            var rolls = new Queue<int>(new[] { 99, 19, 20, 0, 20, 19 });
+            var hit = stacked.SelectActions(1, 100, 100, rolls.Dequeue);
+            var miss = stacked.SelectActions(2, 100, 100, rolls.Dequeue);
+            Require(stacked.Uses == 0 && rolls.Count == 0 && hit.Count == 3 && hit[2].Key == "D016"
+                && miss.Count == 2 && miss[1].Type == "stamina", "常驻、独立概率与同段概率判定错误");
+            stacked.Chance = 0;
+            Require(stacked.SelectActions(1, 100, 100, () => 0).Count == 0, "未通过整组概率仍发动援助");
+            Reject<FormatException>(() => Parse("{\"effects\":[{\"type\":\"stat\",\"target\":\"self\",\"stat\":\"bad\",\"value\":10}]}", "support"));
+            Reject<FormatException>(() => Parse("{\"effects\":[{\"type\":\"heal\",\"target\":\"self\",\"value\":1,\"chance\":101}]}", "support"));
             var support = Parse("{\"effects\":[{\"type\":\"heal\",\"target\":\"self\",\"value\":25}]}", "support");
             Require(support.Trigger == "round_start" && support.Chance == 100 && support.Uses == 1, "援助默认值不一致");
             foreach (string invalid in new[] {

@@ -103,7 +103,10 @@ namespace MortalModHost
             CustomConsumableRuntime.ResetCombat();
             CustomCombatSkillRuntime.Clear();
             for (int i = SupportOwned.Count - 1; i >= 0; i--)
+            {
+                if (SupportOwned[i] is CustomSupportEffectUnit unit) unit.ReleaseModifiers();
                 if (SupportOwned[i] != null) UObject.Destroy(SupportOwned[i]);
+            }
             SupportOwned.Clear();
         }
 
@@ -219,7 +222,9 @@ namespace MortalModHost
                 AddText("CombatSkill/Name/" + id, content.Name, null);
                 AddText("CombatSkill/Desc/" + id, content.Gameplay.Description, null);
                 ApplyTexts();
-                yield return actor.AddEffect(effect.Init(actor.gameObject));
+                var instance = effect.Init(actor.gameObject);
+                yield return actor.AddEffect(instance);
+                unit.BindUI(instance.UI);
             }
         }
 
@@ -244,12 +249,50 @@ namespace MortalModHost
             }
         }
 
-        private static void CheckState(CombatStateEffectDatabase database, string field, string key)
+        private static CombatStateEffectScriptable CheckState(CombatStateEffectDatabase database, string field, string key, bool allowCustom = false)
         {
             var effect = database != null ? database.GetByKey(key) : null;
+            if (effect == null && allowCustom)
+                effect = LegacyDataTableRuntime.SupportState(CurrentPackage(), key);
             if (effect == null || (effect.StateType != CombatStateType.Buff && effect.StateType != CombatStateType.Debuff)
                 || effect.Units == null || Array.Exists(effect.Units, unit => unit == null))
-                throw new InvalidOperationException(field + " 当前游戏缺少有效的决斗效果，请重新选择：" + key);
+                throw new InvalidOperationException(field + " 当前游戏或作品缺少有效的决斗效果，请重新选择：" + key);
+            return effect;
+        }
+
+        internal static IEnumerator ApplySupportState(CombatActionController actor, string key)
+        {
+            var database = CombatManager.Instance.EffectDatabase;
+            if (database.GetByKey(key) != null)
+            {
+                yield return actor.AddStateEffect(key, 0);
+                yield break;
+            }
+            var template = CheckState(database, "援助", key, true);
+            yield return actor.AddEffect(CloneState(template).Init(actor.gameObject));
+        }
+
+        internal static CombatStateEffectScriptable SupportTemplate(CombatStateEffectDatabase database, string key)
+        {
+            var template = database.GetByKey(key) ?? LegacyDataTableRuntime.SupportState(CurrentPackage(), key);
+            if (template == null || template.StateType != CombatStateType.Support
+                || template.Type != CombatStateEffectType.常駐 || template.Units == null
+                || template.Units.Length == 0 || Array.Exists(template.Units, unit => unit == null))
+                throw new InvalidOperationException("合并援助需要有效的常驻援助，请重新选择：" + key);
+            return template;
+        }
+
+        internal static CombatStateEffectScriptable CloneState(CombatStateEffectScriptable template)
+        {
+            var copy = UObject.Instantiate(template);
+            copy.name = template.name;
+            SupportOwned.Add(copy);
+            for (int i = 0; i < copy.Units.Length; i++)
+            {
+                copy.Units[i] = UObject.Instantiate(template.Units[i]);
+                SupportOwned.Add(copy.Units[i]);
+            }
+            return copy;
         }
 
         internal static void ValidateDuelEffects(CombatStateEffectDatabase database)
@@ -280,7 +323,10 @@ namespace MortalModHost
                     {
                         var custom = ResolveContent(CurrentPackage(), raw);
                         foreach (var action in custom.Gameplay.Effects)
-                            if (action.Type == "effect") CheckState(database, field, action.Key);
+                        {
+                            if (action.Type == "effect") CheckState(database, field, action.Key, true);
+                            if (action.Type == "support") SupportTemplate(database, action.Key);
+                        }
                         continue;
                     }
                     var support = database != null ? database.GetByKey(raw) : null;

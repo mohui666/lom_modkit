@@ -974,7 +974,7 @@ fn apply_base(s: &mut Value, n: &Value) {
                 s["actors"][cid] = actor;
             }
             if !inherited
-                && (onstage_speaker || matches!(mode, "narrative" | "center"))
+                && (onstage_speaker || matches!(mode, "narrative" | "center" | "center2"))
                 && !text(n, "portrait").is_empty()
                 && s["actors"].get(cid).is_some()
             {
@@ -3641,7 +3641,7 @@ impl Preview {
             if !self.stage_only && actual < self.read_size as f32 {
                 dialogue::readable(ui, rect, &state["dialog"], &name, &title, self.read_size as f32, reveal);
             } else {
-                let dr = if mode == "center" { rect } else {
+                let dr = if matches!(mode, "center" | "center2") { rect } else {
                     Rect::from_min_max(Pos2::new(rect.left(), rect.bottom()-250.*unit), rect.right_bottom())
                 };
                 painter.rect_filled(dr, 0., Color32::from_black_alpha(195));

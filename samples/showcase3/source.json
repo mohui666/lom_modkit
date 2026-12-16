@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.7.2",
+    "min_host_version": "1.7.4",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十四节点实机验收",
@@ -587,6 +587,12 @@
           "text": "遮罩中的文字仍应显示玩家内容披露。",
           "portrait": "normal",
           "mode": "center"
+        },
+        {
+          "id": "say_calligraphy",
+          "type": "say",
+          "mode": "center2",
+          "text": "灯影随风动，一笔写江湖。"
         },
         {
           "id": "mask2",

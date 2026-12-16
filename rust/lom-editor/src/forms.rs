@@ -101,7 +101,7 @@ fn field_requirement(node: &Value, key: &str, optional: bool) -> Requirement {
         ("dim", "character") => Some(node["all"] != true),
         ("say", "character") => Some(!matches!(
             node["mode"].as_str(),
-            Some("narrative" | "center" | "offscreen")
+            Some("narrative" | "center" | "center2" | "offscreen")
         )),
         ("intro", "character") => Some(node["intro_source"] != "custom"),
         ("intro", "name" | "text") => Some(node["intro_source"] == "custom"),
@@ -734,7 +734,7 @@ impl Catalog {
                 })
                 .collect();
         }
-        if kind == "support" {
+        if matches!(kind, "support" | "support_template") {
             let mut options = rows(&self.data["combat_supports"])
                 .into_iter()
                 .map(|(id, name)| {
@@ -745,6 +745,7 @@ impl Catalog {
                     (id, name)
                 })
                 .collect::<Vec<_>>();
+            if kind == "support_template" { return options; }
             options.extend(rows(&self.data["user_supports"]).into_iter().map(|(id, name)| {
                 (id, crate::i18n::message("editor.combat.custom_support", &[("name", name)]))
             }));
@@ -816,7 +817,8 @@ impl Catalog {
                 ("character".into(), "对话".into()),
                 ("think".into(), "内心独白".into()),
                 ("narrative".into(), "旁白".into()),
-                ("center".into(), "居中旁白".into()),
+                ("center".into(), "居中旁白（明体）".into()),
+                ("center2".into(), "居中旁白（行书）".into()),
                 ("offscreen".into(), "画外音（无立绘）".into()),
             ];
         }
@@ -864,6 +866,21 @@ impl Catalog {
         ui.add_space(6.0);
         if kind == "say" {
             changed |= self.field(ui, node, "mode", "模式", "mode", true, node_ids, story_ids);
+            if matches!(node["mode"].as_str(), Some("center" | "center2" | "narrative")) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(tr("居中字体"));
+                    for (mode, label) in [("center", tr("明体")), ("center2", tr("行书"))] {
+                        if ui.selectable_label(node["mode"] == mode, label).clicked() && node["mode"] != mode {
+                            node["mode"] = json!(mode);
+                            node.as_object_mut().unwrap().remove("inherit_dialog");
+                            changed = true;
+                        }
+                    }
+                });
+                if node["mode"] == "center2" {
+                    ui.small(tr("原版行书默认 50 号。预览使用近似字体，以游戏为准。"));
+                }
+            }
         }
         let mut note = node["_editor"]["note"].as_str().unwrap_or("").to_owned();
         let editable_note = node["_editor"].is_null() || node["_editor"].is_object();
@@ -2143,6 +2160,9 @@ impl Catalog {
                             node["space"] = json!("world");
                         }
                         node[key] = value;
+                        if node["type"] == "say" && key == "mode" && matches!(node[key].as_str(), Some("center" | "center2" | "offscreen")) {
+                            node.as_object_mut().unwrap().remove("inherit_dialog");
+                        }
                         if node["type"] == "say" && key == "mode" && node[key] == "offscreen" {
                             node.as_object_mut().unwrap().remove("character");
                             node.as_object_mut().unwrap().remove("portrait");
@@ -2793,7 +2813,7 @@ fn absent_label(node: &Value, key: &str, kind: &str) -> String {
         (_, _, "portrait") => "默认表情",
         (_, _, "voice") => "无语音",
         ("say", "character", _)
-            if !matches!(node["mode"].as_str(), Some("narrative" | "center")) =>
+            if !matches!(node["mode"].as_str(), Some("narrative" | "center" | "center2")) =>
         {
             "选择人物"
         }
@@ -2958,7 +2978,7 @@ fn field_visible(kind: &str, node: &Value, key: &str) -> bool {
             && node["enabled"] == true;
     }
     if kind == "say" && key == "text_align" {
-        return matches!(node["mode"].as_str(), Some("narrative" | "center"));
+        return matches!(node["mode"].as_str(), Some("narrative" | "center" | "center2"));
     }
     if kind == "say" && key == "mood_character" {
         return node["mood_icon"]
@@ -3060,10 +3080,10 @@ fn portrait_and_narration_controls_follow_the_selected_mode() {
         field_requirement(&node, "character", false),
         Requirement::Required
     );
-    for mode in ["narrative", "center", "character", "think"] {
+    for mode in ["narrative", "center", "center2", "character", "think"] {
         assert_eq!(
             field_visible("say", &json!({"mode":mode}), "text_align"),
-            matches!(mode, "narrative" | "center")
+            matches!(mode, "narrative" | "center" | "center2")
         );
     }
 }

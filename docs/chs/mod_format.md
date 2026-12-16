@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.7.2 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.2)
+1.7.4 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.4)
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -206,7 +206,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `hide_all` | 可选 `fadeDuration`、`wait_after`（非负秒数，均默认0） | 所有官方和自定义人物同时退场，立即清除人物气泡。零时长调用 `mod_char_hide_all()`，兼容 Host ≥1.4.11；正时长调用 `mod_char_hide_all(fadeDuration)` 并等待淡出，需 Host ≥1.4.15，再执行动作后停留 |
 | `focus` | `character` | `characters.Focus` |
 | `offset` | `character`, `x`, `y`, `duration`；可选 `absolute`(bool，默认false)、`scale`(正数百分比) | 人物偏移与等比缩放。x/y 为 1920×1080 舞台单位，右/上为正，支持小数；absolute=true 从当前站位锚点定位，否则累加当前位置。scale=100 为素材默认体型，省略则保留当前缩放。填写 absolute 或 scale 时走 `mod_character_layout` 并等待 duration，需 Host ≥1.4.4；显式重新登场恢复默认体型。未填新字段时，官方角色仍走 `runwait(characters.MoveOffsetCoroutine(id,x,y,t))`，用户角色仍走 `mod_char_offset` |
-| `say` | `text`；可选 `character`, `portrait`, `mode`("character"默认/"think"/"narrative"/"center")，可选 `mood_icon`, `mood_character`, `voice`，`font_size`(0~200整数，默认0)，`text_align`（`default`/`left`） | `mood_icon` 仅作用于本句，结束后恢复此前气泡及偏移，需 Host ≥1.4.10。省略时沿用现有气泡，取值同单人 `mood.icon`，另有 `hide` 临时隐藏。`mood_character` 默认使用发言人，旁白或沿用原版发言人时可显式指定已登场人物。本句 `auto` 跟随人物表情。字号调节只影响本句正文，0使用游戏默认，原文与已读 key 保留。`text_align=left` 仅对 narrative/center 的本句正文靠左对齐并保留 5% 左右留白，保留原垂直对齐，在下句开始前或清舞台时恢复原布局；其他模式忽略。默认沿用游戏布局。需 Host ≥1.3.6。对话/内心独白(带os_mask)/旁白/居中旁白。**已读机制**：文本不裸进 Lua，发射 `say(luamanager.GetStoryText("MOD_<modid>_<scriptid>_<nodeid>"))`（无 modid 时兜底 "MOD"），文本本体进 texts.json 由运行时注册。**`voice`**（可选）：用户音频引用，如 `user:mohui.line_01`；进入本句前 `mod_play_voice`（先停上一句），`say()` 返回后 `mod_stop_voice`。语音走独立通道，`sound` / `StopMusic` 不停它。禁止绝对路径与官方音效名 |
+| `say` | `text`；可选 `character`, `portrait`, `mode`("character"默认/"think"/"narrative"/"center"/"center2"/"offscreen")，可选 `mood_icon`, `mood_character`, `voice`，`font_size`(0~200整数，默认0)，`text_align`（`default`/`left`） | `mood_icon` 仅作用于本句，结束后恢复此前气泡及偏移，需 Host ≥1.4.10。省略时沿用现有气泡，取值同单人 `mood.icon`，另有 `hide` 临时隐藏。`mood_character` 默认使用发言人，旁白或沿用原版发言人时可显式指定已登场人物。本句 `auto` 跟随人物表情。字号调节只影响本句正文，0使用游戏默认，原文与已读 key 保留。`text_align=left` 仅对 narrative/center/center2 的本句正文靠左对齐并保留 5% 左右留白，保留原垂直对齐，在下句开始前或清舞台时恢复原布局；其他模式忽略。默认沿用游戏布局。需 Host ≥1.3.6。对话/内心独白(带os_mask)/旁白/居中旁白。**已读机制**：文本不裸进 Lua，发射 `say(luamanager.GetStoryText("MOD_<modid>_<scriptid>_<nodeid>"))`（无 modid 时兜底 "MOD"），文本本体进 texts.json 由运行时注册。**`voice`**（可选）：用户音频引用，如 `user:mohui.line_01`；进入本句前 `mod_play_voice`（先停上一句），`say()` 返回后 `mod_stop_voice`。语音走独立通道，`sound` / `StopMusic` 不停它。禁止绝对路径与官方音效名 |
 | `choice` | `options`: `[{"text","goto"}]`（2~4 项）；可选 `dialog`(默认"Options"，皮肤见 §3.3) | 选项菜单 `choose()` |
 | `shock` | `character`；可选 `duration`(默认0.5) | 人物震动并等待该时长。单独的官方角色步骤沿用 common `shock`，同时执行组内使用 Host 独立人物震动；`user:` 角色也走独立立绘，结束后恢复位置。1.5.20 起支持同组不同原版人物分别震动。 |
 | `mask` | `show`(bool) | 手动控制独白遮罩 `os_mask.Show`。同一章节内，独白结束后仍保留手动开启的遮罩，直到执行关闭遮罩的步骤。 |
@@ -302,7 +302,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 
 - 站位 position：`SL L1 L2 M R1 R2 RM2 SR …`（共 36 个，S=屏外 L=左 M=中 R=右 B=后 C=央）
 - 表情 portrait：`normal nervous1..3 angry1 angry2 laugh1 gloomy2 …`（按人物配置，缺失时游戏回退第一张立绘）
-- say mode：`character` 对话 / `think` 内心独白 / `narrative` 旁白 / `center` 居中旁白 / `offscreen` 无立绘画外音
+- say mode：`character` 对话 / `think` 内心独白 / `narrative` 旁白 / `center` 明体居中旁白 / `center2` 行书居中旁白 / `offscreen` 无立绘画外音
 - stat key：`mental(心相) money(银两) disposition behaviour karma fame talking team …`（31 个）
 
 ### 3.3 选项菜单皮肤（choice.dialog）
@@ -395,13 +395,13 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - **分支兜底**：choice 外任何多路结构不允许静默落空——未命中 case 时 else 落顺序下一节点；无法兜底（branch 为末节点且未覆盖全部返回值）视为校验错误。
 - 节点 id 字符集 `[a-zA-Z0-9_]+`（脚本 id 允许 `-`）。
 - story 顶层 `title` 可选。
-- **已读 key 规则**：所有 say（character/think/narrative/center）节点的文本一律发射 `say(luamanager.GetStoryText(key))`，key = `MOD_<modid>_<scriptid>_<nodeid>`；modid 来自 manifest（打包时），独立 build/编辑器预览缺省时用 "MOD" 兜底。**death 文本不走已读 key**：发射 `mod_set_death_text(<标题字面量>, <文本字面量>)`（标题缺省/空串用「勝敗乃兵家常事」），文本不进 texts.json。
+- **已读 key 规则**：所有 say（character/think/narrative/center/center2）节点的文本一律发射 `say(luamanager.GetStoryText(key))`，key = `MOD_<modid>_<scriptid>_<nodeid>`；modid 来自 manifest（打包时），独立 build/编辑器预览缺省时用 "MOD" 兜底。**death 文本不走已读 key**：发射 `mod_set_death_text(<标题字面量>, <文本字面量>)`（标题缺省/空串用「勝敗乃兵家常事」），文本不进 texts.json。
 - **结局与死亡卡片**。使用 `scene=End` 并填写 title、desc 或 image 时，编译器先生成 `mod_set_ending_text(...)`，再走原版汗青书流程。image 指定左页插图，`user:` 图片要求 Host 1.6.22。`scene=GameOver` 带 title 或 desc 时生成 `mod_set_death_text(<title>, <desc>)`，death 节点生成 `mod_set_death_text(<title>, <text>)`。Host 继续支持旧包的单参调用。
 - **mood 规则**：story.mood=false 时另在 show 节点末尾（Focus 后）与 say 节点 say(...) 前后各发射一次 `mod_hide_mood()`；true 时不发射。
 - **death 发射**：见 §3.1 death 行（runblock out → ViewName="black" → runblock view → `mod_set_death_text(title, text)` → ChangeScene("GameOver", death_id, next)）。
 - 最后一个节点不是 `end`/`death`/`goto_scene`/`raw` 且无 goto → 校验错误。
 - `choice`/`branch`/`dice`/`end`/`death`/`goto_scene` 写显式 `goto` → 校验错误。
-- `say` 的 narrative/center 模式给 character 允许但忽略。
+- `say` 的 narrative/center/center2 模式给 character 允许但忽略。
 - `raw` 节点内容原样插入（编译器不做语法检查）；其后流转照常（顺序/goto）。
 - **非致命警告**：以 `-- lomc 警告：` 注释形式插在 Lua 头部（如 transition 有 in 无 out）；`lomc check` 同步打印到 stderr。
 
@@ -442,7 +442,7 @@ mod_hide_mood()
 say(luamanager.GetStoryText("MOD_showcase3_main_n7"))
 mod_hide_mood()
 -- say (think) 使用 setsaydialog(saydialogs.think)，在 say 前调用 os_mask.SetLastPosition() 和 os_mask.Show(true)。连续独白换句、等待和条件跳转期间保持遮罩。进入其他演出或结束章节时关闭自动遮罩。
--- say (narrative/center)：setsaydialog(saydialogs.narrative|saydialogs.center); sayoptions 两行同上; setcharacter(narrative); say(GetStoryText(...))（任何 say 前都设 sayoptions）
+-- say (narrative/center/center2)：setsaydialog(saydialogs.narrative|saydialogs.center|saydialogs.center2); sayoptions 两行同上; setcharacter(narrative); say(GetStoryText(...))（任何 say 前都设 sayoptions）
 -- choice（含皮肤）
 setmenudialog(menudialogs.Options)
 local option1 = {}
@@ -555,7 +555,7 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
   "positions": [{"id": "RM2", "name": "右中2"}],
   "stats": [{"id": "mental", "name": "心相"}],
   "free_positions": [{"id": "Center", "name": "练功场"}],
-  "modes": ["character", "think", "narrative", "center"],
+  "modes": ["character", "think", "narrative", "center", "center2", "offscreen"],
   "menu_dialogs": ["Options", "Talk", "Meet", "Center", "..."],
   "effects": [{"id": "Hit_001", "name": "Hit_001"}],
   "dice_checks": ["S0205_01_001", "Travel_601_101_001"],

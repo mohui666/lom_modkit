@@ -6,6 +6,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "content_alignment.rs"]
 mod alignment;
+#[path = "support_editor.rs"]
+mod support_editor;
 
 /// The content input needed by recovery, without UI state or texture caches.
 pub(crate) struct PendingContentSnapshot {
@@ -1240,6 +1242,7 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
             }
         }
         "support" => {
+            support_editor::overview(ui, draft, catalog);
             choice(
                 ui,
                 draft,
@@ -1251,25 +1254,42 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
                     ("after_hit", "受击之后"),
                 ],
             );
-            integer(ui, draft, "chance", "触发概率（%）", 0, 100);
-            integer(ui, draft, "uses", "可用次数", 1, 99);
+            integer(ui, draft, "chance", "整组触发概率（%）", 0, 100);
+            integer(ui, draft, "uses", "可用次数（0 为不限）", 0, 99);
+            ui.weak(tr("常驻属性入场即生效，不消耗次数。其余动作先判整组，再判各项概率，至少一项命中才扣一次。"));
             ui.weak(tr("在决斗 → 技能、援助与招式 → 我方援助或对手援助中选择。"));
             let mut scripted = draft["support_lua"].is_string();
             if ui.checkbox(&mut scripted, tr("使用受限 Lua 脚本")).changed() {
                 if scripted {
-                    let source = draft.get("_script_draft").and_then(Value::as_str)
-                        .unwrap_or(lom_core::support_script::EXAMPLE).to_owned();
+                    let source = draft.get("_script_draft").and_then(Value::as_str).map(str::to_owned)
+                        .or_else(|| support_editor::script_from_rows(draft))
+                        .unwrap_or_default();
                     draft["support_lua"] = json!(source);
                 } else if let Some(fields) = draft.as_object_mut() {
                     if let Some(source) = fields.remove("support_lua") {
+                        if fields.get("effects").and_then(Value::as_array).is_none_or(Vec::is_empty) {
+                            if let Some(rows) = support_editor::plain_rows(&source) {
+                                fields.insert("effects".into(), rows);
+                            }
+                        }
                         fields.insert("_script_draft".into(), source);
                     }
                     fields.remove("script_actions");
+                    fields.entry("effects").or_insert_with(|| json!([]));
                 }
             }
             if scripted {
                 ui.weak(tr("仅执行脚本。round 为回合，self_hp / enemy_hp 为气血百分比。没有符合条件的动作时不消耗次数。"));
                 ui.weak("heal / stamina / damage / effect  ·  self / enemy");
+                ui.weak(tr("合并完整援助可写 support('self','C567')，沿用自身条件，共用一个图标。"));
+                ui.weak(tr("动作末尾可加概率。if chance(20) then 到 end 内共享一次判定。"));
+                ui.collapsing(tr("共舞示例 · 常驻迴避 +30，每回合 20% 扰乱"), |ui| {
+                    ui.label(tr("选择回合开始、整组 100%、次数 0。复制下方代码到脚本框。"));
+                    ui.monospace(lom_core::support_script::DANCE);
+                    for (id, name) in lom_core::support_script::STATS {
+                        ui.label(format!("{id} · {name}"));
+                    }
+                });
                 let error_id = ui.make_persistent_id(("support-import", draft["id"].as_str()));
                 if ui.button(tr("导入援助脚本（.lua）")).clicked() {
                     let result = (|| -> anyhow::Result<()> {
@@ -1302,19 +1322,35 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
                 }
                 return;
             }
+            if draft["_script_draft"].is_string() {
+                ui.colored_label(ui.visuals().warn_fg_color, tr("当前只保存表单效果。保存前可重新勾选脚本找回原文。"));
+            }
             let Some(effects) = draft["effects"].as_array_mut() else {
                 return;
             };
-            let can_remove = effects.len() > 1;
+            let count = effects.len();
+            let can_remove = count > 1;
             let mut remove = None;
+            let mut reorder = None;
+            let mut duplicate = None;
             for (index, effect) in effects.iter_mut().enumerate() {
                 ui.push_id(("support-effect", index), |ui| {
-                    ui.horizontal(|ui| {
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
                         ui.strong(format!(
                             "{} {}",
                             crate::i18n::key("editor.content.effect"),
                             index + 1
                         ));
+                        if ui.add_enabled(index > 0, egui::Button::new("↑").small()).on_hover_text(tr("上移")).clicked() {
+                            reorder = Some((index, index - 1));
+                        }
+                        if ui.add_enabled(index + 1 < count, egui::Button::new("↓").small()).on_hover_text(tr("下移")).clicked() {
+                            reorder = Some((index, index + 1));
+                        }
+                        if ui.add_enabled(count < 16, egui::Button::new(tr("复制一项")).small()).clicked() {
+                            duplicate = Some(index);
+                        }
                         if ui
                             .add_enabled(can_remove, egui::Button::new(tr("移除")).small())
                             .clicked()
@@ -1322,6 +1358,7 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
                             remove = Some(index);
                         }
                     });
+                    let prior_type = effect["type"].clone();
                     choice(
                         ui,
                         effect,
@@ -1331,8 +1368,33 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
                             ("damage", "造成伤害"),
                             ("heal", "恢复血量"),
                             ("stamina", "恢复气力"),
+                            ("stat", "常驻属性"),
+                            ("effect", "施加决斗效果"),
+                            ("support", "合并完整援助"),
                         ],
                     );
+                    if effect["type"] != prior_type {
+                        let fields = effect.as_object_mut().unwrap();
+                        fields.remove("key");
+                        fields.remove("stat");
+                        match fields["type"].as_str() {
+                            Some("support" | "effect") => { fields.remove("value"); }
+                            _ => {
+                                if fields.get("value").and_then(Value::as_i64).unwrap_or(0) <= 0 {
+                                    fields.insert("value".into(), json!(10));
+                                }
+                            }
+                        }
+                    }
+                    if effect["type"] == "support" {
+                        let fields = effect.as_object_mut().unwrap();
+                        fields.remove("chance");
+                        fields.insert("target".into(), json!("self"));
+                        fields.entry("key").or_insert(json!("C567"));
+                        catalog.field(ui, effect, "key", "合并完整援助", "support_template", false, &[], &[]);
+                        ui.weak(tr("沿用原版常驻援助的触发逻辑，与本援助共用一个图标。"));
+                        return;
+                    }
                     choice(
                         ui,
                         effect,
@@ -1340,13 +1402,42 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
                         "效果目标",
                         &[("self", "持有援助的一方"), ("enemy", "对手")],
                     );
-                    integer(ui, effect, "value", "数值", 1, 999999);
+                    if effect["type"] == "stat" {
+                        let fields = effect.as_object_mut().unwrap();
+                        fields.remove("chance");
+                        fields.entry("stat").or_insert(json!("dodge"));
+                        choice(ui, effect, "stat", "属性", lom_core::support_script::STATS);
+                        integer(ui, effect, "value", "增减值", -999999, 999999);
+                    } else {
+                        if effect["type"] == "effect" {
+                            effect.as_object_mut().unwrap().entry("key").or_insert(json!("D016"));
+                            catalog.field(ui, effect, "key", "决斗效果", "combat_effect", false, &[], &[]);
+                            ui.horizontal(|ui| {
+                                ui.label(tr("效果编号（含本作品 DataTable）"));
+                                let mut key = effect["key"].as_str().unwrap_or_default().to_owned();
+                                if ui.text_edit_singleline(&mut key).changed() {
+                                    effect["key"] = json!(key);
+                                }
+                            });
+                        } else {
+                            integer(ui, effect, "value", "数值", 1, 999999);
+                        }
+                        let mut chance = effect["chance"].as_i64().unwrap_or(100);
+                        ui.horizontal(|ui| {
+                            ui.label(tr("本项概率（%）"));
+                            if ui.add(egui::DragValue::new(&mut chance).range(0..=100)).changed() {
+                                effect["chance"] = json!(chance);
+                            }
+                        });
+                    }
                 });
             }
             if let Some(index) = remove {
-                if effects.len() > 1 {
-                    effects.remove(index);
-                }
+                effects.remove(index);
+            } else if let Some((a, b)) = reorder {
+                effects.swap(a, b);
+            } else if let Some(index) = duplicate {
+                effects.insert(index + 1, effects[index].clone());
             }
             if effects.len() < 16 && ui.button(tr("添加效果")).clicked() {
                 effects.push(json!({"type":"heal","target":"self","value":10}));

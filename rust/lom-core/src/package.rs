@@ -1052,6 +1052,10 @@ fn add_user_content(
                     )?;
                 }
             }
+            if ctype == "support" {
+                crate::support_script::validate_keys(meta, manifest).with_context(|| format!(
+                    "章节 {story_id}，步骤 {}，assets/user/support/{id}/content.json", parent["id"]))?;
+            }
             if ctype == "item" && category.is_some() {
                 ensure!(
                     category.is_some_and(|category| meta["category"] == category),
@@ -1392,7 +1396,7 @@ fn pack_documents(
         crate::parallel::story_actions(story).any(|(_, node)| {
             matches!(node["type"].as_str(), Some("portrait" | "mood"))
                 || node["type"] == "say"
-                    && matches!(node["mode"].as_str(), Some("narrative" | "center"))
+                    && matches!(node["mode"].as_str(), Some("narrative" | "center" | "center2"))
                     && node["text_align"] == "left"
         })
     }) {
@@ -1759,12 +1763,16 @@ fn pack_documents(
                 .any(|field| node[*field].as_array().is_some_and(|rows| !rows.is_empty()))
         })
     });
+    let extended_support = entries.iter().any(|(path, bytes)| {
+        path.starts_with("assets/user/support/") && path.ends_with("/content.json")
+            && serde_json::from_slice::<Value>(bytes).is_ok_and(|meta| crate::support_script::extended(&meta))
+    });
     let scripted_support = entries.iter().any(|(path, bytes)| {
         path.starts_with("assets/user/support/") && path.ends_with("/content.json")
             && serde_json::from_slice::<Value>(bytes).is_ok_and(|meta| meta["support_lua"].is_string())
     });
-    if scripted_support || combat_effects || has_lover_bindings(&entries)? || stories.values().any(validate::needs_authoring_host) {
-        let required = if scripted_support || combat_effects {
+    if extended_support || scripted_support || combat_effects || has_lover_bindings(&entries)? || stories.values().any(validate::needs_authoring_host) {
+        let required = if extended_support { "1.7.4" } else if scripted_support || combat_effects {
             "1.7.2"
         } else {
             validate::AUTHORING_MIN_HOST

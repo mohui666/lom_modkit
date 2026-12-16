@@ -312,7 +312,7 @@ fn recognize(code: &str, state: &mut State, nodes: &mut Vec<Value>) -> bool {
             let Some(mode) = args[0].trim().strip_prefix("saydialogs.") else {
                 return false;
             };
-            if !["character", "narrative", "center", "think"].contains(&mode) {
+            if !["character", "narrative", "center", "center2", "think"].contains(&mode) {
                 return false;
             }
             state.dialog = mode.into();

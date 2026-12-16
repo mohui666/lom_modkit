@@ -130,9 +130,11 @@ namespace MortalModHost
     /// 官方的时间更新、条件计算和 ActiveSubMissions 刷新，但阻止尚未播放的主线被提前推进。
     /// 不修改 MainMissionStart 的真实值，关闭开关后原版任务仍可正常继续。
     /// </summary>
-    [HarmonyPatch(typeof(MissionManagerData), "UpdateCheckMissions")]
+    [HarmonyPatch]
     internal static class MissionRefreshStorySuppressionPatch
     {
+        private static System.Reflection.MethodBase TargetMethod() => MissionRefresh<MissionManagerData>.Target;
+
         [ThreadStatic]
         private static bool _suppressMissionChecks;
 

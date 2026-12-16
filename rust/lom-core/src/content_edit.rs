@@ -124,7 +124,7 @@ fn extension_portrait_references(
                     && node["type"] == "say"
                     && matches!(
                         node["mode"].as_str(),
-                        Some("narrative" | "center" | "offscreen")
+                        Some("narrative" | "center" | "center2" | "offscreen")
                     )
                 {
                     continue;

@@ -73,13 +73,20 @@ fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     TAG.replace_all(body, "")
 }
 
+fn body_font(ctx: &egui::Context, size: f32, calligraphy: bool) -> FontId {
+    if calligraphy && ctx.data(|d| d.get_temp::<bool>(egui::Id::new("preview-kai")) == Some(true)) {
+        return FontId::new(size, egui::FontFamily::Name("preview-kai".into()));
+    }
+    FontId::proportional(size)
+}
+
 /// Editor-only reading view. Preserve the full layout while the writer reveals text.
 pub(super) fn readable(ui: &mut egui::Ui, rect: Rect, node: &Value, name: &str,
     title: &str, size: f32, reveal: Option<usize>) {
-    let center = node["mode"] == "center";
+    let center = matches!(text(node, "mode"), "center" | "center2");
     let body = visible(text(node, "text"));
     let width = (rect.width() - 20.).max(1.);
-    let mut job = egui::text::LayoutJob::simple(body.to_string(), FontId::proportional(size),
+    let mut job = egui::text::LayoutJob::simple(body.to_string(), body_font(ui.ctx(), size, node["mode"] == "center2"),
         Color32::from_rgb(246, 241, 221), width);
     if let Some((byte, _)) = reveal.and_then(|n| body.grapheme_indices(true).nth(n)) {
         let mut hidden = job.sections[0].clone();
@@ -143,6 +150,7 @@ pub(crate) struct Layout {
     pub(crate) rows: Vec<String>,
     pub(crate) capacity: usize,
     pub(crate) center: bool,
+    calligraphy: bool,
     pub(crate) align_center: bool,
 }
 /// Pauses at a word run before the other cues attached to that word, as
@@ -222,20 +230,21 @@ impl Layout {
     pub(crate) fn new(node: &Value, [w, h]: [u32; 2]) -> Self {
         let (w, h) = (w as f32, h as f32);
         let unit = (w / 1920.).min(h / 1080.);
-        let center = node["mode"] == "center";
+        let center = matches!(text(node, "mode"), "center" | "center2");
         let align_center = center && node["text_align"] != "left";
         let left =
-            node["text_align"] == "left" && matches!(text(node, "mode"), "center" | "narrative");
+            node["text_align"] == "left" && matches!(text(node, "mode"), "center" | "center2" | "narrative");
         let font = match node["font_size"].as_i64().unwrap_or_default() {
             n if n > 0 => n.min(200) as f32,
             _ if node["font_size"] == "small" => 24.,
             _ if node["font_size"] == "large" => 60.,
+            _ if node["mode"] == "center2" => 50.,
             _ if center => 45.,
             _ => 28.,
         };
         let size = (font * unit).floor().max(1.);
         let line_height = (size * 1.43).round();
-        let leading = (line_height * if center { 0.8 } else { 1.1 }).ceil();
+        let leading = (line_height * if node["mode"] == "center2" { 1.0 } else if center { 0.8 } else { 1.1 }).ceil();
         // The measured bottom frame is 1050 x 200, left 592, bottom 6
         // at 1920 x 1080. The centre dialog uses the full viewport.
         let mut bounds = if center {
@@ -263,6 +272,7 @@ impl Layout {
             rows,
             capacity,
             center,
+            calligraphy: node["mode"] == "center2",
             align_center,
         }
     }
@@ -291,7 +301,7 @@ impl Layout {
             let n = row.graphemes(true).count();
             let mut job = egui::text::LayoutJob::simple(
                 row.clone(),
-                FontId::proportional(self.size),
+                body_font(painter.ctx(), self.size, self.calligraphy),
                 Color32::from_rgb(246, 241, 221),
                 f32::INFINITY,
             );
@@ -483,7 +493,7 @@ mod tests {
                 let _ = ctx.run(egui::RawInput::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(320.,180.));
-                        let name = if matches!(mode, "center" | "narrative") { "" } else { "远处的声音" };
+                        let name = if matches!(mode, "center" | "center2" | "narrative") { "" } else { "远处的声音" };
                         super::readable(ui, rect, &node, name, "", 18., cursor);
                     });
                 });

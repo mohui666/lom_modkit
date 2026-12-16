@@ -994,7 +994,8 @@
     "character": "对话",
     "think": "内心独白",
     "narrative": "旁白",
-    "center": "居中旁白",
+    "center": "居中旁白（明体）",
+    "center2": "居中旁白（行书）",
     "offscreen": "画外音（无立绘）"
   },
   "FACING_CN": [

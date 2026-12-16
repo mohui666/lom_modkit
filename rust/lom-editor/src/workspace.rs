@@ -473,11 +473,11 @@ pub fn run() -> eframe::Result {
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
                 if !matches!(
                     panel,
-                    "defaults" | "content" | "commands" | "problems" | "tabs" | "video"
+                    "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
                         | "native-library" | "native-entry"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/native-library/native-entry"
+                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry"
                     );
                     std::process::exit(2);
                 }
@@ -542,6 +542,14 @@ pub fn run() -> eframe::Result {
                 match screenshot_panel.as_deref() {
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
+                    Some("game") => app.open_tool_page(ToolPage::Game),
+                    Some("support") => {
+                        app.center = Center::Assets;
+                        if let Some(path) = app.project.assets.keys().find(|path|
+                            path.starts_with("assets/user/support/") && path.ends_with("/content.json")) {
+                            app.asset_selection = path.clone();
+                        }
+                    }
                     Some("commands") => app.open_command_palette(&cc.egui_ctx),
                     Some("native-library") => {
                         app.steps_panel_open = true;

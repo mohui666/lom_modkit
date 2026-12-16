@@ -897,7 +897,7 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
         }
         "say" => {
             let mode = sd(node, "mode", "character");
-            let narration = matches!(mode, "narrative" | "center");
+            let narration = matches!(mode, "narrative" | "center" | "center2");
             let portrait = s(node, "portrait");
             if ctx.narrative_layout {
                 out.push("\tmod_narrative_left(false)".into());
@@ -2681,7 +2681,7 @@ fn story_to_lua_impl(
     let dynamic_mood = crate::parallel::story_actions(story).any(|(_, n)| s(n, "type") == "mood");
     let narrative_layout = nodes
         .iter()
-        .any(|n| ["narrative", "center"].contains(&s(n, "mode")) && s(n, "text_align") == "left");
+        .any(|n| ["narrative", "center", "center2"].contains(&s(n, "mode")) && s(n, "text_align") == "left");
     let character_layout = crate::parallel::story_actions(story)
         .any(|(_, node)| node["type"] == "offset" && (has(node, "absolute") || has(node, "scale")));
     let managed_effects = crate::parallel::story_actions(story).any(|(_, node)| {

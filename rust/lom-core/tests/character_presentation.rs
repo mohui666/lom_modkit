@@ -144,7 +144,7 @@ fn portrait_validation_and_preflight_require_an_existing_actor() {
 
 #[test]
 fn left_narration_is_scoped_to_its_line_and_default_preserves_legacy_lua() {
-    for mode in ["narrative", "center"] {
+    for mode in ["narrative", "center", "center2"] {
         let mut node = json!({"id":"line","type":"say","text":"旁白","mode":mode});
         let legacy = codegen::compile_story(&story(node.clone()), None, None, None).unwrap();
         node["text_align"] = json!("default");

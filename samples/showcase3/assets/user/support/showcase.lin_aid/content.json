@@ -2,11 +2,11 @@
   "type": "support",
   "id": "showcase.lin_aid",
   "name": "林灯援助",
-  "description": "回合开始时调息，至多三次为持有方恢复气血与气力。",
+  "description": "常驻迴避 +30。每回合为自己调息，同时有 20% 概率扰乱对手。",
   "trigger": "round_start",
   "chance": 100,
-  "uses": 3,
-  "support_lua": "if self_hp < 100 then\n    heal(\"self\", 15)\nend\nstamina(\"self\", 5)",
+  "uses": 0,
+  "support_lua": "stat(\"self\", \"dodge\", 30)\neffect(\"enemy\", \"D016\", 20)\nif self_hp < 100 then\n    heal(\"self\", 15)\nend\nstamina(\"self\", 5)",
   "effects": [
     {
       "type": "heal",

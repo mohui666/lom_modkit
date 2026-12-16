@@ -724,15 +724,16 @@ fn normalize_gameplay_metadata(data: &Value, meta: &mut Value) -> Result<()> {
             meta["uses"] = json!(if data.get("uses").is_none() {
                 1
             } else {
-                integer_field(data, "uses", 1, 99)?
+                integer_field(data, "uses", 0, 99)?
             });
-            let effects = data["effects"].as_array().context("effects 必须是列表")?;
-            ensure!((1..=16).contains(&effects.len()), "援助必须有 1~16 项效果");
-            meta["effects"] = json!(effects.iter().map(|effect| {
-                ensure!(["damage","heal","stamina"].contains(&text(effect,"type")), "援助效果 type 必须是 damage / heal / stamina");
-                ensure!(["self","enemy"].contains(&text(effect,"target")), "援助效果 target 必须是 self / enemy");
-                Ok(json!({"type":effect["type"],"target":effect["target"],"value":integer_field(effect,"value",1,999999)?}))
-            }).collect::<Result<Vec<_>>>()?);
+            if data.get("effects").is_some() || !meta["support_lua"].is_string() {
+                let effects = data["effects"].as_array().context("effects 必须是列表")?;
+                ensure!(effects.len() <= 16 && (!effects.is_empty() || meta["support_lua"].is_string()), "援助必须有 1~16 项效果");
+                meta["effects"] = json!(effects.iter().enumerate().map(|(i, effect)| {
+                    crate::support_script::normalize_action(effect)
+                        .with_context(|| format!("援助第 {} 项效果", i+1))
+                }).collect::<Result<Vec<_>>>()?);
+            }
         }
         "skill" => {
             let action = data.get("action").and_then(Value::as_str).unwrap_or(

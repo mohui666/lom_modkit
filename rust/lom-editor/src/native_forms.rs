@@ -373,6 +373,18 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
             }
             let expanded = operations.len() <= 4;
             let mut changed = false;
+            for (index, line) in center_pairs(operations) {
+                let field = &mut operations[index]["expression"]["args"][0]["field"];
+                ui.push_id(("center-font", index), |ui| {
+                    ui.label(format!("{} · {}", line + 1, command_title("say")));
+                    ui.horizontal_wrapped(|ui| {
+                        for mode in ["center", "center2"] {
+                            changed |= ui.selectable_value(field, json!(mode),
+                                key(&format!("native.name.{mode}_dialog"))).changed();
+                        }
+                    });
+                });
+            }
             for (index, operation) in operations.iter_mut().enumerate() {
                 let title = operation_title(operation);
                 ui.push_id(index, |ui| {
@@ -387,6 +399,30 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
         }
         _ => false,
     }
+}
+
+// Bind only a local, explicit dialog selection. Never overwrite a computed
+// expression or a shared setting used by more than one line.
+fn center_pairs(ops: &[Value]) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    let mut selected = None;
+    for (i, op) in ops.iter().enumerate() {
+        let expr = &op["expression"];
+        match call_name(expr).as_str() {
+            "setsaydialog" => {
+                selected = matches!(raw_name(&expr["args"][0]).as_str(),
+                    "saydialogs.center" | "saydialogs.center2").then_some(i);
+            }
+            "say" => if let Some(index) = selected.take() {
+                if !ops[i + 1..].iter().map(|op| call_name(&op["expression"]))
+                    .take_while(|name| name != "setsaydialog").any(|name| name == "say") {
+                    pairs.push((index, i));
+                }
+            },
+            _ => {}
+        }
+    }
+    pairs
 }
 
 fn edit_operation(ui: &mut Ui, operation: &mut Value) -> bool {
@@ -1445,6 +1481,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn imported_center_line_exposes_a_font_switch_without_rewriting_other_calls() {
+        let mut node = json!({"type":"native_action","operations":[
+            {"kind":"call","expression":{"kind":"call","function":{"kind":"name","name":"setsaydialog"},"args":[{"kind":"member","object":{"kind":"name","name":"saydialogs"},"field":"center"}]}},
+            {"kind":"call","expression":{"kind":"call","function":{"kind":"name","name":"setcharacter"},"args":[{"kind":"name","name":"narrative"}]}},
+            {"kind":"call","expression":{"kind":"call","function":{"kind":"name","name":"say"},"args":[{"kind":"literal","value":"测试"}]}}
+        ]});
+        let before = node.clone();
+        assert_eq!(center_pairs(node["operations"].as_array().unwrap()), vec![(0,2)]);
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let (output, changed) = frame(&context, &mut node, vec![]);
+        assert!(!changed);
+        assert_eq!(node, before);
+        let update = output.platform_output.accesskit_update.unwrap();
+        let (_, button) = update.nodes.iter().find(|(_, n)| n.label().is_some_and(|s| s.contains("行书"))).unwrap();
+        let b = button.bounds().unwrap();
+        let pos = egui::pos2(((b.x0+b.x1)/2.) as f32, ((b.y0+b.y1)/2.) as f32);
+        let click = |pressed| egui::Event::PointerButton { pos, button:egui::PointerButton::Primary, pressed, modifiers:egui::Modifiers::NONE };
+        let _ = frame(&context, &mut node, vec![egui::Event::PointerMoved(pos), click(true)]);
+        let _ = frame(&context, &mut node, vec![click(false)]);
+        let mut expected = before;
+        expected["operations"][0]["expression"]["args"][0]["field"] = json!("center2");
+        assert_eq!(node,expected);
     }
 
     #[test]

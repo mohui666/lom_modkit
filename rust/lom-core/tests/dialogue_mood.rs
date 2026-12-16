@@ -118,7 +118,7 @@ fn released_dialogues_keep_empty_mood_values_through_edit_save_export_and_reopen
 
 #[test]
 fn dialogue_mood_wraps_only_its_say() {
-    for mode in ["character", "think", "narrative", "center"] {
+    for mode in ["character", "think", "narrative", "center", "center2"] {
         let mut input = story();
         input["nodes"][1]["mode"] = json!(mode);
         let legacy = codegen::compile_story(&input, None, None, None).unwrap();
