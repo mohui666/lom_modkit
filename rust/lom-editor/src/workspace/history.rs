@@ -374,6 +374,11 @@ fn changed_stories(
         .map(|ids| ids.iter().cloned().collect::<Vec<_>>())
         .unwrap_or_else(|| right.keys().cloned().collect());
     for id in edited {
+        // Normalize pasted legacy steps, merged chapters and recovered drafts
+        // in the same history entry as the edit that introduced them.
+        if let Some(story) = right.get_mut(&id) {
+            lom_core::native_instructions::split_imported_actions(story);
+        }
         let Some(old) = left.get(&id).and_then(|s| s.nodes.as_ref()) else {
             continue;
         };

@@ -273,6 +273,7 @@ struct Cursor {
     order_tab: Option<u8>,
     character_recent_revision: u64,
     plain_list: bool,
+    scene_preview: bool,
     continuous: bool,
     guided: bool,
     manual_id: Option<egui::Id>,
@@ -284,6 +285,7 @@ pub(super) struct Picker<'a> {
     category: Option<String>,
     source: &'a Value,
     cursor: Cursor,
+    scene: bool,
     browse: bool,
 }
 
@@ -317,6 +319,7 @@ impl<'a> Picker<'a> {
         if cursor.scope != scope {
             cursor.order.clear();
             cursor.order_tab = None;
+            cursor.scene_preview = false;
         }
         if cursor.source.as_deref() != selected || cursor.scope != scope || cursor.node != *node {
             let owns_draft = ui
@@ -331,13 +334,22 @@ impl<'a> Picker<'a> {
             cursor.scope = scope;
             cursor.candidate = None;
         }
-        let browse = category.is_some() && preferences(ui.ctx()).preferences.browse_preview;
+        // Scene browsing is opt-in for this picker. A saved preference from
+        // another resource (e.g. a cast member) must not start a stage preview.
+        let scene = matches!(kind, "view" | "combat_background")
+            || kind == "user_image" && node["type"] == "background";
+        let browse = if scene {
+            cursor.scene_preview
+        } else {
+            category.is_some() && preferences(ui.ctx()).preferences.browse_preview
+        };
         Self {
             id,
             key,
             category,
             source: node,
             cursor,
+            scene,
             browse,
         }
     }
@@ -540,15 +552,19 @@ impl<'a> Picker<'a> {
                                     button.scroll_to_me(Some(egui::Align::Center));
                                 }
                                 if r.clicked() || button.clicked() {
-                                    if face {
+                                    let apply = if face {
                                         self.record(ui.ctx(), Some(id));
                                         self.cancel(ui.ctx());
+                                        true
+                                    } else {
+                                        self.choose(ui, Some(id.clone()))
+                                    };
+                                    if apply {
                                         result = Some(id.clone());
                                         ui.close();
-                                    } else {
-                                        self.choose(ui, Some(id.clone()));
                                     }
-                                } else if (r.hovered() || button.hovered())
+                                } else if self.browse
+                                    && (r.hovered() || button.hovered())
                                     && keyboard.is_none()
                                     && !active
                                     && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
@@ -594,7 +610,11 @@ impl<'a> Picker<'a> {
                 {
                     self.browse = browse;
                     self.cancel(ui.ctx());
-                    update_preferences(ui.ctx(), |preferences| preferences.browse_preview = browse);
+                    if self.scene {
+                        self.cursor.scene_preview = browse;
+                    } else {
+                        update_preferences(ui.ctx(), |p| p.browse_preview = browse);
+                    }
                 }
             }
             if tabs {
@@ -906,8 +926,15 @@ pub(super) fn generic_selection(
     let visuals = enhanced
         && (face || kind == "view" || kind == "user_image" && node["type"] == "background");
     let audio = enhanced && matches!(kind, "music" | "sound_name" | "voice");
+    // Keep thumbnail layout separate from live preview. Remember the layout
+    // across popup closes so returning to a scene restores its scroll position.
+    let layout_id = owner.with("scene-grid");
+    let mut grid = visuals && if face {
+        !picker.cursor.plain_list
+    } else {
+        ui.data(|d| d.get_temp::<bool>(layout_id).unwrap_or(false))
+    };
     if visuals {
-        let mut grid = !picker.cursor.plain_list;
         if ui
             .checkbox(
                 &mut grid,
@@ -916,7 +943,11 @@ pub(super) fn generic_selection(
             .changed()
         {
             picker.cancel(ui.ctx());
-            picker.cursor.plain_list = !grid;
+            if face {
+                picker.cursor.plain_list = !grid;
+            } else {
+                ui.data_mut(|d| d.insert_temp(layout_id, grid));
+            }
         }
     }
     if audio {
@@ -931,10 +962,12 @@ pub(super) fn generic_selection(
         }
         gallery::sound_list(ui);
     }
-    let grid = visuals && !picker.cursor.plain_list;
-    picker.cursor.guided = grid || audio && picker.cursor.continuous;
+    picker.cursor.guided = face && grid || audio && picker.cursor.continuous;
     if picker.cursor.guided {
         picker.browse = true;
+    }
+    picker.controls(ui);
+    if picker.cursor.guided || grid && picker.browse {
         if key_for_picker(
             ui,
             ui.id().with("search"),
@@ -954,7 +987,6 @@ pub(super) fn generic_selection(
             "grid.listen_tip"
         }));
     }
-    picker.controls(ui);
     let options = picker.options(ui.ctx(), options);
     let search_id = ui.id().with("search");
     let direction = resource_arrow_direction(ui, search_id);
@@ -989,7 +1021,10 @@ pub(super) fn generic_selection(
     if !picker.browse() {
         ui.small(crate::i18n::key("editor.form.resource_keys"));
     }
-    let mut scroll = egui::ScrollArea::vertical().auto_shrink([false, false]);
+    // Showing apply/cancel or a missing preview must not recreate this scroll area.
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt(("resource-options", owner, grid, picker.cursor.tab))
+        .auto_shrink([false, false]);
     if search_changed {
         scroll = scroll.vertical_scroll_offset(0.0);
     }
@@ -1091,6 +1126,31 @@ pub(super) fn cancel_generic(ui: &Ui, owner: egui::Id) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_scene_pickers_ignore_saved_browse_preference() {
+        let ctx = egui::Context::default();
+        set_preview_scope(&ctx, "main", "one");
+        browse_for_test(&ctx);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for (kind, step, key, preview) in [
+                    ("view", "scene", "view", false),
+                    ("combat_background", "combat", "background", false),
+                    ("user_image", "background", "image", false),
+                    ("user_image", "overlay", "image", true),
+                    ("story_picture", "picture", "key", true),
+                    ("portrait", "show", "portrait", true),
+                    ("music", "music", "music", true),
+                ] {
+                    let node = json!({"id":"one","type":step});
+                    let picker = Picker::new(ui, &node, key, kind, None);
+                    assert_eq!(picker.browse(), preview, "{step}.{key}");
+                }
+                assert!(preferences(ctx).preferences.browse_preview);
+            });
+        });
+    }
 
     #[test]
     fn ranked_people_keep_the_staged_variant_and_never_cross_scope() {

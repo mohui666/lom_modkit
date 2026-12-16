@@ -91,25 +91,6 @@ impl App {
             Err(error) => self.error = Some(crate::error_ui::capture(error)),
         }
     }
-    pub(super) fn split_native_steps(&mut self) {
-        self.flush();
-        let id = self.story()["nodes"][self.selected]["id"].clone();
-        let Some(story) = self.project.stories.get_mut(&self.current) else {
-            return;
-        };
-        let count = lom_core::native_instructions::split_imported_actions(story);
-        if let Some(index) = story["nodes"]
-            .as_array()
-            .and_then(|nodes| nodes.iter().position(|node| node["id"] == id))
-        {
-            self.selected = index;
-        }
-        self.multiselect.clear();
-        self.status = crate::i18n::message(
-            "native.palette.split_status",
-            &[("count", count.to_string())],
-        );
-    }
     pub(super) fn selected_indices(&self) -> Vec<usize> {
         if self.multiselect.is_empty() {
             vec![self.selected]
@@ -191,7 +172,7 @@ impl App {
             retarget(n, &map);
         }
         lom_core::native_flow::rebind_copied_locals(&mut clones, story);
-        let count = clones.len();
+        let previous_len = story["nodes"].as_array().map_or(0, Vec::len);
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             self.error = Some("章节缺少步骤".into());
             return;
@@ -199,6 +180,7 @@ impl App {
         match insert_nodes_after(story, self.selected, clones) {
             Ok(at) => {
                 self.selected = at;
+                let count = story["nodes"].as_array().unwrap().len() - previous_len;
                 self.multiselect = (at..at + count).collect();
             }
             Err(error) => self.error = Some(crate::error_ui::capture(error)),
@@ -545,10 +527,14 @@ pub(super) fn insert_nodes_after(
         lom_core::native_flow::preserve_rewired_action(story, selected, &anchor);
         story["nodes"][selected] = anchor;
     }
+    let legacy = inserted.iter().any(lom_core::native_instructions::needs_split);
     story["nodes"]
         .as_array_mut()
         .unwrap()
         .splice(at..at, inserted);
+    if legacy {
+        lom_core::native_instructions::split_imported_actions(story);
+    }
     Ok(at)
 }
 pub(super) fn continuation_step(used: &mut BTreeSet<String>, target: &str) -> Value {

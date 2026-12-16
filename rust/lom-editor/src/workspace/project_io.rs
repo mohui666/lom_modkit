@@ -133,7 +133,7 @@ pub(super) fn open_project(path: &Path) -> anyhow::Result<Project> {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    Project::open(&candidates[0])
+    Project::open_for_editing(&candidates[0])
 }
 
 #[cfg(test)]

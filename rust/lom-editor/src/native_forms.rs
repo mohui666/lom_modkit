@@ -106,6 +106,11 @@ fn operation_call_title(expression: &Value) -> String {
     if method == "runwait" && expression["args"][0]["kind"] == "call" {
         return operation_call_title(&expression["args"][0]);
     }
+    if method == "setsaydialog" && matches!(
+        raw_name(&expression["args"][0]).as_str(), "saydialogs.center" | "saydialogs.center2"
+    ) {
+        return format!("{} · {}", command_title(&method), expression_summary(&expression["args"][0]));
+    }
     if method == "runblock" {
         if let Some(block) = expression["args"][1]["value"].as_str() {
             let id = format!("native.block.{block}");
@@ -257,15 +262,7 @@ pub fn summary(node: &Value) -> String {
             if let Some(decision) = operations.iter().find_map(decision_call) {
                 return decision_summary(decision, operations);
             }
-            let title = operation_title(first);
-            if operations.len() > 1 {
-                message(
-                    "native.summary.count",
-                    &[("title", title), ("count", operations.len().to_string())],
-                )
-            } else {
-                title
-            }
+            operation_title(first)
         }
         _ => String::new(),
     }
@@ -345,7 +342,6 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
     match node["type"].as_str().unwrap_or("") {
         "native_branch" => edit_field(ui, &key("native.form.condition"), node, "condition", 0),
         "native_action" => {
-            let named_block = node["_editor"]["native_preset"] != "runblock";
             let Some(operations) = node.get_mut("operations").and_then(Value::as_array_mut) else {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
@@ -357,10 +353,7 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
                 ui.label(key("native.form.merge"));
                 return false;
             }
-            if named_block
-                && instructions::display_block(operations).is_some()
-                && operations.len() > 1
-            {
+            if operations.len() > 1 && instructions::display_block(operations).is_some() {
                 let settings = operations.len() - 1;
                 let mut changed = false;
                 for (index, setting) in operations[..settings].iter_mut().enumerate() {
@@ -371,58 +364,14 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
             if let [operation] = operations.as_mut_slice() {
                 return edit_operation(ui, operation);
             }
-            let expanded = operations.len() <= 4;
-            let mut changed = false;
-            for (index, line) in center_pairs(operations) {
-                let field = &mut operations[index]["expression"]["args"][0]["field"];
-                ui.push_id(("center-font", index), |ui| {
-                    ui.label(format!("{} · {}", line + 1, command_title("say")));
-                    ui.horizontal_wrapped(|ui| {
-                        for mode in ["center", "center2"] {
-                            changed |= ui.selectable_value(field, json!(mode),
-                                key(&format!("native.name.{mode}_dialog"))).changed();
-                        }
-                    });
-                });
-            }
-            for (index, operation) in operations.iter_mut().enumerate() {
-                let title = operation_title(operation);
-                ui.push_id(index, |ui| {
-                    changed |= egui::CollapsingHeader::new(format!("{} · {title}", index + 1))
-                        .default_open(expanded)
-                        .show(ui, |ui| edit_operation(ui, operation))
-                        .body_returned
-                        .unwrap_or(false);
-                });
-            }
-            changed
+            // A legacy paste can be seen before the history pass expands it.
+            // Never present a second, nested instruction editor.
+            ui.label(key("native.form.splitting"));
+            ui.ctx().request_repaint();
+            false
         }
         _ => false,
     }
-}
-
-// Bind only a local, explicit dialog selection. Never overwrite a computed
-// expression or a shared setting used by more than one line.
-fn center_pairs(ops: &[Value]) -> Vec<(usize, usize)> {
-    let mut pairs = Vec::new();
-    let mut selected = None;
-    for (i, op) in ops.iter().enumerate() {
-        let expr = &op["expression"];
-        match call_name(expr).as_str() {
-            "setsaydialog" => {
-                selected = matches!(raw_name(&expr["args"][0]).as_str(),
-                    "saydialogs.center" | "saydialogs.center2").then_some(i);
-            }
-            "say" => if let Some(index) = selected.take() {
-                if !ops[i + 1..].iter().map(|op| call_name(&op["expression"]))
-                    .take_while(|name| name != "setsaydialog").any(|name| name == "say") {
-                    pairs.push((index, i));
-                }
-            },
-            _ => {}
-        }
-    }
-    pairs
 }
 
 fn edit_operation(ui: &mut Ui, operation: &mut Value) -> bool {
@@ -742,6 +691,9 @@ fn edit_call(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
         ui.small(key("native.form.wait_completion"));
         return changed;
     }
+    let center = function == "setsaydialog"
+        && matches!(raw_name(&expression["args"][0]).as_str(),
+            "saydialogs.center" | "saydialogs.center2");
     let owner = character_id(&expression["args"][0]).map(str::to_owned);
     let Some(arguments) = expression.get_mut("args").and_then(Value::as_array_mut) else {
         ui.colored_label(ui.visuals().error_fg_color, key("native.form.missing_args"));
@@ -751,6 +703,14 @@ fn edit_call(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
         ui.small(key("native.form.no_parameters"));
     }
     let mut changed = false;
+    if center {
+        ui.horizontal_wrapped(|ui| {
+            for mode in ["center", "center2"] {
+                changed |= ui.selectable_value(&mut arguments[0]["field"], json!(mode),
+                    key(&format!("native.name.{mode}_dialog"))).changed();
+            }
+        });
+    }
     for (index, argument) in arguments.iter_mut().enumerate() {
         let label = argument_label(&function, index);
         let resource = argument_spec(&function, index)["resource"]
@@ -1490,8 +1450,12 @@ mod tests {
             {"kind":"call","expression":{"kind":"call","function":{"kind":"name","name":"setcharacter"},"args":[{"kind":"name","name":"narrative"}]}},
             {"kind":"call","expression":{"kind":"call","function":{"kind":"name","name":"say"},"args":[{"kind":"literal","value":"测试"}]}}
         ]});
+        node["id"] = json!("original_741");
+        let mut story = json!({"nodes":[node]});
+        assert_eq!(instructions::split_imported_actions(&mut story), 1);
+        assert_eq!(story["nodes"].as_array().unwrap().len(), 3);
+        let mut node = story["nodes"][0].clone();
         let before = node.clone();
-        assert_eq!(center_pairs(node["operations"].as_array().unwrap()), vec![(0,2)]);
         let context = egui::Context::default();
         context.enable_accesskit();
         let (output, changed) = frame(&context, &mut node, vec![]);
@@ -1516,21 +1480,24 @@ mod tests {
             {"kind":"assign","target":{"kind":"member","object":{"kind":"name","name":"sayoptions"},"field":"fadewhendone"},"value":{"kind":"literal","value":false}},
             {"kind":"assign","target":{"kind":"member","field":"value","object":{"kind":"call","function":{"kind":"name","name":"getvar"},"args":[{"kind":"member","object":{"kind":"name","name":"flowcharts"},"field":"view"},{"kind":"literal","value":"ViewName"}]}},"value":{"kind":"literal","value":"room_night"}}
         ]});
-        let before = node.clone();
-        let context = egui::Context::default();
-        context.enable_accesskit();
-        let (output, changed) = frame(&context, &mut node, vec![]);
-        assert!(!changed);
-        assert_eq!(node, before);
-        let text = output
-            .platform_output
-            .accesskit_update
-            .unwrap()
-            .nodes
-            .iter()
-            .filter_map(|(_, node)| node.label())
-            .collect::<Vec<_>>()
-            .join("\n");
+        node["id"] = json!("start");
+        let mut story = json!({"nodes":[node]});
+        instructions::split_imported_actions(&mut story);
+        let mut text = String::new();
+        for node in story["nodes"].as_array_mut().unwrap() {
+            text.push_str(&summary(node));
+            let before = node.clone();
+            let context = egui::Context::default();
+            context.enable_accesskit();
+            let (output, changed) = frame(&context, node, vec![]);
+            assert!(!changed);
+            assert_eq!(*node, before);
+            for (_, item) in output.platform_output.accesskit_update.unwrap().nodes {
+                if let Some(label) = item.label() {
+                    text.push_str(label);
+                }
+            }
+        }
         for expected in ["等待玩家确认后继续", "对白结束后收起", "设置场景背景"]
         {
             assert!(text.contains(expected), "{text}");
@@ -1735,10 +1702,15 @@ mod tests {
 
     #[test]
     fn editing_literal_parameters_keeps_bindings_and_flow_targets() {
-        let mut node = json!({"id":"action","type":"native_action","goto":"next","_editor":{"vanilla_origin":3},"operations":[
+        let node = json!({"id":"action","type":"native_action","goto":"next","_editor":{"vanilla_origin":3},"operations":[
             {"kind":"call","expression":{"kind":"call","function":{"kind":"member","object":{"kind":"name","name":"luamanager"},"field":"SetNextScript"},"args":[{"kind":"literal","value":"OLD","display":"原版文字"}]}},
             {"kind":"assign","target":{"kind":"local","name":"enabled","symbol":"v3"},"value":{"kind":"literal","value":true}}
         ]});
+        let mut story = json!({"nodes":[node]});
+        instructions::split_imported_actions(&mut story);
+        let mut node = story["nodes"][0].clone();
+        assert_eq!(node["_editor"]["vanilla_origin"], 3);
+        assert!(node.get("goto").is_none());
         let mut expected = node.clone();
         let context = egui::Context::default();
         context.enable_accesskit();
@@ -1757,11 +1729,6 @@ mod tests {
         let bounds = input.1.bounds().unwrap();
         assert!(bounds.x1 - bounds.x0 > 600.0);
         let input = input.0;
-        let checkbox = nodes
-            .iter()
-            .find(|(_, node)| node.role() == egui::accesskit::Role::CheckBox)
-            .unwrap()
-            .0;
         let (_, changed) = frame(
             &context,
             &mut node,
@@ -1798,6 +1765,18 @@ mod tests {
             .unwrap()
             .remove("display");
         assert_eq!(node, expected);
+        let mut node = story["nodes"][1].clone();
+        assert_eq!(node["goto"], "next");
+        let mut expected = node.clone();
+        let context = egui::Context::default();
+        context.enable_accesskit();
+        let (output, _) = frame(&context, &mut node, vec![]);
+        let nodes = output.platform_output.accesskit_update.unwrap().nodes;
+        let checkbox = nodes
+            .iter()
+            .find(|(_, node)| node.role() == egui::accesskit::Role::CheckBox)
+            .unwrap()
+            .0;
         let (_, changed) = frame(
             &context,
             &mut node,
@@ -1810,7 +1789,7 @@ mod tests {
             )],
         );
         assert!(changed);
-        expected["operations"][1]["value"]["value"] = json!(false);
+        expected["operations"][0]["value"]["value"] = json!(false);
         assert_eq!(node, expected);
         assert_eq!(
             summary(&json!({"type":"native_action","operations":[]})),

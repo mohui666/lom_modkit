@@ -24,7 +24,14 @@
             "kind": "literal",
             "value": 3
           }
-        },
+        }
+      ],
+      "type": "native_action"
+    },
+    {
+      "type": "native_action",
+      "id": "original_1_op1",
+      "operations": [
         {
           "expression": {
             "args": [
@@ -44,7 +51,13 @@
             "kind": "call"
           },
           "kind": "call"
-        },
+        }
+      ]
+    },
+    {
+      "type": "native_action",
+      "id": "original_1_op2",
+      "operations": [
         {
           "expression": {
             "args": [
@@ -64,7 +77,13 @@
             "kind": "call"
           },
           "kind": "call"
-        },
+        }
+      ]
+    },
+    {
+      "type": "native_action",
+      "id": "original_1_op3",
+      "operations": [
         {
           "expression": {
             "args": [
@@ -80,7 +99,13 @@
             "kind": "call"
           },
           "kind": "call"
-        },
+        }
+      ]
+    },
+    {
+      "type": "native_action",
+      "id": "original_1_op4",
+      "operations": [
         {
           "kind": "assign",
           "target": {
@@ -96,8 +121,7 @@
             "value": false
           }
         }
-      ],
-      "type": "native_action"
+      ]
     },
     {
       "_editor": {
@@ -260,7 +284,14 @@
             ],
             "kind": "table"
           }
-        },
+        }
+      ],
+      "type": "native_action"
+    },
+    {
+      "type": "native_action",
+      "id": "original_9_op1",
+      "operations": [
         {
           "declare": true,
           "kind": "assign",
@@ -283,7 +314,13 @@
             },
             "kind": "call"
           }
-        },
+        }
+      ]
+    },
+    {
+      "type": "native_action",
+      "id": "original_9_op2",
+      "operations": [
         {
           "expression": {
             "args": [
@@ -310,8 +347,7 @@
           },
           "kind": "call"
         }
-      ],
-      "type": "native_action"
+      ]
     },
     {
       "id": "inserted",

@@ -622,7 +622,8 @@ impl App {
             self.request(Pending::OpenVanillaBookmark(mark), ctx);
         }
     }
-    pub(super) fn install(&mut self, p: Project) {
+    pub(super) fn install(&mut self, mut p: Project) {
+        p.prepare_editable_steps();
         self.preview.cancel_layout_drag();
         self.reset_save_project();
         self.clear_recovery();

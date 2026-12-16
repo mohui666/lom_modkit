@@ -454,6 +454,28 @@ fn legacy_original_links_are_normalized_in_batch_and_spliced_without_renumbering
 }
 
 #[test]
+fn legacy_paste_selects_every_independent_command_and_undo_removes_them_together() {
+    let mut app = structured_branch_app();
+    let before = app.story().clone();
+    let mut legacy = before["nodes"][0].clone();
+    legacy["operations"].as_array_mut().unwrap()
+        .push(before["nodes"][1]["operations"][0].clone());
+    app.selected = 0;
+    app.clipboard = vec![legacy];
+    app.paste();
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(app.selected_indices(), [1, 2]);
+    for i in 0..2 {
+        assert_eq!(app.story()["nodes"][i + 1]["operations"], before["nodes"][i]["operations"]);
+    }
+    assert_eq!(app.story()["nodes"][3]["id"], before["nodes"][1]["id"]);
+    compile_with_assets(&app.project, app.story()).unwrap();
+    app.track();
+    app.undo();
+    assert_eq!(app.story(), &before);
+}
+
+#[test]
 fn structured_paste_preserves_internal_links_and_reconnects_the_external_exit() {
     let mut app = structured_branch_app();
     app.selected = app.story().clone()["nodes"]
@@ -576,9 +598,14 @@ fn structured_delete_reconnects_a_single_successor_or_prompts_to_choose_a_branch
 #[test]
 fn deleting_the_entry_branch_keeps_both_bodies_and_connects_to_the_chosen_path() {
     let mut app = structured_branch_app();
-    app.selected = 0;
-    app.delete();
-    assert!(app.step_delete_dialog.is_none());
+    for command in ["setsaydialog", "setcharacter"] {
+        app.selected = 0;
+        let ops = app.story()["nodes"][0]["operations"].as_array().unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0]["expression"]["function"]["name"], command);
+        app.delete();
+        assert!(app.step_delete_dialog.is_none());
+    }
     assert_eq!(app.story()["nodes"][0]["type"], "native_branch");
     let gate = app.story()["nodes"][0]["id"].as_str().unwrap().to_owned();
     let otherwise = app.story()["nodes"][0]["failure"]
