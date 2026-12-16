@@ -264,8 +264,20 @@ pub(super) fn target(
     story: &Value,
     ids: &[String],
 ) -> bool {
+    ui.label(key("dice.next"));
+    target_field(c, ui, row, story, ids, "goto")
+}
+
+pub(super) fn target_field(
+    c: &Catalog,
+    ui: &mut Ui,
+    row: &mut Value,
+    story: &Value,
+    ids: &[String],
+    field: &str,
+) -> bool {
     let mut result = None;
-    let selected = row["goto"].as_str().unwrap_or("");
+    let selected = row[field].as_str().unwrap_or("");
     let actors = c.options("character", &Value::Null, &[], &[]);
     let label = |i: usize| {
         let node = &story["nodes"][i];
@@ -300,7 +312,6 @@ pub(super) fn target(
                 selected.to_owned()
             }
         });
-    ui.label(key("dice.next"));
     resource_combo(ui, "target", &caption, |ui| {
         search_menu(ui, |ui, query| {
             let q = query.trim().to_lowercase();
@@ -344,7 +355,7 @@ pub(super) fn target(
         });
     });
     if let Some(id) = result.filter(|id| id != selected) {
-        row["goto"] = json!(id);
+        row[field] = json!(id);
         return true;
     }
     false

@@ -130,6 +130,7 @@ pub(super) fn summary(story: &Value, index: usize) -> Option<String> {
                 | "item_check"
                 | "quest_check"
                 | "persistent_check"
+                | "custom_flag_check"
                 | "native_branch"
         )
     ) {

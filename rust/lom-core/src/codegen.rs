@@ -419,11 +419,11 @@ fn uses_character_scaling(story: &Value) -> bool {
         .any(|(_, node)| node["type"] == "show" && has(node, "scale"))
 }
 
-fn is_think_line(node: &Value) -> bool {
+pub fn is_think_line(node: &Value) -> bool {
     node["type"] == "say" && node["mode"] == "think" && node["inherit_dialog"] != true
 }
 
-fn keeps_think_mask(node: &Value) -> bool {
+pub fn keeps_think_mask(node: &Value) -> bool {
     // Follow the executed route. Waiting for the next line may yield to the
     // game, so leave the mask visible until a node actually leaves the thought.
     is_think_line(node)
@@ -439,6 +439,8 @@ fn keeps_think_mask(node: &Value) -> bool {
                 | "item_check"
                 | "quest_check"
                 | "persistent_check"
+                | "custom_flag_check"
+                | "custom_flag"
         )
         || node["type"] == "parallel"
             && crate::parallel::actions(node)
@@ -1740,11 +1742,13 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
             ));
             out.push("\tmod_custom_shop_end()".into());
         }
-        "stat_check" | "affinity_check" | "talent_check" | "persistent_check" => {
+        "stat_check" | "affinity_check" | "talent_check" | "persistent_check"
+        | "custom_flag_check" => {
             let expr = match kind {
                 "stat_check" => format!("luamanager.GetStatData({}, 1)", q(node, "key")),
                 "affinity_check" => format!("mod_affinity_value({c})"),
                 "talent_check" => format!("mod_talent_level({})", q(node, "talent")),
+                "custom_flag_check" => format!("((modvars and modvars[{}]) or 0)", q(node, "key")),
                 _ => format!("mod_persistent_get({})", q(node, "key")),
             };
             out = check(
@@ -1805,6 +1809,17 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 ),
                 node,
             )
+        }
+        "custom_flag" => {
+            let key = q(node, "key");
+            let value = n(node, "value", json!(0));
+            out.push("\tmodvars = modvars or {}".into());
+            let rhs = if s(node, "op") == "add" {
+                format!("math.max(-2147483648, math.min(2147483647, (modvars[{key}] or 0) + ({value})))")
+            } else {
+                value
+            };
+            out.push(format!("\tmodvars[{key}] = {rhs}"));
         }
         "persistent_var" => out.push(call(
             if s(node, "op") == "set" {
@@ -2296,6 +2311,7 @@ const NO_FLOW: &[&str] = &[
     "activity",
     "quest_check",
     "persistent_check",
+    "custom_flag_check",
 ];
 /// Compile only after validation; warnings retain their position before the generated header.
 pub fn compile_story(

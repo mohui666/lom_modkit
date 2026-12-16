@@ -1,0 +1,17 @@
+{
+  "author": "lom_modkit",
+  "campaign": {
+    "new_game": true
+  },
+  "campaign_id": "flag_lesson",
+  "content_schema": 1,
+  "description": "从柜台取钥匙，或直接去后门。用两个自定义旗标记录钥匙和尝试次数，观察三条路线与手动遮罩的效果。",
+  "entry": "main",
+  "format": 3,
+  "id": "flag_lesson",
+  "min_host_version": "1.7.6",
+  "name": "驿站的钥匙 · 旗标与遮罩练习",
+  "package_format": 3,
+  "story_schema": 2,
+  "version": "1.0.0"
+}

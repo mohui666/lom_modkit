@@ -112,7 +112,9 @@ fn story(nodes: Value) -> Value {
 #[test]
 fn schema_exposes_legacy_nodes_and_parallel_group() {
     let nodes = node_schema()["nodes"].as_object().unwrap();
-    assert_eq!(nodes.len(), 74);
+    assert_eq!(nodes.len(), 76);
+    assert!(nodes.contains_key("custom_flag"));
+    assert!(nodes.contains_key("custom_flag_check"));
     assert!(nodes.contains_key("legend_text"));
     assert!(nodes.contains_key("render_priority"));
 }

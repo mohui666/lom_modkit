@@ -19,6 +19,7 @@ fn terminal(node: &Value) -> bool {
         "activity",
         "quest_check",
         "persistent_check",
+        "custom_flag_check",
     ]
     .contains(&text(node, "type"))
 }

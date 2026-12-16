@@ -2,6 +2,7 @@
 use crate::{load_json, package, stable_json};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -24,6 +25,9 @@ pub struct Project {
     pub assets: Assets,
     /// Files persisted in the current source directory, for ownership and undo.
     pub saved_assets: Assets,
+    /// Disk ownership before automatic instruction splitting. Kept out of
+    /// story JSON, packages and undo history, and retired on successful save.
+    pub unsplit_story_hashes: BTreeMap<String, [u8; 32]>,
     pub story_subdir: bool,
     pub has_manifest: bool,
 }
@@ -79,6 +83,7 @@ impl Project {
             source: None,
             assets: Assets::new(),
             saved_assets: Assets::new(),
+            unsplit_story_hashes: BTreeMap::new(),
             story_subdir: true,
             has_manifest: true,
         }
@@ -193,6 +198,18 @@ impl Project {
         }
         ensure!(!project.stories.is_empty(), "项目没有剧情章节");
         project.saved_assets = project.assets.clone();
+        // Use the exact document we opened, including any on-disk schema
+        // migration. Never reopen it later to establish the ownership baseline.
+        for (id, story) in project.stories.iter() {
+            if story["nodes"].as_array().is_some_and(|nodes| {
+                nodes.iter().any(crate::native_instructions::needs_split)
+            }) {
+                project.unsplit_story_hashes.insert(
+                    id.clone(),
+                    Sha256::digest(crate::compact_json(story)?).into(),
+                );
+            }
+        }
         if !project.has_manifest {
             let entry = if project.stories.contains_key("main") {
                 "main"
@@ -231,6 +248,7 @@ impl Project {
                 .filter(|(name, _)| name.starts_with("assets/"))
                 .collect(),
             saved_assets: Assets::new(),
+            unsplit_story_hashes: BTreeMap::new(),
             story_subdir: true,
             has_manifest: true,
         };
@@ -293,12 +311,26 @@ impl Project {
         self.stories.insert(id, story);
         Ok(())
     }
+    /// Compare the on-disk chapter to the original, not the editable view.
+    /// Sorted JSON ignores formatting but detects changes to any stored field.
+    pub fn matches_saved_story(&self, id: &str, disk: &Value, saved: &Value) -> Result<bool> {
+        match self.unsplit_story_hashes.get(id) {
+            Some(original) => {
+                let actual: [u8; 32] = Sha256::digest(crate::compact_json(disk)?).into();
+                Ok(actual == *original)
+            }
+            None => Ok(disk == saved),
+        }
+    }
+
     pub fn save_to(&mut self, target: &Path) -> Result<()> {
         self.save_to_with_removals(target, &[])
     }
 
     pub fn save_to_with_removals(&mut self, target: &Path, removals: &[PathBuf]) -> Result<()> {
-        self.save_documents(target, removals, None)
+        self.save_documents(target, removals, None)?;
+        self.unsplit_story_hashes.clear();
+        Ok(())
     }
 
     pub fn save_recovery(&mut self, target: &Path, removals: &[PathBuf], session: &Value) -> Result<()> {

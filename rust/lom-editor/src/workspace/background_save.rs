@@ -68,6 +68,7 @@ pub(super) struct ProjectMetadata {
     pub(super) story_subdir: bool,
     pub(super) has_manifest: bool,
     pub(super) saved_assets: lom_core::project::Assets,
+    unsplit_story_hashes: BTreeMap<String, [u8; 32]>,
 }
 
 impl ProjectMetadata {
@@ -78,6 +79,7 @@ impl ProjectMetadata {
             story_subdir: project.story_subdir,
             has_manifest: project.has_manifest,
             saved_assets: project.saved_assets.clone(),
+            unsplit_story_hashes: project.unsplit_story_hashes.clone(),
         }
     }
 }
@@ -103,6 +105,7 @@ pub(super) fn project_from_snapshot(snapshot: &Snapshot, metadata: ProjectMetada
         story_subdir: metadata.story_subdir,
         has_manifest: metadata.has_manifest,
         saved_assets: metadata.saved_assets,
+        unsplit_story_hashes: metadata.unsplit_story_hashes,
     }
 }
 
@@ -507,6 +510,7 @@ impl App {
                                 snapshot.assets = std::sync::Arc::new(metadata.saved_assets.clone());
                             }
                             self.project.saved_assets = metadata.saved_assets;
+                            self.project.unsplit_story_hashes = metadata.unsplit_story_hashes;
                             self.last.paths = self.project.paths.clone();
                             snapshot.paths = metadata.paths;
                             self.saved = snapshot;

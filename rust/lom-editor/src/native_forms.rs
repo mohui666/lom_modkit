@@ -123,7 +123,7 @@ fn operation_call_title(expression: &Value) -> String {
     call_title(&expression["function"])
 }
 
-fn flow_variable(target: &Value) -> Option<&str> {
+pub(crate) fn flow_variable(target: &Value) -> Option<&str> {
     if target["kind"] != "member"
         || target["field"] != "value"
         || target["object"]["kind"] != "call"

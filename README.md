@@ -2,11 +2,13 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.7.5 · Windows x64 · 只需一个 exe**
+**当前版本 1.7.6 · Windows x64 · 只需一个 exe**
 
-支持《活侠传》1.0.6001.5。打开旧工程时，原版指令自动拆为独立步骤。选场景图默认直接应用，缩略图和舞台预览可分别开启。[选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
+支持《活侠传》1.0.6001.5。在「属性与旗标」里用中文命名旗标、计数和分支。预览可以检查独白遮罩、闪光和图片淡入淡出。旧工程打开后，原版指令会自动拆成独立步骤。
 
-[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.5/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.7.5/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5) · [全部文档](docs/README.md)
+[练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
+
+[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.6/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.7.6/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.6) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -19,7 +21,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.7.5，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.7.6，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
@@ -76,4 +78,4 @@ cargo run --locked -p lom-editor
 
 ## 许可
 
-采用 [MIT 许可](LICENSE)，属于粉丝自制工具，与游戏开发商无关。原版素材从使用者自己的游戏中提取。[第三方组件](runtime/MortalModHost/THIRD_PARTY_NOTICES.md) · [旧媒体来源检测](docs/chs/watermark.md)
+采用 [MIT 许可](LICENSE)，属于粉丝自制工具，与游戏开发商无关。原版素材从使用者自己的游戏中提取。[第三方组件](runtime/MortalModHost/THIRD_PARTY_NOTICES.md) · [旧媒体来源检测](docs/chs/maintainers.md#旧媒体检测)

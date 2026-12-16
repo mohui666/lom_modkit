@@ -1,10 +1,13 @@
 # 当前能力与边界
 
-下文记录 **1.7.5** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.7.5 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+下文记录 **1.7.6** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.7.6 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.6) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
 
 MOD 智能自动播放使用游戏的自动按钮，从文字显示完成后按有效字数计算阅读时间；有语音时等待结束并保留 0.3 秒。支持个人速度三档、菜单／日志暂停、手动继续、快进和选项等待；接口及既有证据见 [API 实证](../../research/gameplay_api.md#2026-11-09-mod-智能自动播放)。需要 Host 1.5.3。
 
 ## 预览与创作
+
+- [自定义旗标](software_usage.md#自定义旗标)在同一作品连续章节间共享整数，支持设值、增减、判断、引用定位和离线断言。跨读档请用事件变量。
+- [舞台效果](software_usage.md#检查遮罩和短时演出)支持手动和自动独白遮罩、顶部渐变、视频黑幕、闪光、震动、人物聚焦、图片淡入淡出及昼夜近似预览。地图、行军和家谱显示参数示意。
 
 - [居中字体](author_tools.md#居中旁白换字体)可选明体或行书。预览使用系统替代字体，游戏和游戏原生视频使用原版对话框。
 - [组合援助](user_content.md#脚本援助host-172)支持可视化配置、独立概率、共用概率、常驻属性、同包 DataTable 增减益和整套常驻援助。脚本使用受限语法，最多 16 项动作。

@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.7.5**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.5/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5)
+当前发布版为 **1.7.6**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.6/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.6)
 
-[编辑原版对白](chs/author_tools.md#居中旁白换字体) · [切换背景预览](chs/author_tools.md#人物背景图片和声音) · [决斗效果与脚本援助](chs/author_tools.md#决斗效果与脚本援助) · [预览字号](chs/software_usage.md#预览字号) · [死亡画面编号](chs/author_tools.md#死亡画面编号) · [差量包契约](chs/mod_format.md#1-包结构)
+[自定义旗标与开门分支](chs/software_usage.md#自定义旗标) · [检查遮罩和短时演出](chs/software_usage.md#检查遮罩和短时演出) · [编辑原版对白](chs/author_tools.md#居中旁白换字体) · [切换背景预览](chs/author_tools.md#人物背景图片和声音) · [决斗效果与脚本援助](chs/author_tools.md#决斗效果与脚本援助) · [预览字号](chs/software_usage.md#预览字号) · [死亡画面编号](chs/author_tools.md#死亡画面编号) · [差量包契约](chs/mod_format.md#1-包结构)
 
 ## 开始使用
 
@@ -28,11 +28,11 @@
 | [用户内容](chs/user_content.md) | 导入 GIF、音频、角色及设置传记和人际页缩略图 |
 | [生成视频](chs/software_usage.md#生成视频) | 按起止步骤录制指定演出片段，导出 MP4 |
 | [原版特效与音效常用组合](chs/effect_sound_combinations.md) | 按打击、格挡、暗器、内力和环境选择现成搭配 |
-| [事件与任务](chs/events_and_tasks.md) | 触发条件、重复事件、任务状态和结果动作 |
+| [事件与任务](chs/events_and_tasks.md) | 触发条件、重复事件、任务状态、结果动作和[旧战役触发器](chs/events_and_tasks.md#旧战役的自由模式触发器) |
 | [自定义玩法与存档](chs/custom_gameplay.md) | 物品、消耗品、招式、三种玩法与独立存档 |
 | [多语言](chs/i18n.md) | 界面、资源名称与作品翻译 |
 | [自动恢复](chs/editor_recovery.md) | 恢复位置、流程和保存边界 |
-| [自由模式与人物立绘](chs/free_mode_portraits.md) | 赵活外观与旧战役触发器 |
+| [人物立绘](chs/software_usage.md#赵活外观与立绘预览) | 预览站位、表情和赵活外观 |
 | [Showcase 样例](../samples/showcase3/README.md) | 全节点样例与生成入口 |
 
 ## AI 与脚本制作
@@ -51,8 +51,6 @@
 | 文档 | 内容 |
 | --- | --- |
 | [Mod 格式 v3](chs/mod_format.md) | 包结构、字段、节点和运行时约定 |
-| [脚本与 API 索引](chs/script_reference.md) | 字段契约与受控接口 |
-| [旧媒体来源检测](chs/watermark.md) | 当前水印策略、旧截图与视频的来源检测 |
 | [反编译接口](chs/decompiled_api.md) | 查询当前游戏类型和已用入口 |
 | [Gameplay API 笔记](../research/gameplay_api.md) | 已确认签名与使用边界 |
 | [接口片段](../research/gameplay_api_contract.json) | 与 API 笔记配合查阅 |

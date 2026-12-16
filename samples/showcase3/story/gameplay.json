@@ -382,6 +382,27 @@
       "text": "检定分支已汇合，继续下一项。"
     },
     {
+      "id": "add_visits",
+      "type": "custom_flag",
+      "key": "拜访次数",
+      "op": "add",
+      "value": 1
+    },
+    {
+      "id": "check_visits",
+      "type": "custom_flag_check",
+      "key": "拜访次数",
+      "op": ">=",
+      "value": 2,
+      "success": "revisit",
+      "failure": "persistent_var1"
+    },
+    {
+      "id": "revisit",
+      "type": "message",
+      "text": "本次剧情中，你已多次到访。"
+    },
+    {
       "id": "persistent_var1",
       "type": "persistent_var",
       "key": "showcase3_runs",

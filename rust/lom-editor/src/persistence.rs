@@ -46,6 +46,8 @@ pub fn save_project<T: StoryBaseline>(
             filename.to_string_lossy().into_owned()
         };
         verify_story(
+            project,
+            id,
             &root,
             &relative,
             &saved_stories
@@ -93,7 +95,7 @@ pub fn save_project<T: StoryBaseline>(
                 .get(id)
                 .context("已保存章节快照不完整")?
                 .saved_story();
-            removed_stories.push((relative, expected));
+            removed_stories.push((id, relative, expected));
         }
     }
 
@@ -105,8 +107,8 @@ pub fn save_project<T: StoryBaseline>(
             removals.push(path);
         }
     }
-    for (name, expected) in removed_stories {
-        if let Some(path) = verify_story(&root, &name, &expected)? {
+    for (id, name, expected) in removed_stories {
+        if let Some(path) = verify_story(project, id, &root, &name, &expected)? {
             removals.push(path);
         }
     }
@@ -194,11 +196,17 @@ fn verify_asset(root: &Path, name: &str, expected: &Asset) -> Result<Option<Path
     Ok(path)
 }
 
-fn verify_story(root: &Path, name: &str, expected: &Value) -> Result<Option<PathBuf>> {
+fn verify_story(
+    project: &Project,
+    id: &str,
+    root: &Path,
+    name: &str,
+    expected: &Value,
+) -> Result<Option<PathBuf>> {
     let path = owned_file(root, name)?;
     if let Some(path) = &path {
         ensure!(
-            load_json(path)? == *expected,
+            project.matches_saved_story(id, &load_json(path)?, expected)?,
             "章节已在编辑器外修改，未覆盖或删除：{name}。请先另存项目，避免旧窗口覆盖新进度"
         );
     }

@@ -15,6 +15,7 @@ pub const CATEGORIES: &[&str] = &[
     "image",
     "variable",
     "flag",
+    "custom_flag",
     "goto",
     "content_ref",
 ];
@@ -89,9 +90,11 @@ fn category(node: &Value, field: &str, value: &str) -> Option<&'static str> {
         "voice" | "music" => "voice",
         "image" => "image",
         "name" if matches!(kind, "music" | "sound") => "voice",
-        "goto" | "next_script" | "win" | "lose" | "draw" | "resume_node" | "success" | "failure" => "goto",
+        "goto" | "next_script" | "win" | "lose" | "draw" | "resume_node" | "success"
+        | "failure" => "goto",
         _ if leaf.starts_with("goto_") => "goto",
         "flag" => "flag",
+        "key" if matches!(kind, "custom_flag" | "custom_flag_check") => "custom_flag",
         "var" | "variable" | "vars" => "variable",
         "name" if kind == "block" && field.starts_with("vars[") => "variable",
         "key" | "stat" if matches!(kind, "stat" | "stat_set" | "branch") => "variable",
@@ -170,7 +173,7 @@ pub fn references(
                             && story.is_none_or(|s| s == h.story_id)
                     }
                     "story" => h.category == "goto" && h.field == "next_script",
-                    "character" | "variable" | "flag" => h.category == kind,
+                    "character" | "variable" | "flag" | "custom_flag" => h.category == kind,
                     _ => false,
                 }
         })

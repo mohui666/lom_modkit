@@ -728,7 +728,9 @@ impl App {
                         };
                         let branches=screenplay::summary(self.story(),index);
                         let scene=matches!(node["type"].as_str(),Some("scene"|"background"));
-                        let summary = if let Some(lines)=branches.as_ref(){
+                        let summary = if matches!(node["type"].as_str(), Some("custom_flag" | "custom_flag_check")) {
+                            crate::forms::flag_summary(&node)
+                        }else if let Some(lines)=branches.as_ref(){
                             lines.clone()
                         }else if node["type"]=="say"{
                             screenplay::line(&self.project,&node)
