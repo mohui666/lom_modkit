@@ -67,8 +67,16 @@ fn rows(
                             h.node_id.clone(),
                         ));
                     }
-                    if ["story", "node", "content", "character", "variable", "flag"]
-                        .contains(&ref_kind(h))
+                    if [
+                        "story",
+                        "node",
+                        "content",
+                        "character",
+                        "variable",
+                        "flag",
+                        "custom_flag",
+                    ]
+                    .contains(&ref_kind(h))
                         && ui.small_button(tr("查找引用")).clicked()
                     {
                         refs = Some(h.clone());
@@ -274,6 +282,7 @@ impl Advanced {
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.symbol_kind, String::new(), tr("全部变量"));
                         for k in [
+                            "custom_flag",
                             "mod_flag",
                             "game_flag",
                             "checkpoint",
@@ -319,7 +328,9 @@ impl Advanced {
                             }
                         }
                         if ui.small_button(tr("查找全部引用")).clicked() {
-                            let kind = if s["kind"] == "flow_variable" || s["kind"] == "stat" {
+                            let kind = if s["kind"] == "custom_flag" {
+                                "custom_flag"
+                            } else if s["kind"] == "flow_variable" || s["kind"] == "stat" {
                                 "variable"
                             } else {
                                 "flag"
@@ -625,6 +636,16 @@ impl Advanced {
                             tr("剧情标记"),
                             result["flags"]
                         ));
+                        if result["custom_flags"]
+                            .as_object()
+                            .is_some_and(|m| !m.is_empty())
+                        {
+                            ui.monospace(format!(
+                                "{}  {}",
+                                crate::i18n::key("editor.custom_flag.title"),
+                                result["custom_flags"]
+                            ));
+                        }
                     });
                 }
             }
@@ -670,6 +691,9 @@ impl Advanced {
     }
 }
 fn display_label(value: &str) -> String {
+    if value == "custom_flag" {
+        return crate::i18n::key("editor.custom_flag.title");
+    }
     tr(match value {
         "story" => "章节",
         "node" => "步骤",

@@ -56,7 +56,9 @@
     "activity": "训练 / 活动",
     "mod_quest": "MOD 任务",
     "quest_check": "任务状态检定",
+    "custom_flag": "设置自定义旗标",
     "persistent_var": "持久变量",
+    "custom_flag_check": "判断自定义旗标",
     "persistent_check": "持久变量检定",
     "mission": "任务",
     "time": "时间",
@@ -126,6 +128,8 @@
         "item",
         "use_item",
         "flag",
+        "custom_flag",
+        "custom_flag_check",
         "game_flag",
         "enemy",
         "battle_skill",
@@ -3244,6 +3248,29 @@
         ]
       ]
     },
+    "custom_flag": {
+      "label": "设置自定义旗标",
+      "fields": [
+        [
+          "key",
+          "旗标名称",
+          "line",
+          false
+        ],
+        [
+          "op",
+          "操作",
+          "enum:persistent_op",
+          false
+        ],
+        [
+          "value",
+          "整数值",
+          "int",
+          false
+        ]
+      ]
+    },
     "persistent_var": {
       "label": "持久变量",
       "fields": [
@@ -3263,6 +3290,41 @@
           "value",
           "整数值",
           "int",
+          false
+        ]
+      ]
+    },
+    "custom_flag_check": {
+      "label": "判断自定义旗标",
+      "fields": [
+        [
+          "key",
+          "旗标名称",
+          "line",
+          false
+        ],
+        [
+          "op",
+          "比较",
+          "enum:check_op",
+          false
+        ],
+        [
+          "value",
+          "目标值",
+          "int",
+          false
+        ],
+        [
+          "success",
+          "成功后",
+          "node_ref",
+          false
+        ],
+        [
+          "failure",
+          "失败后",
+          "node_ref",
           false
         ]
       ]
@@ -4109,10 +4171,22 @@
       "success": "",
       "failure": ""
     },
+    "custom_flag": {
+      "key": "",
+      "op": "set",
+      "value": 1
+    },
     "persistent_var": {
       "key": "",
       "op": "set",
       "value": 0
+    },
+    "custom_flag_check": {
+      "key": "",
+      "op": ">=",
+      "value": 1,
+      "success": "",
+      "failure": ""
     },
     "persistent_check": {
       "key": "",

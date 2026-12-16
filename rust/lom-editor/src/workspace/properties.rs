@@ -314,6 +314,26 @@ impl App {
                                 let actors=if before["reached"]==true{&before["actors"]}else{&Value::Null};
                                 crate::forms::gallery::set_stage(ctx,actors);
                                 self.catalog.stage_characters=actors.as_object().map(|actors|actors.keys().cloned().collect());
+                                self.catalog.prepare_custom_flags(&node, &self.project.stories);
+                                if before["reached"] == true && matches!(node["type"].as_str(), Some("custom_flag" | "custom_flag_check")) {
+                                    let flags = &before["custom_flags"];
+                                    let value = lom_core::analysis::custom_flag_value(flags, &node);
+                                    let outcome = if node["type"] == "custom_flag" {
+                                        lom_core::analysis::custom_flag_update(flags, &node).map(|v| v.to_string())
+                                    } else {
+                                        lom_core::analysis::custom_flag_target(flags, &node).map(|target| {
+                                            let branch = if node["success"] == target { "success" } else { "failure" };
+                                            let label = crate::i18n::key(&format!("field.custom_flag_check.{branch}"));
+                                            let step = ids.iter().position(|id| id == target)
+                                                .map(|i| format!("{} · {}", i + 1, self.catalog.node_label(&story["nodes"][i])))
+                                                .unwrap_or_else(|| target.to_owned());
+                                            format!("{label} {step}")
+                                        })
+                                    };
+                                    if let Some(outcome) = outcome.filter(|v| !v.is_empty()) {
+                                        ui.label(format!("{}   {value} → {outcome}", crate::i18n::key("editor.custom_flag.preview")));
+                                    }
+                                }
                                 let echo_changed = echo::controls(ui,&self.project,&mut node);
                                 let response =
                                     self.catalog.node_form_in(ui, &mut node, ids, &stories, story);

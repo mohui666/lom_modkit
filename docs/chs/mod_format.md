@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.7.5 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5)
+1.7.6 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.6)
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -179,7 +179,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - `choice` / `branch` / `dice` 的分支必须用 `goto` 指到目标节点 id。
 - 多个前驱汇入同一节点（汇合点）合法。
 
-### 3.1 节点类型（全量 74 种）
+### 3.1 节点类型（全量 76 种）
 
 此表是当前全部合法节点。`combat` / `battle` 使用稳定的运行时内部基线，不向作者暴露场景预设；战斗能力只调用已反编译核验的原版接口，`mod_quest` 则是明确不接触原版 Mission ID 的宿主状态机。
 
@@ -197,7 +197,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `background` | `action`(`set`/`show`/`replace`/`fadein`/`fadeout`/`clear`)；显示类必填 `image`(`user:` 图片)，可选 `fade`(默认0.5) | 使用当前包 `assets/user/image/` 的图片覆盖为舞台背景。`set/clear` 立即执行；其余动作按 `fade` 淡入/淡出并等待。换章、`goto_scene`、官方 `scene`、场景切换与热重载都会清理，不修改原版 View 资源 |
 | `custom_cg` | `action`(`show`/`hide`)；show 必填 `image`(`user:` 图片)；可选 `fade`(默认0.5)、`scale`(正数百分比，默认100)、`x/y`(-100~100，默认0) | 在人物层前显示全屏 CG，保持图片比例；`scale` 为自动适配后的百分比，1.4.3 起无 10～300 范围限制，支持小数。`x` 正向右、`y` 正向上。show 替换上一张，hide 淡出并销毁；换章、换场景、换包自动清理 |
 | `overlay` | 必填 `action`(`show`/`hide`) 与 `slot`；show 必填 `image`；可选 `position`(九宫格)、`scale`(正数百分比)、`x/y`(-100~100，默认0)、`opacity`(0~100)、`layer`(`back`/`front`)、`fade` | 多槽位前景/道具/插图/遮罩；同槽 show 替换、hide 独立清理。前后层相对人物分离，F5 可恢复，换章/换场景/换包统一清理。1.4.3 起 scale 无 10～300 限制。1.4.4 起 x/y 在九宫格的 ±32% 舞台锚点上叠加舞台宽高百分比，右/上为正，保持图片比例 |
-| `show` | `character`, `position`；可选 `portrait`(默认normal), `facing`(默认right), `fadeDuration`(0), `moveDuration`(0), `appearance`, `initial_x`, `initial_y` | 加载并显示人物。初始偏移以站位为基准，正值向右、向上，单轴省略时为 0，需要 Host ≥1.5.10。`appearance` 仅用于 `player`，值为 `game`/`original`/`beautified`，需要 Host ≥1.1.2。story.mood 为 false 时追加 `mod_hide_mood()`。[赵活外观](free_mode_portraits.md#照镜子后的赵活) |
+| `show` | `character`, `position`；可选 `portrait`(默认normal), `facing`(默认right), `fadeDuration`(0), `moveDuration`(0), `appearance`, `initial_x`, `initial_y` | 加载并显示人物。初始偏移以站位为基准，正值向右、向上，单轴省略时为 0，需要 Host ≥1.5.10。`appearance` 仅用于 `player`，值为 `game`/`original`/`beautified`，需要 Host ≥1.1.2。story.mood 为 false 时追加 `mod_hide_mood()`。[赵活外观](software_usage.md#赵活外观与立绘预览) |
 | `portrait` | `character`, `portrait`；可选 `fade_out`（默认0.5）、`fade_in`（默认1.5）、`brighten`（布尔值，默认不改变明暗）、`wait_after` | 独立人物换表情，不显示对白。人物必须已登场；先淡出旧表情、换图、再淡入，等待两段完成。时长为非负秒数，0立即完成。保留站位、朝向、偏移和旋转。`brighten=true` 在新表情淡入前通过 `mod_char_dim_mode(character,false,"until_dialogue")` 点亮人物，下一句对白恢复自动明暗；省略或 false 保持旧明暗行为。支持官方和用户人物，也可放进同时执行组。基础换表情需 Host ≥1.3.6；变亮选项需 Host ≥1.5.1，导出时自动提升最低版本 |
 | `mood` | `enabled`（bool 必填）；可选 `character`, `icon`, `offset_x`, `offset_y`, `wait_after` | 不指定人物时控制全场自动气泡（Host ≥1.3.6）。指定已登场的人物时，`enabled=true` 按 `icon` 独立显示气泡，不改变立绘；false 仅隐藏该人物。`icon` 默认 `auto`（恢复跟随表情），可选 `shock/silent/angry2/nervous1/laugh1/shy/nervous3/nervous4/nervous2`。单人设置独立于自动开关，离场、换章或关闭全场时清除；压暗时隐藏，解除压暗后恢复。`wait_after` 为设置气泡后追加的非负停留秒数，默认 0；连续气泡步骤可据此编排转换。原版人物需 Host ≥1.4.1，自定义人物需 Host ≥1.4.2 |
 | `move` | `character`, `from`, `to`；可选 `duration`(默认1) | 移动并 `wait(duration)`。Host 1.6.3 起延续人物已有的纵向偏移，重新登场时重置 |
@@ -234,6 +234,8 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `item` | `kind`("book"/"misc"/"special"/"consumable"), `item`, `count`(默认1)；可选 `remove`(bool默认false) | 原版物品走 `AddBook/AddMisc/AddSpecial(id,count)`，原版 remove 仅 book/misc。1.4 的 `user:` 内容走 `mod_item(kind,id,count)`；consumable 仅允许用户消耗品 |
 | `use_item` | `item`，必须是本包 `user:` 养成消耗品引用 | `mod_use_item(item)`；实际应用属性效果并扣除一件；决斗专用药由决斗道具入口使用 |
 | `flag` | `flag` | mod 剧情 flag：`statmodifymanager.AddStory(flag)` + `modflags[flag]=true` |
+| `custom_flag` | `key`、`op`、`value` | 本次连续剧情的整数旗标，未设为 0。名称允许中文，1 至 64 个字符，禁止首尾空白和控制字符。`set` 赋值，`add` 增减，超出 Int32 范围时停在边界。 |
+| `custom_flag_check` | `key`、`op`、`value`、`success`、`failure` | 按 `>=`、`>`、`<=`、`<`、`==` 比较整数。条件成立走 success，否则走 failure。与原版旗标、剧情标记、事件变量分开，读写 Host 的本次剧情表 `modvars`，不写存档。 |
 | `game_flag` | `flag`, `value`；可选 `op`("set"默认/"add") | 官方任务 flag：`SetFlag(id, 状态)` / `AddFlag(id, ±增量)`。**id 必须是游戏已有 FlagData**（14_属性与Flag 表），否则游戏静默忽略 |
 | `enemy` | `op`("team"=向心力/"level"=门派规模/"people"=门派人数/"id"=选择当前敌对门派), `enemy`(战役门派 id), `value`(变化量，id 操作不需要), `display`(仅 team/people 使用，默认1) | 修改 **Battle 多人战役**使用的门派状态 `ModifyEnemyTeam/Level/People/Id`；不配置 Combat 一对一决斗敌人 |
 | `battle_skill` | `op`("set"/"active"/"reset"), `key`(reset 不需要), `index`(set 用, 默认2), `active`(active 用, 默认1) | 战场技能 `SetPlayerBattleSkill/SetBattleSkillActive/ResetBattleSkill` |

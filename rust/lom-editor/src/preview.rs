@@ -20,6 +20,7 @@ pub(crate) mod effects;
 pub(crate) use effects::Library as EffectLibrary;
 #[path = "preview_filters.rs"]
 mod filters;
+mod presentation;
 #[path = "flow_graph.rs"]
 mod flow_graph;
 #[path = "preview_handles.rs"]
@@ -417,6 +418,12 @@ pub(crate) fn replay_prelude(
 pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<Value> {
     restore_narration_highlight(&mut state);
     let mut nodes = Vec::new();
+    // Stage-only snapshots use an empty target and must not change story logic.
+    if !target.is_empty() {
+        for (name, value) in state["custom_flags"].as_object().into_iter().flatten() {
+            nodes.push(json!({"type":"custom_flag","op":"set","key":name,"value":value}));
+        }
+    }
     nodes.extend(
         state["render_priorities"]
             .as_array()
@@ -540,6 +547,7 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
         .into_iter()
         .flat_map(|o| o.values())
     {
+        if picture["kind"] == "march" { continue; }
         let mut picture = picture.clone();
         picture.as_object_mut().unwrap().remove("id");
         picture.as_object_mut().unwrap().remove("goto");
@@ -641,6 +649,7 @@ fn cue_portrait(state: &mut Value, cue: &Value) {
     }
 }
 pub(crate) fn apply(s: &mut Value, n: &Value) {
+    presentation::enter(s, n);
     apply_base(s, n);
     if n["type"] == "say" && n.get("cues").is_some() {
         for cue in lom_core::cues::ordered(n) {
@@ -659,6 +668,11 @@ fn apply_base(s: &mut Value, n: &Value) {
         text(n, "character")
     };
     match kind {
+        "custom_flag" => {
+            if let Some(value) = lom_core::analysis::custom_flag_update(&s["custom_flags"], n) {
+                s["custom_flags"][text(n, "key")] = json!(value);
+            }
+        }
         "music" => match n["op"].as_str().unwrap_or("play") {
             "stop" => {
                 s["music"] = Value::Null;
@@ -728,7 +742,8 @@ fn apply_base(s: &mut Value, n: &Value) {
             }
             s["raw_preview"] = json!(report);
         }
-        "mask" => s["manual_think_mask"] = json!(n["show"] == true),
+        "mask" | "dayenv" | "message" | "focus" | "block" | "native_action" => presentation::apply_visual(s, n),
+
         "parallel" => {
             let actions = lom_core::parallel::actions(n);
             if actions
@@ -754,6 +769,7 @@ fn apply_base(s: &mut Value, n: &Value) {
                 "dir":n["dir"].as_str().unwrap_or("lr")});
         }
         "scene" => {
+            if let Some(map) = s.as_object_mut() { map.remove("view_cover"); }
             s["view"] = n["view"].clone();
             s["background"] = Value::Null;
         }
@@ -776,6 +792,7 @@ fn apply_base(s: &mut Value, n: &Value) {
             s["background"] = Value::Null;
         }
         "background" => {
+            if let Some(map) = s.as_object_mut() { map.remove("view_cover"); }
             s["background"] = if matches!(text(n, "action"), "clear" | "fadeout") {
                 Value::Null
             } else {
@@ -861,6 +878,7 @@ fn apply_base(s: &mut Value, n: &Value) {
             }
         }
         "hide_all" => {
+            s["focus_order"] = Value::Null;
             s["render_priorities"] = json!([]);
             s["actors"] = json!({});
             s["mood_overrides"] = json!({});
@@ -869,6 +887,9 @@ fn apply_base(s: &mut Value, n: &Value) {
             s["hidden_actors"] = json!({});
         }
         "hide" => {
+            if let Some(order) = s["focus_order"].as_array_mut() {
+                order.retain(|id| id != cid);
+            }
             if let Some(actor) = s["actors"].get(cid).cloned() {
                 s["hidden_actors"][cid] = actor;
                 if !cid.starts_with("user:") {
@@ -1043,7 +1064,7 @@ fn apply_parallel_action(state: &mut Value, group: &Value, action: &Value) {
         && state["actors"][character].is_object()
         && lom_core::parallel::independent_transforms(group, character))
     .then(|| actor_slot(&state["actors"][character]).to_owned());
-    apply(state, action);
+    apply_base(state, action);
     if let Some(holder) = holder {
         // Host MovePreserving/FacePreserving skip SetupPortrait entirely.
         state["actors"][character]["holder_slot"] = holder.into();
@@ -1139,6 +1160,8 @@ pub fn playback_duration(node: &Value) -> f64 {
                     1.8 + reveal
                 }
             }
+            "block" | "native_action" => presentation::duration(node).unwrap_or(1.8),
+            "background" | "custom_cg" | "overlay" if number(node, "fade", 0.0) > 0.0 => action_duration(node).max(0.1),
             "music" | "sound" if node["op"] == "fadeout" => action_duration(node).max(0.1),
             "cg" if node["kind"] == "big" => action_duration(node).max(0.1),
             "cg" if node["kind"] == "event" && node["action"] == "show" => {
@@ -1240,6 +1263,7 @@ fn animate_frame(state: &mut Value, before: &Value, node: &Value, elapsed: f64, 
             lom_core::parallel::start_delay(left).total_cmp(&lom_core::parallel::start_delay(right))
         });
         let mut partial = before.clone();
+        presentation::enter(&mut partial, node);
         begin_step(&mut partial);
         for action in &ordered {
             if elapsed >= lom_core::parallel::start_delay(action) {
@@ -1271,6 +1295,9 @@ fn animate_action(
     elapsed: f64,
     positions: &Value,
 ) {
+    if presentation::animate(state, before, action, elapsed) {
+        return;
+    }
     if action["type"] == "cg" && action["kind"] == "big" {
         let ease = |t: f64| {
             let t = t.clamp(0.0, 1.0);
@@ -2638,6 +2665,9 @@ impl Preview {
         {
             ui.small(crate::i18n::key("editor.preview.camera_approximation"));
         }
+        if !self.stage_only && matches!(text(node, "type"), "battle" | "combat" | "panel" | "custom_shop" | "dice" | "reward" | "result_screen" | "use_item") {
+            ui.small(crate::i18n::key("editor.preview.requires_game"));
+        }
         let resolved = crate::workspace::address::resolve(&ctx, p, text(story, "id"), node);
         let node = resolved.as_ref().unwrap_or(node);
         if resolved.is_some() && state["dialog"].is_object() {
@@ -2915,6 +2945,8 @@ impl Preview {
             if self.stage_only { 0.0 } else { 6.0 },
             Color32::from_rgb(29, 35, 42),
         );
+        let stage_rect = rect;
+        let rect = presentation::shaken_rect(rect, &state);
         let priorities = &state["render_priorities"];
         let sorting = lom_core::render_priority::active(priorities);
         let mut scene_order = ShapeOrder::new(sorting);
@@ -2940,6 +2972,16 @@ impl Preview {
                 Color32::from_rgb(109, 118, 113),
             );
         }
+        if let Some(previous) = state["fading_background"].as_str() {
+            if previous.is_empty() {
+                let a = (number(&state, "background_alpha", 0.0) * 255.0) as u8;
+                painter.rect_filled(rect, 0., Color32::from_rgba_unmultiplied(29, 35, 42, a));
+            } else if let Some((tex, _)) = self.texture(&ctx, p, previous, false, "") {
+                painter.image(tex.id(), viewport::background(rect, tex.size_vec2(), previous.starts_with("user:")),
+                    uv(), Color32::from_white_alpha((number(&state, "background_alpha", 0.0) * 255.0) as u8));
+            }
+        }
+        presentation::paint_environment(&painter, rect, &state);
         scene_order.capture(
             &painter,
             bg_start,
@@ -3173,6 +3215,8 @@ impl Preview {
                                 Color32::GRAY,
                             );
                         }
+                    } else if matches!(kind, "map" | "march" | "family") {
+                        presentation::diagram(&painter, rect, picture, elapsed);
                     } else if kind == "title" {
                         painter.text(
                             rect.center(),
@@ -3194,9 +3238,9 @@ impl Preview {
                     .map(|o| o.iter().collect())
                     .unwrap_or_default();
                 actors.sort_by(|a, b| {
-                    self.anchor(text(a.1, "position"))
-                        .0
-                        .total_cmp(&self.anchor(text(b.1, "position")).0)
+                    let rank = |id: &String| state["focus_order"].as_array().and_then(|order| order.iter().position(|item| item == id));
+                    rank(a.0).cmp(&rank(b.0)).then_with(|| self.anchor(text(a.1, "position")).0
+                        .total_cmp(&self.anchor(text(b.1, "position")).0))
                 });
                 for (cid, a) in actors {
                     let excluded = filters::excludes(&state, cid);
@@ -3607,6 +3651,8 @@ impl Preview {
                 )
             });
         }
+        let rect = stage_rect;
+        presentation::paint_masks(&painter, rect, &state);
         if let Some(dialog) = state["dialog"].as_object() {
             let mode = dialog
                 .get("mode")
@@ -3788,6 +3834,7 @@ impl Preview {
                 }
             }
         }
+        presentation::paint_foreground(&painter, rect, &state);
         let mut choice = None;
         let covered = number(&state["blackout"], "amount", 0.0);
         if let Some(options) = state["choice"]
@@ -4033,7 +4080,7 @@ impl Preview {
                 Rect::from_center_size(center, size),
                 uv(),
                 Color32::from_white_alpha(
-                    (number(n, "opacity", 100.0) * 2.55).clamp(0.0, 255.0) as u8
+                    (number(n, "opacity", 100.0) * 2.55 * number(n, "preview_opacity", 1.0)).clamp(0.0, 255.0) as u8
                 ),
             );
             return self.layout_mode.then(|| LayoutObject {
@@ -6210,6 +6257,23 @@ end
         let left = simulate(&story, "leave");
         assert!(left["actors"].as_object().unwrap().is_empty());
         assert_eq!(story, before);
+    }
+    #[test]
+    fn mid_chapter_playtest_restores_only_the_selected_route_flags() {
+        let story = json!({"id":"main","start":"first","nodes":[
+            {"id":"first","type":"custom_flag","op":"set","key":"约定","value":3,"goto":"dec"},
+            {"id":"unused","type":"custom_flag","op":"set","key":"约定","value":90},
+            {"id":"dec","type":"custom_flag","op":"add","key":"约定","value":-1},
+            {"id":"check","type":"custom_flag_check","key":"约定","op":"==","value":2,"success":"ok","failure":"bad"},
+            {"id":"ok","type":"end"},{"id":"bad","type":"end"}
+        ]});
+        let steps = build_playtest_prelude(&story, "check");
+        let flags = steps.iter().filter(|n| n["type"] == "custom_flag").collect::<Vec<_>>();
+        assert_eq!(flags.len(), 1);
+        assert_eq!(flags[0]["value"], 2);
+        assert_eq!(flags[0]["op"], "set");
+        let state = simulate_until(&story, "check", false);
+        assert!(stage_steps(&story, state, "").iter().all(|n| n["type"] != "custom_flag"));
     }
     #[test]
     fn branch_preview_follows_reachable_path() {

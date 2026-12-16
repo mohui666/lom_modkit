@@ -1844,6 +1844,19 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             SCRIPT_ID.is_match(s(n, "quest")),
             "quest 必须符合 [A-Za-z0-9_-]{{1,64}}"
         ),
+        "custom_flag" | "custom_flag_check" => {
+            let key = s(n, "key");
+            ensure!(
+                key.trim() == key
+                    && !key.chars().any(char::is_control)
+                    && (1..=64).contains(&key.chars().count()),
+                "自定义旗标名称须为 1 至 64 个字符，不能有首尾空白、换行或控制字符"
+            );
+            ensure!(
+                int_range(&n["value"], i32::MIN as i64, i32::MAX as i64),
+                "自定义旗标数值须为 -2147483648 至 2147483647 之间的整数"
+            );
+        }
         "persistent_var" | "persistent_check" => {
             ensure!(
                 SCRIPT_ID.is_match(s(n, "key")),

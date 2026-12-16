@@ -20,6 +20,7 @@ fn checks(kind: &str) -> bool {
         "activity",
         "quest_check",
         "persistent_check",
+        "custom_flag_check",
     ]
     .contains(&kind)
 }
@@ -306,6 +307,8 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
             }
             project_graph.insert(node_key(sid, nid), targets);
             let symbol = match kind {
+                "custom_flag" => Some(("custom_flag", "write", text(n, "key"))),
+                "custom_flag_check" => Some(("custom_flag", "read", text(n, "key"))),
                 "flag" => Some(("mod_flag", "write", text(n, "flag"))),
                 "game_flag" => Some(("game_flag", "write", text(n, "flag"))),
                 "branch" if n["source"] == "multiple" => {
@@ -394,7 +397,8 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
     for ((family, name), refs) in uses {
         let reads = refs.iter().filter(|u| u["access"] == "read").count();
         let writes = refs.len() - reads;
-        let (unused, before) = if family == "mod_flag" && !has_raw {
+        let (unused, before) = if matches!(family.as_str(), "mod_flag" | "custom_flag") && !has_raw
+        {
             let before = if refs.iter().any(|u| u["node"].is_null()) {
                 Value::Null
             } else if reads == 0 {
@@ -461,6 +465,33 @@ fn branch_subject(node: &Value) -> (&'static str, &str) {
     (family, text(node, "flag"))
 }
 
+/// Mirror the generated Lua, using a separate table from game variables and boolean flags.
+pub fn custom_flag_value(flags: &Value, node: &Value) -> i32 {
+    flags[text(node, "key")]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok())
+        .unwrap_or(0)
+}
+
+pub fn custom_flag_update(flags: &Value, node: &Value) -> Option<i32> {
+    let value = i32::try_from(node["value"].as_i64()?).ok()?;
+    match text(node, "op") {
+        "add" => Some(custom_flag_value(flags, node).saturating_add(value)),
+        "set" => Some(value),
+        _ => None,
+    }
+}
+
+pub fn custom_flag_target<'a>(flags: &Value, node: &'a Value) -> Option<&'a str> {
+    let value = i32::try_from(node["value"].as_i64()?).ok()?;
+    let matches = compare(
+        custom_flag_value(flags, node).into(),
+        text(node, "op"),
+        value.into(),
+    );
+    node[if matches { "success" } else { "failure" }].as_str()
+}
+
 fn compare(value: f64, op: &str, expected: f64) -> bool {
     match op {
         ">=" => value >= expected,
@@ -519,7 +550,7 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
             );
         }
         if let Some(initial) = case.get("initial") {
-            fields(initial, &["variables", "flags"], "initial")?;
+            fields(initial, &["variables", "flags", "custom_flags"], "initial")?;
         }
         if let Some(actions) = case.get("actions") {
             fields(actions, &["choices"], "actions")?;
@@ -527,7 +558,13 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
         if let Some(assertions) = case.get("assert") {
             fields(
                 assertions,
-                &["reaches_node", "reaches_ending", "variables", "flags"],
+                &[
+                    "reaches_node",
+                    "reaches_ending",
+                    "variables",
+                    "flags",
+                    "custom_flags",
+                ],
                 "assert",
             )?;
             if let Some(required) = assertions.get("reaches_node") {
@@ -545,14 +582,14 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                     .is_none_or(Value::is_boolean),
                 "assert.reaches_ending 必须是布尔值"
             );
-            for key in ["variables", "flags"] {
+            for key in ["variables", "flags", "custom_flags"] {
                 ensure!(
                     assertions.get(key).is_none_or(Value::is_object),
                     "assert.{key} 必须是对象"
                 );
             }
         }
-        for key in ["variables", "flags"] {
+        for key in ["variables", "flags", "custom_flags"] {
             ensure!(
                 case["initial"].get(key).is_none_or(Value::is_object),
                 "测试 initial.{key} 必须是对象"
@@ -566,6 +603,21 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
             .get("variables")
             .cloned()
             .unwrap_or(json!({}));
+        let mut custom_flags = case["initial"]
+            .get("custom_flags")
+            .cloned()
+            .unwrap_or(json!({}));
+        for value in custom_flags
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(_, v)| v)
+        {
+            ensure!(
+                value.as_i64().and_then(|v| i32::try_from(v).ok()).is_some(),
+                "自定义旗标初值须为 Int32 整数"
+            );
+        }
         let mut flags = json!({});
         for (key, v) in case["initial"]["flags"].as_object().into_iter().flatten() {
             flags[key] = json!(truth(v));
@@ -624,7 +676,7 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                     "battle_result",
                 ]
                 .contains(&kind)
-                    || checks(kind)
+                    || (checks(kind) && kind != "custom_flag_check")
                 {
                     bail!("UNSUPPORTED: 节点 {sid}/{nid} 类型 {kind} 需要 Runtime");
                 }
@@ -637,6 +689,16 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                         .to_string()
                 };
                 match kind {
+                    "custom_flag" => {
+                        let value = custom_flag_update(&custom_flags, n)
+                            .context("自定义旗标操作或数值无效")?;
+                        custom_flags[text(n, "key")] = json!(value);
+                    }
+                    "custom_flag_check" => {
+                        next = custom_flag_target(&custom_flags, n)
+                            .context("自定义旗标判断缺少目标或数值无效")?
+                            .into();
+                    }
                     "flag" => flags[text(n, "flag")] = json!(true),
                     "stat_set" => variables[text(n, "key")] = n["value"].clone(),
                     "stat" | "game_flag" => {
@@ -795,14 +857,19 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                 if assertions["reaches_ending"] == true && !ending {
                     failures.push("未到达结局".into());
                 }
-                for field in ["variables", "flags"] {
-                    let actual = if field == "variables" {
-                        &variables
-                    } else {
-                        &flags
+                for field in ["variables", "flags", "custom_flags"] {
+                    let actual = match field {
+                        "variables" => &variables,
+                        "custom_flags" => &custom_flags,
+                        _ => &flags,
                     };
                     for (key, expected) in assertions[field].as_object().into_iter().flatten() {
-                        let got = &actual[key];
+                        let zero = json!(0);
+                        let got = if field == "custom_flags" {
+                            actual.get(key).unwrap_or(&zero)
+                        } else {
+                            &actual[key]
+                        };
                         let equal = if field == "flags" {
                             truth(got) == truth(expected)
                         } else {
@@ -826,7 +893,7 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                 )
             }
         };
-        results.push(json!({"name":name,"status":status,"message":message,"visited":visited,"variables":variables,"flags":flags}));
+        results.push(json!({"name":name,"status":status,"message":message,"visited":visited,"variables":variables,"flags":flags,"custom_flags":custom_flags}));
     }
     Ok(json!(results))
 }

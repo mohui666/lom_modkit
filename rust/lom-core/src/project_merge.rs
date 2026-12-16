@@ -79,6 +79,15 @@ fn rewrite(
                 .to_owned();
             for (key, item) in object.iter_mut() {
                 if let Some(raw) = item.as_str() {
+                    if key == "key" && matches!(kind.as_str(), "custom_flag" | "custom_flag_check") {
+                        let scoped = namespaced(prefix, raw);
+                        ensure!(
+                            scoped.chars().count() <= 64,
+                            "合并后自定义旗标名称超过 64 个字符，请先缩短「{raw}」再合并"
+                        );
+                        *item = json!(scoped);
+                        continue;
+                    }
                     let mapped = if matches!(key.as_str(), "next_script" | "script") {
                         stories.get(raw).cloned()
                     } else if matches!(

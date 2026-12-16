@@ -676,11 +676,29 @@
       },
       "optional": {}
     },
+    "custom_flag": {
+      "required": {
+        "key": "idstr",
+        "op": "persistent_op",
+        "value": "num"
+      },
+      "optional": {}
+    },
     "persistent_var": {
       "required": {
         "key": "idstr",
         "op": "persistent_op",
         "value": "num"
+      },
+      "optional": {}
+    },
+    "custom_flag_check": {
+      "required": {
+        "key": "idstr",
+        "op": "check_op",
+        "value": "num",
+        "success": "idstr",
+        "failure": "idstr"
       },
       "optional": {}
     },
@@ -1211,6 +1229,7 @@
     "flag_check",
     "activity",
     "quest_check",
+    "custom_flag_check",
     "persistent_check"
   ],
   "no_goto_types": [
@@ -1231,6 +1250,7 @@
     "flag_check",
     "activity",
     "quest_check",
+    "custom_flag_check",
     "persistent_check"
   ],
   "terminal_types": [
@@ -1252,6 +1272,7 @@
     "flag_check",
     "activity",
     "quest_check",
+    "custom_flag_check",
     "persistent_check"
   ],
   "declaration_types": [

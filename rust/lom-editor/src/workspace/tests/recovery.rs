@@ -15,6 +15,102 @@ pub(super) fn finish_saves(app: &mut App) {
     }
 }
 
+fn legacy_patch_project(root: &Path) {
+    let mut project = Project::new();
+    let patch = lom_core::vanilla_import::import(
+        "setsaydialog(saydialogs.center)\nsetcharacter(narrative)\nsay(\"旧对白\")\n",
+        "patch1", "原版章节", "DEMO", &BTreeMap::new(),
+    ).unwrap();
+    assert!(lom_core::native_instructions::needs_split(&patch["nodes"][0]));
+    project.stories.insert("patch1".into(), patch);
+    project.save_to(root).unwrap();
+}
+
+#[test]
+fn saving_another_chapter_after_opening_an_unsplit_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    legacy_patch_project(root);
+    let path = root.join("story/patch1.json");
+    let original = std::fs::read(&path).unwrap();
+    let mut editor = app();
+    editor.install(Project::open_for_editing(root).unwrap());
+    assert!(!editor.dirty());
+    let patch = editor.project.stories["patch1"].clone();
+    assert!(!lom_core::native_instructions::needs_split(&patch["nodes"][0]));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for text in ["仅改另一章", "再次保存"] {
+        editor.project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!(text);
+        assert!(editor.save_at(root, false));
+        finish_saves(&mut editor);
+        assert!(editor.error.is_none(), "{:?}", editor.error);
+        assert!(!editor.dirty());
+        let reopened = Project::open(root).unwrap();
+        assert_eq!(reopened.stories["main"]["nodes"][0]["text"], text);
+        assert_eq!(reopened.stories["patch1"], patch);
+    }
+}
+
+#[test]
+fn unsplit_patch_still_blocks_real_external_changes_and_allows_safe_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    legacy_patch_project(root);
+    let patch_path = root.join("story/patch1.json");
+    let main_path = root.join("story/main.json");
+    let before = std::fs::read(&main_path).unwrap();
+    let mut editor = app();
+    editor.install(Project::open(root).unwrap());
+    let mut disk = lom_core::load_json(&patch_path).unwrap();
+    let compact = serde_json::to_vec(&disk).unwrap();
+    disk["title"] = json!("另一个窗口的修改");
+    std::fs::write(&patch_path, serde_json::to_vec(&disk).unwrap()).unwrap();
+    editor.project.stories.get_mut("main").unwrap()["title"] = json!("本地未保存");
+    assert!(editor.save_at(root, false));
+    finish_saves(&mut editor);
+    assert!(editor.error.as_deref().unwrap().contains("patch1.json"));
+    assert!(editor.dirty());
+    assert_eq!(std::fs::read(&main_path).unwrap(), before);
+    assert_eq!(lom_core::load_json(&patch_path).unwrap(), disk);
+    editor.error = None;
+    std::fs::write(&patch_path, compact).unwrap();
+    assert!(editor.save_at(root, false));
+    finish_saves(&mut editor);
+    assert!(editor.error.is_none(), "{:?}", editor.error);
+    assert_eq!(lom_core::load_json(&main_path).unwrap()["title"], "本地未保存");
+    assert!(editor.project.unsplit_story_hashes.is_empty());
+}
+
+#[test]
+fn unsplit_patch_autosave_handles_a_single_json_and_preserves_a_real_external_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("work");
+    legacy_patch_project(&root);
+    let file = root.join("story/patch1.json");
+    let mut editor = app();
+    editor.install(Project::open_for_editing(&file).unwrap());
+    editor.recovery_dir = dir.path().join("recovery");
+    editor.checkpoint_base = dir.path().join("checkpoints");
+    editor.auto_save_project = true;
+    editor.auto_save_checkpoints = 0;
+    editor.project.stories.get_mut("patch1").unwrap()["title"] = json!("已修改");
+    editor.track();
+    editor.last_auto_save = Instant::now() - Duration::from_secs(301);
+    editor.autosave();
+    finish_saves(&mut editor);
+    assert!(editor.error.is_none(), "{:?}", editor.error);
+    assert!(!editor.dirty());
+    let mut disk = lom_core::load_json(&file).unwrap();
+    assert_eq!(disk, editor.project.stories["patch1"]);
+    disk["title"] = json!("新的外部进度");
+    std::fs::write(&file, serde_json::to_vec(&disk).unwrap()).unwrap();
+    editor.project.stories.get_mut("patch1").unwrap()["title"] = json!("后续编辑");
+    assert!(editor.save_at(&file, false));
+    finish_saves(&mut editor);
+    assert!(editor.error.as_deref().unwrap().contains("patch1.json"));
+    assert_eq!(lom_core::load_json(file).unwrap(), disk);
+}
+
 #[test]
 fn background_save_preserves_edits_made_after_its_snapshot_and_serializes_the_next_save() {
     let dir = tempfile::tempdir().unwrap();

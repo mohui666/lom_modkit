@@ -2,7 +2,7 @@
 
 当前工具端由 Rust 编译器、核心库与 egui 编辑器组成；C# `MortalModHost` 保留游戏接入。日常编辑见 [软件使用](software_usage.md)，构建和 CLI 见 [Rust 工具端](rust.md)，验证层次见 [测试矩阵](test_matrix.md)。旧 Python／Qt／PyInstaller 入口已经退役，不作为本手册操作入口。
 
-当前版本为 1.7.5。各版更新说明保存在 GitHub Release。 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5) · [测试矩阵](test_matrix.md)
+当前版本为 1.7.6。各版更新说明保存在 GitHub Release。 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.6) · [测试矩阵](test_matrix.md)
 
 ## 编辑器入口与设置
 
@@ -140,3 +140,59 @@ Windows 发布入口为 `scripts/build-windows.ps1`。准备同版本的 `Mortal
 先上传到发布草稿，确认 exe 大小与摘要后公开正式版本。内置更新读取 GitHub 发布信息及 exe 附件；Windows 配套组件始终随 exe 内置和更新。原版资源只从用户自己的游戏安装读取，不随 exe 分发。为兼容 1.4.19 更新器，发布页保持单附件。
 
 发布成功并核对远端附件大小与摘要后，清理本次可再生成的构建产物、临时正文和重复组件缓存，保留最终 exe 与必要验证记录。清理范围和 Windows 路径检查按根目录 `AGENTS.md` 执行，不删除用户工程、素材、存档或共享工具链缓存。
+
+## 旧媒体检测
+
+从 1.6.0 起，普通试玩和视频导出均已停止嵌入画面水印。作品身份、包指纹和存档归属仍由 Host 校验。旧截图和视频可以使用下列命令检测。转码、缩放或裁切可能导致漏检，检出旧标记也无法证明作者身份。
+
+### 截图检测
+
+```powershell
+cargo build --locked --release -p lomc
+target/release/lomc detect-watermark screenshot.png
+target/release/lomc detect-watermark screenshot.jpg --json
+```
+
+退出码：检出 `0`，未检出 `2`，输入/依赖错误 `1`。JSON 含 `detected`、
+`confidence`、`mod_hash`、`checksum_status`、`ecc_status`。会试常见缩放。
+`detected=true` 只说明恢复出公开格式载体，不能证明作者。
+
+### 视频检测
+
+需要 PATH 里的 FFmpeg。定时抽帧后做亮度相关累积，再走截图检测器：
+
+```powershell
+target/release/lomc detect-watermark-video capture.mp4 --json
+```
+
+支持 MP4/MKV/MOV/WebM/AVI/M4V，输入上限 16 GiB。额外字段：
+`frames_sampled`、`sample_interval_seconds`、`method`。
+
+
+### 旧协议回归
+
+28 字节 big-endian payload，嵌入时 MSB-first：
+
+| Offset | 长度 | 字段 |
+|---:|---:|---|
+| 0 | 4 | magic `LOMW`（`4C4F4D57`） |
+| 4 | 1 | protocol version `01` |
+| 5 | 1 | algorithm version `01`–`FF` |
+| 6 | 1 | flags，v1 必须 `00` |
+| 7 | 1 | reserved，v1 必须 `00` |
+| 8 | 16 | Mod ID 的 SHA-256 前 16 字节 |
+| 24 | 4 | 对 0–23 的 IEEE CRC-32 |
+
+```text
+SHA-256( ASCII("lom_modkit:watermark:mod-id:v1") || 00 || ASCII(mod_id) )[0:16]
+```
+
+Mod ID 必须符合 `[a-z0-9_-]{1,64}`。黄金向量 `demo_mod`：
+
+```text
+mod_id_hash = 720435D441F942141A10BE8AA833C874
+payload     = 4C4F4D5701010000720435D441F942141A10BE8AA833C8741C08EE6D
+```
+
+Rust `lom_core::watermark` 与 C# `ProvenanceWatermarkProtocol` 必须通过相同黄金向量。
+未知 protocol 拒绝；非零 flags/reserved 拒绝。

@@ -4,6 +4,15 @@ use super::*;
 impl App {
     pub(super) fn new_story_node(&self, kind: &str) -> Value {
         let mut node = self.catalog.new_node(kind, self.next_id(kind));
+        if kind == "custom_flag_check" {
+            let selected = &self.story()["nodes"][self.selected];
+            if matches!(selected["type"].as_str(), Some("custom_flag" | "custom_flag_check")) {
+                node["key"] = selected["key"].clone();
+            }
+            if let [next] = lom_core::analysis::successors(self.story(), self.selected).as_slice() {
+                node["failure"] = json!(next);
+            }
+        }
         if kind == "death" {
             node["death_id"] = json!(self.available_death_ids().next().unwrap());
         }

@@ -1,0 +1,241 @@
+{
+  "id": "main",
+  "story_schema": 2,
+  "title": "驿站的钥匙",
+  "start": "arrive",
+  "nodes": [
+    {
+      "id": "arrive",
+      "type": "background",
+      "_editor": {
+        "note": "先显示驿站背景"
+      },
+      "action": "show",
+      "image": "user:showcase.courier_station",
+      "fade": 0.5
+    },
+    {
+      "id": "dark",
+      "type": "mask",
+      "_editor": {
+        "note": "手动开启遮罩，观察背景变暗"
+      },
+      "show": true
+    },
+    {
+      "id": "intro",
+      "type": "say",
+      "_editor": {
+        "note": "柜台上压着一张字条。「后门钥匙在灯下，走时记得锁门。」"
+      },
+      "mode": "narrative",
+      "text": "柜台上压着一张字条。「后门钥匙在灯下，走时记得锁门。」"
+    },
+    {
+      "id": "light",
+      "type": "mask",
+      "_editor": {
+        "note": "关掉遮罩，恢复亮度"
+      },
+      "show": false
+    },
+    {
+      "id": "pick",
+      "type": "choice",
+      "_editor": {
+        "note": "两条路线在门前汇合"
+      },
+      "dialog": "Options",
+      "options": [
+        {
+          "text": "拿起钥匙",
+          "goto": "take"
+        },
+        {
+          "text": "径直去后门",
+          "goto": "door"
+        }
+      ]
+    },
+    {
+      "id": "take",
+      "type": "custom_flag",
+      "_editor": {
+        "note": "点「开启」，把拿到钥匙设为 1"
+      },
+      "key": "拿到钥匙",
+      "op": "set",
+      "value": 1
+    },
+    {
+      "id": "found",
+      "type": "message",
+      "_editor": {
+        "note": "提示仅在这一步显示"
+      },
+      "text": "拿到后门钥匙"
+    },
+    {
+      "id": "door",
+      "type": "custom_flag",
+      "_editor": {
+        "note": "每次到门前就加 1"
+      },
+      "key": "尝试次数",
+      "op": "add",
+      "value": 1
+    },
+    {
+      "id": "check",
+      "type": "custom_flag_check",
+      "_editor": {
+        "note": "有钥匙就开门，否则去看锁"
+      },
+      "key": "拿到钥匙",
+      "op": ">=",
+      "value": 1,
+      "success": "opened",
+      "failure": "locked"
+    },
+    {
+      "id": "locked",
+      "type": "say",
+      "_editor": {
+        "note": "门上挂着一把锁。看来还得回柜台一趟。"
+      },
+      "mode": "narrative",
+      "text": "门上挂着一把锁。看来还得回柜台一趟。"
+    },
+    {
+      "id": "again",
+      "type": "choice",
+      "_editor": {
+        "note": "可以回到柜台重新选择"
+      },
+      "dialog": "Options",
+      "options": [
+        {
+          "text": "回柜台找钥匙",
+          "goto": "pick"
+        },
+        {
+          "text": "今晚就在前厅歇下",
+          "goto": "finish"
+        }
+      ]
+    },
+    {
+      "id": "opened",
+      "type": "say",
+      "_editor": {
+        "note": "钥匙转了半圈，锁开了。"
+      },
+      "mode": "narrative",
+      "text": "钥匙转了半圈，锁开了。"
+    },
+    {
+      "id": "count",
+      "type": "custom_flag_check",
+      "_editor": {
+        "note": "试过两次以上会多一句旁白"
+      },
+      "key": "尝试次数",
+      "op": ">=",
+      "value": 2,
+      "success": "remember",
+      "failure": "finish"
+    },
+    {
+      "id": "remember",
+      "type": "say",
+      "_editor": {
+        "note": "这回可不能再把钥匙落下了。"
+      },
+      "mode": "narrative",
+      "text": "这回可不能再把钥匙落下了。"
+    },
+    {
+      "id": "finish",
+      "type": "end",
+      "_editor": {
+        "note": "结束练习"
+      }
+    }
+  ],
+  "_editor": {
+    "tests": [
+      {
+        "name": "直接开门",
+        "story": "main",
+        "actions": {
+          "choices": [
+            {
+              "node": "pick",
+              "option": 0
+            }
+          ]
+        },
+        "assert": {
+          "reaches_ending": true,
+          "reaches_node": "opened",
+          "custom_flags": {
+            "拿到钥匙": 1,
+            "尝试次数": 1
+          }
+        }
+      },
+      {
+        "name": "折返取钥匙",
+        "story": "main",
+        "actions": {
+          "choices": [
+            {
+              "node": "pick",
+              "option": 1
+            },
+            {
+              "node": "again",
+              "option": 0
+            },
+            {
+              "node": "pick",
+              "option": 0
+            }
+          ]
+        },
+        "assert": {
+          "reaches_ending": true,
+          "reaches_node": "remember",
+          "custom_flags": {
+            "拿到钥匙": 1,
+            "尝试次数": 2
+          }
+        }
+      },
+      {
+        "name": "留在前厅",
+        "story": "main",
+        "actions": {
+          "choices": [
+            {
+              "node": "pick",
+              "option": 1
+            },
+            {
+              "node": "again",
+              "option": 1
+            }
+          ]
+        },
+        "assert": {
+          "reaches_ending": true,
+          "reaches_node": "locked",
+          "custom_flags": {
+            "拿到钥匙": 0,
+            "尝试次数": 1
+          }
+        }
+      }
+    ]
+  }
+}

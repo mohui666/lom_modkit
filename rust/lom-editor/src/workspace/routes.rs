@@ -194,7 +194,7 @@ fn row_for(n: &Value, edge: &Incoming) -> Option<Row> {
             format!("{} · {}", edge.port.label, key("guide.dynamic")),
         ),
         "branch" | "activity" | "stat_check" | "flag_check" | "talent_check" | "affinity_check"
-        | "item_check" | "persistent_check" | "quest_check" => {
+        | "item_check" | "persistent_check" | "custom_flag_check" | "quest_check" => {
             let fields = [
                 "source",
                 "character",

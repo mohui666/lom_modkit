@@ -6,6 +6,8 @@ mod branch_conditions;
 #[cfg(test)]
 mod camera_characters_tests;
 mod combat_sections;
+mod custom_flags;
+pub(crate) use custom_flags::flag_summary;
 mod dice;
 mod parameter_defaults;
 
@@ -35,6 +37,7 @@ pub(crate) fn unavailable_game_flag_warning(ui: &mut Ui, id: &str) {
 }
 
 pub struct Catalog {
+    custom_flags: Option<std::collections::BTreeMap<String, (usize, usize)>>,
     pub schema: Value,
     pub data: Value,
     story_titles: std::collections::BTreeMap<String, String>,
@@ -236,6 +239,7 @@ impl Catalog {
             schema: serde_json::from_str(include_str!("../data/authoring.json"))
                 .expect("embedded authoring schema"),
             data: lom_core::validate::editor_data().clone(),
+            custom_flags: None,
             story_titles: Default::default(),
             cached_options: Default::default(),
             stage_characters: None,
@@ -247,6 +251,7 @@ impl Catalog {
         self.parameter_defaults.load(path)
     }
     pub fn sync_story_titles(&mut self, stories: &std::collections::BTreeMap<String, Value>) {
+        self.custom_flags = None;
         self.story_titles = stories
             .iter()
             .map(|(id, story)| (id.clone(), story["title"].as_str().unwrap_or(id).to_owned()))
@@ -977,6 +982,7 @@ impl Catalog {
                 "activity",
                 "quest_check",
                 "persistent_check",
+                "custom_flag_check",
             ]
             .contains(&kind.as_str());
         if !allow_goto && node.get("goto").is_some() {
@@ -1004,8 +1010,36 @@ impl Catalog {
             if let (Some(key), Some(label), Some(field_kind)) =
                 (field[0].as_str(), field[1].as_str(), field[2].as_str())
             {
-                if kind=="say" && matches!(key,"address"|"cues"){continue;}
-                if kind=="persistent_check" && node["_editor"]["echo"]==true && matches!(key,"key"|"value"|"op"){continue;}
+                if matches!(kind.as_str(), "custom_flag" | "custom_flag_check") {
+                    if key == "key" {
+                        changed |= self.custom_flag_field(ui, node);
+                    }
+                    if matches!(key, "success" | "failure") {
+                        changed |= ui.push_id(key, |ui| {
+                            let mut edited = false;
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(crate::i18n::key(&format!("field.custom_flag_check.{key}")));
+                                if let Some(next) = node_ids.iter().position(|id| node["id"] == *id).and_then(|i| node_ids.get(i+1)) {
+                                    if node[key] != *next && ui.small_button(tr("下一步")).clicked() {
+                                        node[key] = json!(next);
+                                        edited = true;
+                                    }
+                                }
+                            });
+                            dice::target_field(self, ui, node, story, node_ids, key) || edited
+                        }).inner;
+                    }
+                    continue;
+                }
+                if kind == "say" && matches!(key, "address" | "cues") {
+                    continue;
+                }
+                if kind == "persistent_check"
+                    && node["_editor"]["echo"] == true
+                    && matches!(key, "key" | "value" | "op")
+                {
+                    continue;
+                }
                 if kind == "dice" {
                     let direct = node.get("check").is_none() && node.get("options").is_none();
                     if key == "modifiers" {
@@ -3587,6 +3621,30 @@ pub fn value_editor(ui: &mut Ui, label: &str, value: &mut Value, depth: usize) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_flags_index_tracks_names_and_writes_across_edits() {
+        let mut catalog = Catalog::new();
+        let mut stories = std::collections::BTreeMap::from([
+            (
+                "a".into(),
+                json!({"nodes":[{"type":"custom_flag_check","key":"次数"},{"type":"custom_flag_check","key":"未设置"}]}),
+            ),
+            (
+                "b".into(),
+                json!({"nodes":[{"type":"custom_flag","key":"次数"},{"type":"game_flag","flag":"M1"}]}),
+            ),
+        ]);
+        let check = catalog.new_node("custom_flag_check", "test".into());
+        catalog.prepare_custom_flags(&check, &stories);
+        let names = catalog.custom_flags.as_ref().unwrap();
+        assert_eq!(names.len(), 2);
+        assert_eq!(names["次数"], (1, 1));
+        assert_eq!(names["未设置"], (0, 1));
+        stories.remove("b");
+        catalog.sync_story_titles(&stories);
+        catalog.prepare_custom_flags(&check, &stories);
+        assert_eq!(catalog.custom_flags.unwrap()["次数"], (0, 1));
+    }
     #[test]
     fn big_picture_selects_project_images_and_blank_mode_hides_the_image_field() {
         let mut catalog = Catalog::new();

@@ -2,7 +2,7 @@
 
 MortalModHost 是 BepInEx 6 / Harmony 宿主，负责加载 `.lommod`、把编译后的 Lua 接入《活侠传》现有 Fungus/LuaManager 流程，并承载自定义媒体、战役入口、作品存档隔离和游戏原生视频生成。
 
-当前源码 Host 版本为 **1.7.5**。Host 读取本机游戏还原原版整章差量，校验章节引用、Lua 和已读文本后登记剧情。`addon/sandbox` 作品由 `ScenarioConfig/ScenarioEngine/ScenarioRuntime` 负责配置、纯调度与游戏适配，事件、跨事件任务和统一结算由独立事件配置管理。从 v1.3.4 起，编辑器、CLI 和 Host 使用相同的发行版本号。 [作品包格式](../../docs/chs/mod_format.md) · [事件与任务](../../docs/chs/events_and_tasks.md) · [GitHub Releases](https://github.com/mohui666/lom_modkit/releases)
+当前源码 Host 版本为 **1.7.6**。Host 读取本机游戏还原原版整章差量，校验章节引用、Lua 和已读文本后登记剧情。`addon/sandbox` 作品由 `ScenarioConfig/ScenarioEngine/ScenarioRuntime` 负责配置、纯调度与游戏适配，事件、跨事件任务和统一结算由独立事件配置管理。从 v1.3.4 起，编辑器、CLI 和 Host 使用相同的发行版本号。 [作品包格式](../../docs/chs/mod_format.md) · [事件与任务](../../docs/chs/events_and_tasks.md) · [GitHub Releases](https://github.com/mohui666/lom_modkit/releases)
 
 ## 接口原则
 
@@ -19,7 +19,7 @@ MortalModHost 是 BepInEx 6 / Harmony 宿主，负责加载 `.lommod`、把编�
 
 1.6.0 的普通试玩和视频生成均停用全部可见与隐藏画面水印，不创建底部标记、面板标记或隐藏图形载体。`ModDisclosure.Tick` 继续检查实际包身份和会话状态，停用水印不表示图形载体已维护成功；包校验、Lua 执行检查和存档归属规则仍保留。Mod 来源会话在真正进入官方 Title / Free 时结束。
 
-`detect-watermark` 与 `detect-watermark-video` 保留用于读取旧媒体，不表示当前成片仍嵌入来源标记；相关协议见 [旧媒体来源检测](../../docs/chs/watermark.md)。包指纹不是官方签名或作者认证。
+`detect-watermark` 与 `detect-watermark-video` 保留用于读取旧媒体，不表示当前成片仍嵌入来源标记；相关协议见 [旧媒体来源检测](../../docs/chs/maintainers.md#旧媒体检测)。包指纹不是官方签名或作者认证。
 
 ## 游戏内开发工具
 

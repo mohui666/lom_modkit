@@ -192,6 +192,7 @@ impl App {
                 "activity",
                 "quest_check",
                 "persistent_check",
+                "custom_flag_check",
             ];
             if branching.contains(&node["type"].as_str().unwrap_or("")) {
                 self.preview_waiting_branch = true;
