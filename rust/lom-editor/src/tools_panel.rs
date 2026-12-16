@@ -1162,6 +1162,10 @@ impl ToolsPanel {
                         }
                     }
                     let installed = report["versions"]["installed_host"].as_str().unwrap_or_default();
+                    let bundled = report["versions"]["bundled_host"].as_str().unwrap_or_default();
+                    if !installed.is_empty() && !bundled.is_empty() && release::version_greater(bundled, installed) {
+                        ui.colored_label(ui.visuals().warn_fg_color, tr("游戏 Host 有新版本。退出游戏后点下方「更新游戏 Host」，再启动游戏。"));
+                    }
                     let running = &report["versions"]["running"];
                     let running_host = running["host"].as_str().filter(|_| {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;

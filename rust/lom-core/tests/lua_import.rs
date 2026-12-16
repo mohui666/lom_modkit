@@ -178,3 +178,14 @@ fn native_defaults_and_asynchronous_motion_keep_source_but_have_static_end_pose(
     assert!(report.preview_stopped_at.is_none());
     assert!(report.notes[0].contains("原版默认补间或异步移动"));
 }
+
+#[test]
+fn center_calligraphy_roundtrips_without_changing_the_following_font() {
+    let imported = lua_import::import("setsaydialog(saydialogs.center2)\nsetcharacter(narrative)\nsay('甲')\nsetsaydialog(saydialogs.center)\nsay('乙')","main","居中").unwrap();
+    assert!(imported.report.converted);
+    let story = imported.story;
+    assert_eq!(story["nodes"][0]["mode"],"center2");
+    assert_eq!(story["nodes"][1]["mode"],"center");
+    let lua = lom_core::codegen::compile_story(&story,None,None,None).unwrap();
+    assert!(lua.find("setsaydialog(saydialogs.center2)").unwrap() < lua.find("setsaydialog(saydialogs.center)").unwrap());
+}

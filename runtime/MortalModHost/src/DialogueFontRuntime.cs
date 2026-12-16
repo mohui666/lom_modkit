@@ -11,6 +11,27 @@ namespace MortalModHost
     // the line length. Writer's changing markup must never trigger best-fit.
     internal static class DialogueFontRuntime
     {
+        private static Mortal.Story.SayDialogPlaceholder _dialogs;
+
+        // center and center2 share the same screen area. On rapid auto-continue
+        // the previous writer can still be fading when the new line starts.
+        private static void HidePreviousCenter(SayDialog current)
+        {
+            if (_dialogs == null || _dialogs.gameObject.scene != current.gameObject.scene)
+            {
+                _dialogs = Array.Find(UnityEngine.Resources.FindObjectsOfTypeAll<Mortal.Story.SayDialogPlaceholder>(),
+                    item => item.gameObject.scene == current.gameObject.scene);
+            }
+            if (_dialogs == null) return;
+            var previous = current == _dialogs.center ? _dialogs.center2
+                : current == _dialogs.center2 ? _dialogs.center : null;
+            if (previous == null || previous == current || !previous.gameObject.activeSelf
+                || !Original.ContainsKey(previous.StoryTextObject) || !previous.FadeWhenDone) return;
+            var writer = previous.GetComponent<Writer>();
+            if (writer == null || writer.IsWriting || writer.IsWaitingForInput) return;
+            previous.SetActive(false);
+        }
+
         private sealed class FontState
         {
             internal int Size;
@@ -30,6 +51,7 @@ namespace MortalModHost
                 pair.Key.resizeTextForBestFit = pair.Value.BestFit;
             }
             Original.Clear();
+            _dialogs = null;
         }
 
         private static void Restore(Text text)
@@ -59,6 +81,7 @@ namespace MortalModHost
             Restore(text);
             if (ModOverlay.CurrentPackage == null) return;
             if (text == null) throw new InvalidOperationException("当前对白缺少正文 Text 组件");
+            HidePreviousCenter(dialog);
             Original.Add(text, new FontState { Size = text.fontSize, BestFit = text.resizeTextForBestFit });
             text.resizeTextForBestFit = false;
             // Zero has no size token in released Lua. Keep its original dialog

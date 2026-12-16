@@ -13,6 +13,29 @@ namespace MortalModHost
         internal readonly List<CustomConsumableEffect> ConsumableEffects = new List<CustomConsumableEffect>();
         internal CustomCombatSkillDefinition Skill;
 
+        // Snapshot conditions once per trigger. The original global gate is
+        // shared; each ungrouped action then gets its own independent roll.
+        internal List<CustomSupportAction> SelectActions(int round, float selfHp, float enemyHp, Func<int> roll)
+        {
+            var selected = new List<CustomSupportAction>();
+            var rolls = new Dictionary<int, bool>();
+            bool checkedGlobal = false;
+            foreach (var action in Effects)
+            {
+                if (action.Type == "stat" || action.Type == "support" || !action.Matches(round, selfHp, enemyHp)) continue;
+                if (!checkedGlobal && roll() >= Chance) break;
+                checkedGlobal = true;
+                bool pass;
+                if (action.Group == 0 || !rolls.TryGetValue(action.Group, out pass))
+                {
+                    pass = action.Chance == 100 || (action.Chance > 0 && roll() < action.Chance);
+                    if (action.Group != 0) rolls.Add(action.Group, pass);
+                }
+                if (pass) selected.Add(action);
+            }
+            return selected;
+        }
+
         internal static CustomGameplayDefinition Parse(Dictionary<string, object> root, string type)
         {
             var data = new CustomGameplayDefinition { Type = type,
@@ -78,7 +101,7 @@ namespace MortalModHost
                 if (data.Trigger != "round_start" && data.Trigger != "after_action" && data.Trigger != "after_hit")
                     throw new FormatException("援助 trigger 必须是 round_start/after_action/after_hit");
                 data.Chance = Number(root, "chance", 100, 0, 100);
-                data.Uses = Number(root, "uses", 1, 1, 99);
+                data.Uses = Number(root, "uses", 1, 0, 99);
                 bool scripted = root.ContainsKey("support_lua");
                 if (scripted && string.IsNullOrWhiteSpace(Text(root, "support_lua", null)))
                     throw new FormatException("援助脚本不能为空");
@@ -87,15 +110,31 @@ namespace MortalModHost
                 {
                     var effect = Object(row, "effects");
                     string action = Text(effect, "type", null), target = Text(effect, "target", null);
-                    if (action != "damage" && action != "heal" && action != "stamina" && !(scripted && action == "effect"))
+                    if (action != "damage" && action != "heal" && action != "stamina" && action != "effect" && action != "stat" && action != "support")
                         throw new FormatException("援助动作无效：" + action);
                     if (target != "self" && target != "enemy")
                         throw new FormatException("援助效果 target 必须是 self/enemy");
                     var item = new CustomSupportAction { Type = action, Target = target };
-                    if (action == "effect") {
+                    if (action == "effect" || action == "support") {
+                        if (action == "support" && (target != "self" || effect.ContainsKey("when")
+                            || effect.ContainsKey("chance") || effect.ContainsKey("chance_group")))
+                            throw new FormatException("合并援助只作用于自身且沿用原有触发条件");
                         item.Key = Text(effect, "key", null);
-                        if (string.IsNullOrWhiteSpace(item.Key)) throw new FormatException("援助效果缺少原版编号");
+                        if (string.IsNullOrWhiteSpace(item.Key)) throw new FormatException("援助效果缺少编号");
+                    } else if (action == "stat") {
+                        item.Key = Text(effect, "stat", null);
+                        item.Value = Number(effect, "value", null, -999999, 999999);
+                        if (item.Value == 0 || Array.IndexOf(CustomSupportAction.Stats, item.Key) < 0
+                            || effect.ContainsKey("when") || effect.ContainsKey("chance") || effect.ContainsKey("chance_group"))
+                            throw new FormatException("常驻属性必须是有效的非零增减值，且不带条件或概率");
                     } else item.Value = Number(effect, "value", null, 1, 999999);
+                    item.Chance = Number(effect, "chance", 100, 0, 100);
+                    if (effect.ContainsKey("chance_group")) {
+                        item.Group = Number(effect, "chance_group", null, 1, 16384);
+                        if (!scripted || !effect.ContainsKey("chance") || data.Effects.Exists(
+                            other => other.Group == item.Group && other.Chance != item.Chance))
+                            throw new FormatException("援助概率段无效或概率不一致");
+                    }
                     if (scripted && effect.ContainsKey("when"))
                     {
                         var when = Object(effect["when"], "when");
@@ -196,7 +235,8 @@ namespace MortalModHost
     internal sealed class CustomSupportAction
     {
         internal string Type, Target, Key, Field, Op;
-        internal int Value, Limit;
+        internal static readonly string[] Stats = { "dodge", "hit", "defence", "strength", "dexterity", "sword", "fist", "martial_weapon", "talking", "damage", "absorb", "weapon_hit", "melee_damage", "ultimate_damage", "weapon_damage", "talk_damage", "fate" };
+        internal int Value, Limit, Chance, Group;
         internal bool Matches(int round, float selfHp, float enemyHp)
         {
             if (Field == null) return true;

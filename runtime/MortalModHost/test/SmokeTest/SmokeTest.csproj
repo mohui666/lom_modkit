@@ -57,6 +57,7 @@
     <Compile Include="..\..\src\UserContent.cs" />
     <Compile Include="..\..\src\CharacterProfilePolicy.cs" />
     <Compile Include="..\..\src\CustomGameplayDefinition.cs" />
+    <Compile Include="..\..\src\MissionRefresh.cs" />
     <Compile Include="..\..\src\CustomCombatSkillDefinition.cs" />
     <Compile Include="..\..\src\CustomConsumableState.cs" />
     <Compile Include="..\..\src\RuntimeTrace.cs" />

@@ -121,7 +121,7 @@ pub fn calculate_voice_coverage(stories: &Stories) -> Value {
         };
         let mut count = [0, 0];
         for n in nodes(s).iter().filter(|n| n["type"] == "say") {
-            let (id, label) = if ["narrative", "center"].contains(&text(n, "mode")) {
+            let (id, label) = if ["narrative", "center", "center2"].contains(&text(n, "mode")) {
                 ("__narrator__", "旁白")
             } else if !text(n, "character").is_empty() {
                 (text(n, "character"), text(n, "character"))

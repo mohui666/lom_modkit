@@ -570,6 +570,12 @@
       "mode": "center"
     },
     {
+      "id": "say_calligraphy",
+      "type": "say",
+      "mode": "center2",
+      "text": "灯影随风动，一笔写江湖。"
+    },
+    {
       "id": "mask2",
       "type": "mask",
       "show": false

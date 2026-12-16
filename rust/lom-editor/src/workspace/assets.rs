@@ -24,61 +24,70 @@ impl App {
         ui.strong(tr("作品素材"));
         self.inventory_ui(ui);
         ui.add_space(4.0);
-        if ui.button(tr("导入素材…")).clicked() && self.apply_pending_drafts() {
-            self.image_import_target = None;
-            self.asset_import_dialog = Some(AssetImportDialog {
-                extends: String::new(),
-                kind: 0,
-                name: String::new(),
-                paths: vec![],
-                error: None,
+        ui.horizontal_wrapped(|ui| {
+            let import_kind = if ui.button(tr("导入素材…")).clicked() {
+                Some(0)
+            } else if ui.button(tr("新建决斗援助")).clicked() {
+                Some(7)
+            } else {
+                None
+            };
+            if let Some(kind) = import_kind.filter(|_| self.apply_pending_drafts()) {
+                self.image_import_target = None;
+                self.asset_import_dialog = Some(AssetImportDialog {
+                    extends: String::new(),
+                    kind,
+                    name: String::new(),
+                    paths: vec![],
+                    error: None,
+                });
+            }
+            ui.menu_button(crate::i18n::key("workspace.assets.copy_images"), |ui| {
+                ui.label(crate::i18n::key("workspace.assets.copy_images_hint"));
+                if ui
+                    .button(crate::i18n::key("workspace.assets.copy_images_folder"))
+                    .clicked()
+                {
+                    ui.close();
+                    if let Some(path) = self.project_dialog().pick_folder() {
+                        self.copy_project_images_at(&path);
+                    }
+                }
+                if ui
+                    .button(crate::i18n::key("workspace.assets.copy_images_package"))
+                    .clicked()
+                {
+                    ui.close();
+                    if let Some(path) = self
+                        .project_dialog()
+                        .add_filter("LoM Modkit", &["json", "lommod"])
+                        .pick_file()
+                    {
+                        self.copy_project_images_at(&path);
+                    }
+                }
             });
-        }
-        ui.menu_button(crate::i18n::key("workspace.assets.copy_images"), |ui| {
-            ui.label(crate::i18n::key("workspace.assets.copy_images_hint"));
             if ui
-                .button(crate::i18n::key("workspace.assets.copy_images_folder"))
+                .button(crate::i18n::key("usability.authoring.talent"))
                 .clicked()
             {
-                ui.close();
-                if let Some(path) = self.project_dialog().pick_folder() {
-                    self.copy_project_images_at(&path);
-                }
+                self.open_custom_talent();
             }
             if ui
-                .button(crate::i18n::key("workspace.assets.copy_images_package"))
+                .button(crate::i18n::key("editor.workspace.add_portrait"))
                 .clicked()
+                && self.apply_pending_drafts()
             {
-                ui.close();
-                if let Some(path) = self
-                    .project_dialog()
-                    .add_filter("LoM Modkit", &["json", "lommod"])
-                    .pick_file()
-                {
-                    self.copy_project_images_at(&path);
-                }
+                self.image_import_target = None;
+                self.asset_import_dialog = Some(AssetImportDialog {
+                    extends: "player".into(),
+                    kind: 1,
+                    name: String::new(),
+                    paths: vec![],
+                    error: None,
+                });
             }
         });
-        if ui
-            .button(crate::i18n::key("usability.authoring.talent"))
-            .clicked()
-        {
-            self.open_custom_talent();
-        }
-        if ui
-            .button(crate::i18n::key("editor.workspace.add_portrait"))
-            .clicked()
-            && self.apply_pending_drafts()
-        {
-            self.image_import_target = None;
-            self.asset_import_dialog = Some(AssetImportDialog {
-                extends: "player".into(),
-                kind: 1,
-                name: String::new(),
-                paths: vec![],
-                error: None,
-            });
-        }
         let records: Vec<_> = self
             .project
             .assets
@@ -103,12 +112,25 @@ impl App {
         crate::forms::number_duplicate_labels(&mut content_names);
         let content_names: BTreeMap<_, _> = content_names.into_iter().collect();
         ui.separator();
+        let search_id = ui.make_persistent_id(("asset-list-filter", self.project.manifest["id"].as_str()));
+        let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            let width = (ui.available_width() - 68.0).max(80.0);
+            ui.add(egui::TextEdit::singleline(&mut query).desired_width(width)
+                .hint_text(tr("搜索素材名称、类型或 ID")));
+            if !query.is_empty() && ui.button(tr("清空")).clicked() {
+                query.clear();
+            }
+        });
+        let needle = query.trim().to_lowercase();
+        ui.data_mut(|d| d.insert_temp(search_id, query));
         egui::ScrollArea::vertical()
             .id_salt("project-content-list")
             .max_height(160.0)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
+                let mut found = 0;
                 for (key, meta) in &records {
                     let id = meta["id"].as_str().unwrap_or(key);
                     let name = content_names.get(id).map(String::as_str).unwrap_or(id);
@@ -123,6 +145,11 @@ impl App {
                         "talent" => tr("自定义天赋"),
                         other => other.to_owned(),
                     };
+                    if !needle.is_empty() && !format!("{name} {kind} user:{id} {}", meta["type"].as_str().unwrap_or(""))
+                        .to_lowercase().contains(&needle) {
+                        continue;
+                    }
+                    found += 1;
                     let selected = self.asset_selection == *key;
                     let border = if selected {
                         ui.visuals().selection.stroke.color
@@ -147,6 +174,9 @@ impl App {
                     {
                         self.asset_selection = key.clone();
                     }
+                }
+                if found == 0 && !needle.is_empty() {
+                    ui.weak(tr("无匹配素材，当前编辑内容仍保留。"));
                 }
             });
         if let Some(bytes) = self.project.assets.get(&self.asset_selection) {

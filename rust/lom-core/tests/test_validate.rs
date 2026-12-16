@@ -138,7 +138,7 @@ fn ending_accepts_only_safe_package_paths_and_image_ids() {
 
 #[test]
 fn say_text_is_required_in_every_display_mode() {
-    for mode in ["narrative", "center", "character", "think"] {
+    for mode in ["narrative", "center", "center2", "character", "think"] {
         for text in ["", " \t\r\n", "\u{3000}"] {
             let input = story(json!([
                 {"id":"n1","type":"say","mode":mode,"character":"player","text":text},

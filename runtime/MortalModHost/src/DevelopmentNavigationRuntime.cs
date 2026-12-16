@@ -182,7 +182,7 @@ namespace MortalModHost
                 ScenarioReturnPatch.ReturningToFree = true;
                 try
                 {
-                    missions.UpdateCheckMissions();
+                    MissionRefresh<MissionManagerData>.Run(missions, fromLoad: false);
                     bool story = missions.HasAnyMissionTrigger();
                     if (story) SceneController.Instance.LoadStory();
                     else SceneController.Instance.LoadFree();

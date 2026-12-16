@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.7.2";
+        public const string VERSION = "1.7.4";
 
         internal static Plugin Instance { get; private set; }
 
@@ -389,7 +389,7 @@ namespace MortalModHost
             ok &= CheckTarget("MissionManagerData.get_MainMissionStart",
                 AccessTools.Method(typeof(MissionManagerData), "get_MainMissionStart"));
             ok &= CheckTarget("MissionManagerData.UpdateCheckMissions",
-                AccessTools.Method(typeof(MissionManagerData), "UpdateCheckMissions"));
+                MissionRefresh<MissionManagerData>.Target);
             ok &= CheckTarget("MissionManagerData.HasAnyMissionTrigger",
                 AccessTools.Method(typeof(MissionManagerData), "HasAnyMissionTrigger"));
             ok &= CheckTarget("PositionController._positionData",
@@ -1870,7 +1870,7 @@ namespace MortalModHost
                     if (autoKind == null) saves.LoadGameData();
                     else saves.AutoLoadGameData(saveSlot);
                     if (MissionManagerData.Instance != null)
-                        MissionManagerData.Instance.UpdateCheckMissions();
+                        MissionRefresh<MissionManagerData>.Run(MissionManagerData.Instance, fromLoad: true);
                     ModPackage owner;
                     GameplayCheckpoint checkpoint;
                     if (GameplayCheckpointStore.TryLoadAddon(saveSlot, LoadedMods, out owner, out checkpoint))
@@ -2035,7 +2035,7 @@ namespace MortalModHost
                 ModCampaignState.Enter(mod);
                 ModQuestSession.Reset();
                 if (MissionManagerData.Instance != null)
-                    MissionManagerData.Instance.UpdateCheckMissions();
+                    MissionRefresh<MissionManagerData>.Run(MissionManagerData.Instance, fromLoad: true);
                 RestoreGameplayForLoadedSave(mod, slot, false, slot);
                 Logger.LogInfo("继续 MOD 战役：" + mod.Id + "（隔离存档槽 " + slot + "）");
                 scenes.LoadCurrentScene();
@@ -2093,7 +2093,7 @@ namespace MortalModHost
                 ModCampaignState.Enter(mod);
                 ModQuestSession.Reset();
                 if (MissionManagerData.Instance != null)
-                    MissionManagerData.Instance.UpdateCheckMissions();
+                    MissionRefresh<MissionManagerData>.Run(MissionManagerData.Instance, fromLoad: true);
                 RestoreGameplayForLoadedSave(
                     mod, isolated,
                     string.Equals(autoKind, "auto_battle", StringComparison.Ordinal),

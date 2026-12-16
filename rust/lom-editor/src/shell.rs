@@ -360,10 +360,21 @@ fn font_definitions() -> egui::FontDefinitions {
             &["/usr/share/fonts/truetype/nanum/NanumGothic.ttf"],
         );
     }
+    // Preview only. The game provides its own center2 font.
+    static KAI: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
+    if let Some(bytes) = KAI.get_or_init(|| ["C:/Windows/Fonts/simkai.ttf",
+        "/System/Library/Fonts/Supplemental/Kaiti.ttc"].iter().find_map(|p| std::fs::read(p).ok())) {
+        let mut fallback = fonts.families[&egui::FontFamily::Proportional].clone();
+        fonts.font_data.insert("preview-kai".into(), egui::FontData::from_static(bytes).into());
+        fallback.insert(0, "preview-kai".into());
+        fonts.families.insert(egui::FontFamily::Name("preview-kai".into()), fallback);
+    }
     fonts
 }
 pub fn style(ctx: &egui::Context) {
-    ctx.set_fonts(font_definitions());
+    let fonts = font_definitions();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("preview-kai"), fonts.font_data.contains_key("preview-kai")));
+    ctx.set_fonts(fonts);
     apply_theme(ctx, Theme::Classic);
 }
 

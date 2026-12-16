@@ -10,7 +10,7 @@ fn story(size: Option<Value>, mode: &str) -> Value {
 
 #[test]
 fn numeric_sizes_work_in_every_dialogue_mode_and_defaults_keep_legacy_lua() {
-    for mode in ["character", "think", "narrative", "center"] {
+    for mode in ["character", "think", "narrative", "center", "center2"] {
         let plain = lom_core::codegen::compile_story(&story(None, mode), None, None, None).unwrap();
         for size in [json!(0), json!("normal")] {
             assert_eq!(

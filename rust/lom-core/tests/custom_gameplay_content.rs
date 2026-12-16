@@ -387,3 +387,55 @@ fn scripted_support_preserves_source_and_regenerates_actions() {
     assert_eq!(saved["support_lua"], meta["support_lua"]);
     assert_eq!(saved["script_actions"][1]["key"], "D101");
 }
+
+#[test]
+fn one_support_combines_passives_and_independent_rolls_without_placeholder() {
+    let key = "assets/user/support/demo.friend/content.json";
+    let mut project = fixture();
+    let mut meta = metadata("support", "demo.friend");
+    meta.as_object_mut().unwrap().remove("effects");
+    meta["uses"] = json!(0);
+    meta["support_lua"] = json!(lom_core::support_script::DANCE);
+    project.assets.insert(key.into(), lom_core::stable_json(&meta).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("one.lommod");
+    project.export(&path).unwrap();
+    let mut opened = Project::open(&path).unwrap();
+    assert_eq!(opened.manifest["min_host_version"], "1.7.4");
+    let mut saved = opened.assets[key].json().unwrap();
+    assert!(saved.get("effects").is_none());
+    assert_eq!(saved["script_actions"][0]["stat"],"dodge");
+    assert_eq!(saved["script_actions"][1]["chance"],20);
+    saved["support_lua"] = json!("stat('self','dodge',-10)\neffect('enemy','D016',35)");
+    opened.assets.insert(key.into(), lom_core::stable_json(&saved).unwrap());
+    let next = dir.path().join("two.lommod");
+    opened.export(&next).unwrap();
+    let new = Project::open(&next).unwrap().assets[key].json().unwrap();
+    assert_eq!(new["script_actions"][0]["value"], -10);
+    assert_eq!(new["script_actions"][1]["chance"],35);
+    meta["support_lua"] = json!("effect('enemy','CYF_GONGWU')");
+    project.assets.insert(key.into(), lom_core::stable_json(&meta).unwrap());
+    let err = project.export(&dir.path().join("invalid.lommod")).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(message.contains("CYF_GONGWU") && message.contains("duel"),"{message}");
+    let tables = json!([{"type":"CombatStateEffectScriptable","name":"dance","fields":{"_key":"CYF_GONGWU"}}]);
+    lom_core::support_script::validate_keys(&content::normalize_content_metadata(&meta).unwrap(),
+        &json!({"legacy":{"tables":tables}})).unwrap();
+}
+
+#[test]
+fn visual_support_and_chance_blocks_validate_independently() {
+    let mut meta = metadata("support","demo.test");
+    meta["effects"] = json!([{"type":"stat","target":"self","stat":"dodge","value":30},
+        {"type":"effect","target":"enemy","key":"D016","chance":20}]);
+    let normalized = content::normalize_content_metadata(&meta).unwrap();
+    assert_eq!(meta["effects"], normalized["effects"]);
+    let actions = lom_core::support_script::compile("if chance(33) then\nif self_hp < 75 then\nheal('self',2)\nend\ndamage('enemy',3)\nend").unwrap();
+    assert_eq!(actions[0]["when"]["limit"],75);
+    assert!(actions[1]["when"].is_null());
+    assert_eq!(actions[0]["chance_group"],actions[1]["chance_group"]);
+    for bad in ["if chance(101) then\nheal('self',1)\nend","stat('self','unknown',1)",
+        "if chance(1) then\nstat('self','dodge',30)\nend","heal('self',1,-1)"] {
+        assert!(lom_core::support_script::compile(bad).is_err(),"{bad}");
+    }
+}

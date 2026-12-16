@@ -1,5 +1,14 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-16 Windows Build 27412509（release_1.0.6001.5）
+
+本次定向核对已安装的 Core、Story、Combat 和 Fungus 类型。历史接口片段未包含新签名。
+
+- `Mortal.Core.MissionManagerData.UpdateCheckMissions(bool fromLoad = false)` 取代无参入口。`TitleManager.LoadGame/ContinueGame` 在 `SaveSystem.LoadGameData/AutoLoadGameData` 后传 true，Story 读档跳过新旬旗标和时间刷新。`Mortal.Story.LuaManager.ChangeScene` 正常切换时传默认 false。Host 的启动自检、Harmony 任务抑制和四个调用点共用精确签名选择，旧版才用无参入口。
+- `Mortal.Story.SayDialogPlaceholder.center/center2` 返回两个独立的 `Fungus.SayDialog`。实机简中正文分别为 SourceHanSerifTC-Bold 45、DFXingShuSC24-W5 50，行距 0.8、1。`DoSay/UpdateAlpha` 在自动接续时可能留下仍在淡出的上一框。只在 MOD 的两个居中框互换时调用 `SetActive(false)` 收起已经完成且应淡出的上一框，不清空正在书写或等待输入的正文。
+- `Mortal.Combat.CombatStatController.DodgeAddition` 的 `CombatStatItem.AddModify/RemoveModify` 以键区分加成，`DodgeRate` 在加总后限制到 0～100%。`CombatActionController.AddEffect` 创建一个援助 UI。`CombatStateEffectScriptable.Init` 引用原有单元，因此合并前逐实例克隆模板和单元。`CombatStateEffect.SetUI` 绑定父图标，各子效果按原入口处理 Init、行动、结果、受击、回合结束和移除。
+- `CombatStateEffectDatabase.GetByKey` 中 `C567` 是常驻援助，`B_Stat_009.Init/Remove` 以效果键加减迴避，`C_Attack_009.ApplyAfterResult` 处理追击。`D016` 是扰乱。自定义效果从所属包的 DataTable 会话副本取得，按 `CombatActionController.AddStateEffect` 的初始化顺序交给 `AddEffect`，不注册到原版数据库。
+
 ## 2026-12-13 决斗构图、心系、骰子和对白
 
 针对 Windows Build 27232455（`release_1.0.6001.4`），先核对本页和历史接口片段，再用 ILSpy 定向读取本机安装的相关类型。本节记录调用点和本次观测。历史 `gameplay_api_contract.json` 保留其原始日期，未用程序集摘要推断兼容性。
