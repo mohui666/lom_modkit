@@ -276,15 +276,24 @@ fn split_operations(ops: Vec<Value>) -> Vec<Vec<Value>> {
     split
 }
 
-/// Expand the editable steps while leaving the canonical original slices
-/// intact. The released delta reader can still materialize the original base.
+/// A named flowchart effect has a single form with its parameter bindings.
+/// Other calls, assignments and returns must have their own editable steps.
+pub fn needs_split(node: &Value) -> bool {
+    node["type"] == "native_action"
+        && node["operations"]
+            .as_array()
+            .is_some_and(|ops| ops.len() > 1 && display_block(ops).is_none())
+}
+
+/// Only normalize the editable tree after verifying the original package.
+/// Never rewrite vanilla_import.origins, the delta base or the source on disk.
 pub fn split_imported_actions(story: &mut Value) -> usize {
-    if story["vanilla_import"]["schema"] != 2 {
-        return 0;
-    }
     let Some(nodes) = story.get_mut("nodes").and_then(Value::as_array_mut) else {
         return 0;
     };
+    if !nodes.iter().any(needs_split) {
+        return 0;
+    }
     let positions = nodes
         .iter()
         .enumerate()
@@ -294,11 +303,7 @@ pub fn split_imported_actions(story: &mut Value) -> usize {
     let mut ends = BTreeMap::new();
     let mut expanded = Vec::with_capacity(nodes.len());
     for mut node in std::mem::take(nodes) {
-        if node["type"] != "native_action"
-            || node["operations"]
-                .as_array()
-                .is_none_or(|ops| ops.len() <= 1)
-        {
+        if !needs_split(&node) {
             expanded.push(node);
             continue;
         }
@@ -309,7 +314,7 @@ pub fn split_imported_actions(story: &mut Value) -> usize {
         };
         let parts = split_operations(ops);
         let mut parts = parts.into_iter();
-        node["operations"] = json!(parts.next().unwrap());
+        node["operations"] = Value::Array(parts.next().unwrap());
         if parts.len() == 0 {
             expanded.push(node);
             continue;
@@ -502,6 +507,43 @@ mod tests {
         invalid["nodes"][0]["operations"][0]["value"]["function"] =
             reference("unregistered.method");
         assert!(crate::codegen::compile_story(&invalid, None, None, None).is_err());
+    }
+
+    #[test]
+    fn old_compound_step_splits_once_without_moving_links_or_losing_range_ends() {
+        let ops: Vec<_> = (1..=12)
+            .map(|i| json!({"kind":"assign","target":{"kind":"name","name":"x"},
+                           "value":{"kind":"literal","value":i}}))
+            .collect();
+        let mut story = json!({
+            "start":"entry",
+            "nodes":[
+                {"id":"entry","goto":"original_741"},
+                {"id":"original_741","type":"native_action","operations":ops,
+                 "goto":"exit","wait_after":0.5,"_editor":{"note":"keep"}},
+                {"id":"original_741_op1"},{"id":"exit"}
+            ],
+            "_editor":{"sections":[{"start":"entry","end":"original_741",
+                "groups":[{"start":"original_741","end":"original_741"}]}]}
+        });
+        assert_eq!(split_imported_actions(&mut story), 1);
+        let nodes = story["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 15);
+        assert_eq!(nodes[0]["goto"], nodes[1]["id"]);
+        assert_eq!(nodes[1]["_editor"]["note"], "keep");
+        assert_eq!(nodes[2]["id"], "original_741_op2");
+        for (i, node) in nodes[1..=12].iter().enumerate() {
+            assert_eq!(node["operations"], json!([ops[i]]));
+            if i < 11 {
+                assert!(node.get("goto").is_none() && node.get("wait_after").is_none());
+            }
+        }
+        assert_eq!(nodes[12]["goto"], "exit");
+        assert_eq!(nodes[12]["wait_after"], 0.5);
+        let section = &story["_editor"]["sections"][0];
+        assert_eq!(section["end"], nodes[12]["id"]);
+        assert_eq!(section["groups"][0]["end"], nodes[12]["id"]);
+        assert_eq!(split_imported_actions(&mut story), 0);
     }
 
     #[test]

@@ -2117,6 +2117,12 @@ impl Catalog {
                                         }
                                     }
                                 });
+                                if kind == "view" && ui.data_mut(|data| {
+                                    data.remove_temp::<bool>(egui::Id::new("capture-scene-picker"))
+                                        .unwrap_or(false)
+                                }) {
+                                    egui::Popup::open_id(ui.ctx(), egui::Popup::menu(&popup.response).get_id());
+                                }
                                 if popup.inner.is_none() {
                                     resource_picker::cancel_generic(ui, picker_id);
                                 }
@@ -3768,6 +3774,77 @@ mod tests {
     }
 
     #[test]
+    fn scene_gallery_needs_explicit_preview_and_a_missing_thumbnail_does_not_reset_scroll() {
+        use egui::accesskit::Role;
+        let mut catalog = Catalog::new();
+        catalog.data["views"] = (0..60)
+            .map(|i| json!({"id":format!("missing_{i:02}"),"name":format!("Room {i:02}")}))
+            .collect();
+        let ctx = egui::Context::default();
+        let mut gallery = gallery::Gallery::default();
+        let temp = tempfile::tempdir().unwrap();
+        let mut preview = crate::preview::Preview::new(temp.path());
+        let project = lom_core::project::Project::new();
+        set_preview_scope(&ctx, "main", "scene1");
+        resource_picker::browse_for_test(&ctx); // Existing non-scene preference.
+        let mut node = json!({"id":"scene1","type":"scene","view":"missing_00"});
+        let story = json!({"id":"main","start":"scene1","nodes":[node.clone()]});
+        let first = resource_label("missing_00", "场景背景", "Room 00");
+        let second = resource_label("missing_01", "场景背景", "Room 01");
+        let browse = crate::i18n::key("editor.picker.browse");
+        let grid = crate::i18n::key("grid.locations");
+        let apply = crate::i18n::key("editor.picker.apply");
+        let mut frame = |events| {
+            gallery.begin(&ctx);
+            let (out, changed) = field_frame(&catalog, &ctx, &mut node, "view", "view", events);
+            gallery.finish(&ctx, &mut preview, &project, temp.path(), false);
+            (out, changed)
+        };
+        let bounds = |out: &egui::FullOutput, label: &str| {
+            out.platform_output.accesskit_update.as_ref().unwrap().nodes.iter()
+                .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+        };
+        let (out, _) = frame(vec![]);
+        frame(click(&out, Role::ComboBox, &first));
+        let (out, _) = frame(vec![]);
+        assert!(bounds(&out, &apply).is_none());
+        frame(click(&out, Role::CheckBox, &grid));
+        let (out, _) = frame(vec![]);
+        assert!(bounds(&out, &apply).is_none());
+        let rect = bounds(&out, &second).unwrap();
+        let point = egui::pos2((rect.x0 + 6.) as f32, (rect.y0 - 20.) as f32);
+        frame(vec![egui::Event::PointerMoved(point)]);
+        assert_eq!(preview_story(&ctx, &story).as_ref(), &story);
+        frame(click(&out, Role::CheckBox, &browse));
+        let (out, _) = frame(vec![]);
+        assert!(bounds(&out, &apply).is_some());
+        let (_, changed) = frame(click(&out, Role::Button, &second));
+        assert!(!changed);
+        assert_eq!(preview_story(&ctx, &story)["nodes"][0]["view"], "missing_01");
+        let (out, _) = frame(vec![]);
+        let origin = bounds(&out, &first).unwrap().y0;
+        frame(vec![
+            egui::Event::PointerMoved(point),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -850.),
+                modifiers: Default::default(),
+            },
+        ]);
+        let (out, _) = frame(vec![]);
+        assert!(bounds(&out, &first).unwrap().y0 < origin - 20.);
+        frame(click(&out, Role::CheckBox, &browse));
+        let (out, _) = frame(vec![]);
+        assert!(bounds(&out, &apply).is_none());
+        assert!(bounds(&out, &first).unwrap().y0 < origin - 20.);
+        assert_eq!(preview_story(&ctx, &story).as_ref(), &story);
+        let (_, changed) = frame(click(&out, Role::Button, &second));
+        assert!(changed);
+        assert_eq!(node["view"], "missing_01");
+    }
+
+    #[test]
     fn browse_confirmation_stays_visible_after_scrolling_and_applies_the_candidate() {
         use egui::accesskit::Role;
         fn bounds(output: &egui::FullOutput, label: &str) -> egui::accesskit::Rect {
@@ -3799,6 +3876,9 @@ mod tests {
             Role::ComboBox,
             &resource_label("fixture_00", "场景背景", "Background 00"),
         );
+        field_frame(&catalog, &context, &mut node, "view", "view", events);
+        let (output, _) = field_frame(&catalog, &context, &mut node, "view", "view", vec![]);
+        let events = click(&output, Role::CheckBox, &crate::i18n::key("editor.picker.browse"));
         field_frame(&catalog, &context, &mut node, "view", "view", events);
         let (output, _) = field_frame(&catalog, &context, &mut node, "view", "view", vec![]);
         let events = search_character(&output, "fixture_75");
@@ -3873,13 +3953,10 @@ mod tests {
         );
         field_frame(&catalog, &context, &mut node, "view", "view", events);
         let (output, _) = field_frame(&catalog, &context, &mut node, "view", "view", vec![]);
-        let events = click(
-            &output,
-            Role::CheckBox,
-            &crate::i18n::key("editor.picker.browse"),
+        assert!(
+            bounds(&output, &first_label).y0 < first_before.y0 - 20.0,
+            "reopening should keep the list near the last scroll position"
         );
-        field_frame(&catalog, &context, &mut node, "view", "view", events);
-        let (output, _) = field_frame(&catalog, &context, &mut node, "view", "view", vec![]);
         let events = search_character(&output, "fixture_74");
         field_frame(&catalog, &context, &mut node, "view", "view", events);
         let (output, _) = field_frame(&catalog, &context, &mut node, "view", "view", vec![]);
@@ -3891,7 +3968,7 @@ mod tests {
         let (_, changed) = field_frame(&catalog, &context, &mut node, "view", "view", events);
         assert!(
             changed,
-            "disabling preview mode must restore immediate selection"
+            "reopening a scene picker must restore immediate selection"
         );
         assert_eq!(node["view"], "fixture_74");
     }

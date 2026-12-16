@@ -136,23 +136,6 @@ impl App {
                                 }
                             });
                         }
-                        if structured
-                            && self.story()["nodes"].as_array().is_some_and(|nodes| {
-                                nodes.iter().any(|node| {
-                                    node["type"] == "native_action"
-                                        && node["operations"].as_array().is_some_and(|ops| {
-                                            ops.len() > 1
-                                                && lom_core::native_instructions::display_block(ops)
-                                                    .is_none()
-                                        })
-                                })
-                            })
-                            && ui
-                                .button(crate::i18n::key("native.palette.split"))
-                                .clicked()
-                        {
-                            self.split_native_steps();
-                        }
                     });
             });
     }

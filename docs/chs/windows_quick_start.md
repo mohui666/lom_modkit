@@ -1,8 +1,8 @@
-# Windows 快速开始 · 1.7.4
+# Windows 快速开始 · 1.7.5
 
 ## 下载并打开
 
-从[国内镜像](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.4/lom-editor.exe)或 [GitHub 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.4) 下载 `lom-editor.exe`，双击运行。文件里已包含提取器、音频解码器、Host、导出助手和加载器，不需要另装 Python。首次启动会把组件和授权说明放到 `%LOCALAPPDATA%\lom_modkit\components`。
+从[国内镜像](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.5/lom-editor.exe)或 [GitHub 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5) 下载 `lom-editor.exe`，双击运行。文件里已包含提取器、音频解码器、Host、导出助手和加载器，不需要另装 Python。首次启动会把组件和授权说明放到 `%LOCALAPPDATA%\lom_modkit\components`。
 
 第一次使用请看[配置游戏](#配置游戏)。需要脚本创作工具时，在编辑器所在目录打开 PowerShell，运行 `.\lom-editor.exe --cli sdk -o sdk --json`，导出接口、skill、文档和示例。
 
@@ -13,7 +13,7 @@
 3. 等「工程最低 Host」显示版本号，再比较「游戏已安装 Host 版本」。需要同步时点「更新游戏 Host」。需要修复加载器等组件时点「重新配置游戏环境」。同步会保留较新的 Host，后台视频使用随包版本。
 4. 启动游戏，回到编辑器点「重新检查」。若「游戏已加载 Host」仍是旧版，请确认已经退出旧进程，并核对编辑器里选中的游戏目录。
 
-如果游戏更新到 1.0.6001.5 后读档时提示 `MissionManagerData.UpdateCheckMissions()`，先按上面的步骤更新游戏 Host 到 1.7.4 并重启。旧 MOD 不需要为此重做，保留原存档即可。
+如果游戏更新到 1.0.6001.5 后读档时提示 `MissionManagerData.UpdateCheckMissions()`，先按上面的步骤更新游戏 Host 到 1.7.5 并重启。旧 MOD 不需要为此重做，保留原存档即可。
 
 ![游戏与 MOD 页面中的版本信息和更新入口](../assets/releases/v1.7.4/game.png)
 
@@ -79,7 +79,7 @@
 - `F5` 从当前步骤试玩，`Ctrl+F5` 从章首开始。试玩中按 `Shift+F6` 暂停并标记，回编辑器打开「试玩记录与反馈」。`F7` 打开流程图，查看实际经过和改稿后待复测的路线。
 - 视频生成后保留 MP4 和同名 `.lomvideo.json`。在「视频校对」打开成片，双击画面回到原步骤。另存后可以和上一版对照。
 
-完整操作与配图见[创作工具](https://github.com/mohui666/lom_modkit/blob/v1.7.4/docs/chs/author_tools.md)。
+完整操作与配图见[创作工具](https://github.com/mohui666/lom_modkit/blob/v1.7.5/docs/chs/author_tools.md)。
 
 ## 游戏内 F8 工坊
 
@@ -89,7 +89,7 @@
 
 ## 本版功能与验证范围
 
-从「文件 → 原版剧情 → 原版路线图…」打开路线图，游戏中按 `Ctrl+F6` 标记后，可用「打开最近游戏标记」定位。原版整章结构化编辑、路线连线、四语界面和旧格式导入见软件使用指南。 [软件使用](software_usage.md) · [1.7.4 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.4) · [测试入口](test_matrix.md)
+从「文件 → 原版剧情 → 原版路线图…」打开路线图，游戏中按 `Ctrl+F6` 标记后，可用「打开最近游戏标记」定位。原版整章结构化编辑、路线连线、四语界面和旧格式导入见软件使用指南。 [软件使用](software_usage.md) · [1.7.5 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.5) · [测试入口](test_matrix.md)
 
 编辑器二维预览、离线模拟、原生视频和实际游戏试玩分别覆盖不同范围，不能用模拟通过代替画面检查。功能限制见 [当前能力](current_capabilities.md)。
 

@@ -2397,8 +2397,8 @@
           "type": "native_action",
           "operations": [
             {
-              "kind": "assign",
               "declare": true,
+              "kind": "assign",
               "target": {
                 "kind": "local",
                 "name": "total",
@@ -2408,83 +2408,107 @@
                 "kind": "literal",
                 "value": 3
               }
-            },
-            {
-              "kind": "call",
-              "expression": {
-                "kind": "call",
-                "function": {
-                  "kind": "name",
-                  "name": "setsaydialog"
-                },
-                "args": [
-                  {
-                    "kind": "member",
-                    "object": {
-                      "kind": "name",
-                      "name": "saydialogs"
-                    },
-                    "field": "narrative"
-                  }
-                ]
-              }
-            },
-            {
-              "kind": "call",
-              "expression": {
-                "kind": "call",
-                "function": {
-                  "kind": "name",
-                  "name": "setmenudialog"
-                },
-                "args": [
-                  {
-                    "kind": "member",
-                    "object": {
-                      "kind": "name",
-                      "name": "menudialogs"
-                    },
-                    "field": "native"
-                  }
-                ]
-              }
-            },
-            {
-              "kind": "call",
-              "expression": {
-                "kind": "call",
-                "function": {
-                  "kind": "name",
-                  "name": "setcharacter"
-                },
-                "args": [
-                  {
-                    "kind": "name",
-                    "name": "narrative"
-                  }
-                ]
-              }
-            },
-            {
-              "kind": "assign",
-              "target": {
-                "kind": "member",
-                "object": {
-                  "kind": "name",
-                  "name": "sayoptions"
-                },
-                "field": "waitforinput"
-              },
-              "value": {
-                "kind": "literal",
-                "value": false
-              }
             }
           ],
           "id": "original_1",
           "_editor": {
             "vanilla_origin": 0
           }
+        },
+        {
+          "type": "native_action",
+          "id": "original_1_op1",
+          "operations": [
+            {
+              "expression": {
+                "args": [
+                  {
+                    "field": "narrative",
+                    "kind": "member",
+                    "object": {
+                      "kind": "name",
+                      "name": "saydialogs"
+                    }
+                  }
+                ],
+                "function": {
+                  "kind": "name",
+                  "name": "setsaydialog"
+                },
+                "kind": "call"
+              },
+              "kind": "call"
+            }
+          ]
+        },
+        {
+          "type": "native_action",
+          "id": "original_1_op2",
+          "operations": [
+            {
+              "expression": {
+                "args": [
+                  {
+                    "field": "native",
+                    "kind": "member",
+                    "object": {
+                      "kind": "name",
+                      "name": "menudialogs"
+                    }
+                  }
+                ],
+                "function": {
+                  "kind": "name",
+                  "name": "setmenudialog"
+                },
+                "kind": "call"
+              },
+              "kind": "call"
+            }
+          ]
+        },
+        {
+          "type": "native_action",
+          "id": "original_1_op3",
+          "operations": [
+            {
+              "expression": {
+                "args": [
+                  {
+                    "kind": "name",
+                    "name": "narrative"
+                  }
+                ],
+                "function": {
+                  "kind": "name",
+                  "name": "setcharacter"
+                },
+                "kind": "call"
+              },
+              "kind": "call"
+            }
+          ]
+        },
+        {
+          "type": "native_action",
+          "id": "original_1_op4",
+          "operations": [
+            {
+              "kind": "assign",
+              "target": {
+                "field": "waitforinput",
+                "kind": "member",
+                "object": {
+                  "kind": "name",
+                  "name": "sayoptions"
+                }
+              },
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            }
+          ]
         },
         {
           "type": "native_branch",
@@ -2618,15 +2642,14 @@
           "type": "native_action",
           "operations": [
             {
-              "kind": "assign",
               "declare": true,
+              "kind": "assign",
               "target": {
                 "kind": "local",
                 "name": "options",
                 "symbol": "v1"
               },
               "value": {
-                "kind": "table",
                 "entries": [
                   {
                     "key": null,
@@ -2642,56 +2665,8 @@
                       "value": "O_TWO"
                     }
                   }
-                ]
-              }
-            },
-            {
-              "kind": "assign",
-              "declare": true,
-              "target": {
-                "kind": "local",
-                "name": "selected",
-                "symbol": "v2"
-              },
-              "value": {
-                "kind": "call",
-                "function": {
-                  "kind": "name",
-                  "name": "choose"
-                },
-                "args": [
-                  {
-                    "kind": "local",
-                    "name": "options",
-                    "symbol": "v1"
-                  }
-                ]
-              }
-            },
-            {
-              "kind": "call",
-              "expression": {
-                "kind": "call",
-                "function": {
-                  "kind": "name",
-                  "name": "mark_progress"
-                },
-                "args": [
-                  {
-                    "kind": "binary",
-                    "op": "+",
-                    "left": {
-                      "kind": "local",
-                      "name": "total",
-                      "symbol": "v0"
-                    },
-                    "right": {
-                      "kind": "local",
-                      "name": "selected",
-                      "symbol": "v2"
-                    }
-                  }
-                ]
+                ],
+                "kind": "table"
               }
             }
           ],
@@ -2699,6 +2674,67 @@
           "_editor": {
             "vanilla_origin": 8
           }
+        },
+        {
+          "type": "native_action",
+          "id": "original_9_op1",
+          "operations": [
+            {
+              "declare": true,
+              "kind": "assign",
+              "target": {
+                "kind": "local",
+                "name": "selected",
+                "symbol": "v2"
+              },
+              "value": {
+                "args": [
+                  {
+                    "kind": "local",
+                    "name": "options",
+                    "symbol": "v1"
+                  }
+                ],
+                "function": {
+                  "kind": "name",
+                  "name": "choose"
+                },
+                "kind": "call"
+              }
+            }
+          ]
+        },
+        {
+          "type": "native_action",
+          "id": "original_9_op2",
+          "operations": [
+            {
+              "expression": {
+                "args": [
+                  {
+                    "kind": "binary",
+                    "left": {
+                      "kind": "local",
+                      "name": "total",
+                      "symbol": "v0"
+                    },
+                    "op": "+",
+                    "right": {
+                      "kind": "local",
+                      "name": "selected",
+                      "symbol": "v2"
+                    }
+                  }
+                ],
+                "function": {
+                  "kind": "name",
+                  "name": "mark_progress"
+                },
+                "kind": "call"
+              },
+              "kind": "call"
+            }
+          ]
         },
         {
           "id": "inserted",
@@ -2711,7 +2747,8 @@
           "type": "combat",
           "character": "brother3",
           "win": "segment1_0",
-          "lose": "segment1_0"
+          "lose": "segment1_0",
+          "background": "center"
         },
         {
           "id": "segment1_0",

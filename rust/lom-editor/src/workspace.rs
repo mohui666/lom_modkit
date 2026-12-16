@@ -474,10 +474,10 @@ pub fn run() -> eframe::Result {
                 if !matches!(
                     panel,
                     "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
-                        | "native-library" | "native-entry"
+                        | "native-library" | "native-entry" | "scene-picker"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry"
+                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker"
                     );
                     std::process::exit(2);
                 }
@@ -556,6 +556,9 @@ pub fn run() -> eframe::Result {
                         app.open_native_library(&cc.egui_ctx, "");
                     }
                     Some("native-entry") => app.steps_panel_open = true,
+                    Some("scene-picker") => cc.egui_ctx.data_mut(|data| {
+                        data.insert_temp(egui::Id::new("capture-scene-picker"), true);
+                    }),
                     Some("video") => app.video_dialog = Some(Default::default()),
                     Some("problems") => {
                         app.refresh_full_problems();
@@ -581,7 +584,7 @@ pub fn run() -> eframe::Result {
     )
 }
 fn smoke(path: &Path) -> anyhow::Result<Value> {
-    let p = Project::open(path)?;
+    let p = Project::open_for_editing(path)?;
     let catalog = Catalog::new();
     let mut nodes = 0;
     let mut previews = 0;
@@ -641,7 +644,7 @@ impl App {
         if let Some(path) = open {
             match project_io::project_sources(&path).and_then(|candidates| {
                 if candidates.len() == 1 {
-                    p = Project::open(&candidates[0])?;
+                    p = Project::open_for_editing(&candidates[0])?;
                 } else {
                     project_choice = Some(project_io::ProjectChoice {
                         directory: path.clone(),

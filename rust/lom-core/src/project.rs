@@ -83,6 +83,20 @@ impl Project {
             has_manifest: true,
         }
     }
+    /// Keep archival reads and package validation byte-faithful. The editor
+    /// and authoring API only expose independent instructions after loading.
+    pub fn prepare_editable_steps(&mut self) {
+        for story in self.stories.values_mut() {
+            crate::native_instructions::split_imported_actions(story);
+        }
+    }
+
+    pub fn open_for_editing(path: &Path) -> Result<Self> {
+        let mut project = Self::open(path)?;
+        project.prepare_editable_steps();
+        Ok(project)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         if path.is_dir()
             && !path.join("manifest.json").is_file()

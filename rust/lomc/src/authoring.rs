@@ -162,7 +162,7 @@ pub fn sdk(target: &Path) -> Result<Value> {
 }
 
 pub fn read(path: &Path) -> Result<Value> {
-    let project = Project::open(path)?;
+    let project = Project::open_for_editing(path)?;
     let source = path.canonicalize()?;
     Ok(json!({"ok":true,"project":{
         "source":source,"manifest":project.manifest,"stories":project.stories,
@@ -300,6 +300,7 @@ pub fn build(request: &Path, output: &Path) -> Result<Value> {
             "移除章节、事件或资源后请 -o 另存新目录，原工程不会被删除"
         );
     }
+    project.prepare_editable_steps();
     validate::validate_manifest(&project.manifest)?;
     let issues = lom_core::release::run_preflight(
         &project,
