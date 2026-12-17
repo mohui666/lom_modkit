@@ -1,6 +1,10 @@
 # 测试入口与验证边界
 
-本版变化见 [1.7.7 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.7)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.8 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.8)。本页记录测试入口、观察结果和覆盖范围。
+
+## 界面主题与预览定位
+
+分别用紧凑、卡片和旧布局打开同一工程，核对已选色卡和重启后的主题。新布局下点击进度条首尾、连续拖动并切章，核对选中步骤与预览是否一致。单步章节不应跳到越界位置。
 
 ## 舞台画面和动态效果
 
