@@ -27,7 +27,7 @@ fn legacy_patch_project(root: &Path) {
 }
 
 #[test]
-fn saving_another_chapter_after_opening_an_unsplit_patch() {
+fn smoke_save_another_chapter_with_an_unsplit_patch() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     legacy_patch_project(root);

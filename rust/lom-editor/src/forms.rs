@@ -6459,7 +6459,7 @@ mod tests {
         assert_eq!(value[1], before[1]);
     }
     #[test]
-    fn every_node_form_renders_without_modifying_untouched_document() {
+    fn smoke_all_node_forms_leave_documents_unchanged() {
         let catalog = Catalog::new();
         let context = egui::Context::default();
         for kind in catalog.schema["NODE_SCHEMAS"].as_object().unwrap().keys() {

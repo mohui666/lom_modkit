@@ -393,22 +393,33 @@ mod tests {
     }
 
     #[test]
-    fn stable_ids_round_trip_and_unknown_preferences_keep_the_classic_theme() {
+    fn themes_round_trip_and_keep_readable_context_local_styles() {
+        assert_eq!(Theme::from_id(""), Theme::Classic);
+        assert_eq!(Theme::from_id("future-theme"), Theme::Classic);
+        let classic = egui::Context::default();
+        apply_theme(&classic, Theme::Classic);
+        let classic_fill = classic.style().visuals.window_fill;
+        let ctx = egui::Context::default();
         for theme in Theme::ALL {
             assert_eq!(Theme::from_id(theme.id()), theme);
             assert!(!theme.label().is_empty());
-        }
-        assert_eq!(Theme::from_id(""), Theme::Classic);
-        assert_eq!(Theme::from_id("future-theme"), Theme::Classic);
-    }
-
-    #[test]
-    fn theme_switches_update_surfaces_widgets_and_text_with_readable_contrast() {
-        let ctx = egui::Context::default();
-        for theme in Theme::ALL {
             apply_theme(&ctx, theme);
             let style = ctx.style();
             let visuals = &style.visuals;
+            let _ = ctx.run(
+                egui::RawInput {
+                    system_theme: Some(egui::Theme::Light),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            assert_eq!(
+                ctx.style().visuals.window_fill,
+                visuals.window_fill,
+                "{theme:?}"
+            );
+            assert_eq!(classic.style().visuals.window_fill, classic_fill);
+            assert!(!classic.style().visuals.dark_mode);
             assert_eq!(visuals.dark_mode, theme == Theme::Dark);
             for background in [
                 visuals.window_fill,
@@ -444,29 +455,6 @@ mod tests {
                     visuals.panel_fill.to_normalized_gamma_f32()
                 );
             }
-        }
-    }
-
-    #[test]
-    fn themes_remain_context_local_and_system_theme_input_does_not_override_selection() {
-        let dark = egui::Context::default();
-        let classic = egui::Context::default();
-        apply_theme(&dark, Theme::Dark);
-        apply_theme(&classic, Theme::Classic);
-        let classic_fill = classic.style().visuals.window_fill;
-        for theme in [Theme::Dark, Theme::WarmPaper, Theme::Bamboo, Theme::Light] {
-            apply_theme(&dark, theme);
-            let expected = dark.style().visuals.window_fill;
-            let _ = dark.run(
-                egui::RawInput {
-                    system_theme: Some(egui::Theme::Light),
-                    ..Default::default()
-                },
-                |_| {},
-            );
-            assert_eq!(dark.style().visuals.window_fill, expected);
-            assert_eq!(classic.style().visuals.window_fill, classic_fill);
-            assert!(!classic.style().visuals.dark_mode);
         }
     }
 }

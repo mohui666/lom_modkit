@@ -113,11 +113,12 @@ Windows 工作文件位于 `%LOCALAPPDATA%\lom_modkit\cache\work`，每次操作
 以下均在仓库根目录执行；本次执行结果见 [测试矩阵](test_matrix.md)：
 
 ```sh
-sh scripts/test-native.sh
+cargo smoke
+sh scripts/test-native.sh --full
 dotnet run --project runtime/MortalModHost/test/SmokeTest/SmokeTest.csproj --configuration Release
 ```
 
-前者依次做 Rust 格式检查、workspace 测试、样例预览、Rust 样例生成和包检查；生成目录固定为 `out/showcase3-native`，现有生成文件会受归属检查限制，重复验证可使用 [测试矩阵](test_matrix.md) 中的独立步骤和新输出目录。后者是 C# 离线 SmokeTest，不需要启动游戏，也不能证明 Unity 中的时序或交互正确。
+日常只运行 `cargo smoke`，等同于不带参数的 `sh scripts/test-native.sh`。发布前直接运行带 `--full` 的命令，依次执行工作区回归、样例预览、生成、验包和格式检查。最后一条是独立的 C# 离线测试，游戏内交互需另行验证。
 
 ## 发布编辑器版本
 
