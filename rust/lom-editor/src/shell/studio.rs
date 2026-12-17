@@ -7,6 +7,7 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 }
 pub const INDIGO: Color32 = rgb(69, 83, 111);
 const CINNABAR: Color32 = rgb(161, 66, 45);
+const GRAPHITE_ACTION: Color32 = rgb(53, 103, 147);
 pub const INK: Color32 = rgb(33, 40, 58);
 pub fn theme(ctx: &Context) -> Theme {
     ctx.data(|data| {
@@ -25,7 +26,7 @@ pub fn combined(ctx: &Context) -> bool {
 pub fn header_color(theme: Theme) -> Color32 {
     match theme {
         Theme::Sky => rgb(22, 108, 200),
-        Theme::Graphite => rgb(26, 28, 34),
+        Theme::Graphite => rgb(29, 29, 30),
         Theme::Dusk => rgb(255, 253, 255),
         _ => INK,
     }
@@ -45,7 +46,7 @@ pub fn header_frame(ctx: &Context) -> Frame {
 pub fn menu_style(ui: &mut Ui) {
     let theme = theme(ui.ctx());
     let light = theme == Theme::Dusk;
-    let text = if light {
+    let text = if light || theme == Theme::Graphite {
         ui.visuals().text_color()
     } else {
         rgb(246, 248, 253)
@@ -73,7 +74,7 @@ pub fn menu_style(ui: &mut Ui) {
 pub fn primary_button(ctx: &Context, label: String) -> Button<'static> {
     let (bg, fg) = match theme(ctx) {
         Theme::Sky => (Color32::WHITE, rgb(16, 85, 165)),
-        Theme::Graphite => (rgb(49, 102, 181), Color32::WHITE),
+        Theme::Graphite => (GRAPHITE_ACTION, Color32::WHITE),
         Theme::Dusk => (super::accent_for(ctx), Color32::WHITE),
         _ => (rgb(239, 209, 162), INK),
     };
@@ -404,7 +405,7 @@ pub fn progress(ui: &mut Ui, index: usize, total: usize) -> Option<usize> {
 pub fn play_button(ctx: &Context, label: String) -> Button<'static> {
     if active(ctx) {
         let fill = if theme(ctx) == Theme::Graphite {
-            rgb(49, 102, 181)
+            GRAPHITE_ACTION
         } else {
             super::accent_for(ctx)
         };
@@ -436,12 +437,12 @@ pub fn palette_row(ui: &mut Ui, kind: &str, label: String) -> Response {
             .animate_bool_with_time(response.id.with(kind), response.hovered(), 0.16);
         p.rect_filled(r, 6, plain.lerp_to_gamma(v.widgets.hovered.bg_fill, t));
         let x = 9. + t * 3.;
-        icon(
-            p,
-            r.left_center() + vec2(x + 6., 0.),
-            kind,
-            v.hyperlink_color,
-        );
+        let icon_color = if v.dark_mode {
+            v.weak_text_color().lerp_to_gamma(v.hyperlink_color, t)
+        } else {
+            v.hyperlink_color
+        };
+        icon(p, r.left_center() + vec2(x + 6., 0.), kind, icon_color);
         let mut job = egui::text::LayoutJob::simple_singleline(
             label,
             FontId::proportional(13.),

@@ -2982,10 +2982,10 @@ impl Preview {
             ui.painter().rect_filled(
                 outer,
                 8.0,
-                if crate::shell::studio::active(ui.ctx()) {
-                    crate::shell::studio::INK
-                } else {
-                    Color32::from_black_alpha(4)
+                match crate::shell::studio::theme(ui.ctx()) {
+                    crate::shell::Theme::Graphite => ui.visuals().panel_fill,
+                    theme if theme.is_studio() => crate::shell::studio::INK,
+                    _ => Color32::from_black_alpha(4),
                 },
             );
         }
