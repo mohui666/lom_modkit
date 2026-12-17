@@ -2983,7 +2983,7 @@ impl Preview {
                 outer,
                 8.0,
                 match crate::shell::studio::theme(ui.ctx()) {
-                    crate::shell::Theme::Graphite => ui.visuals().panel_fill,
+                    theme if theme.is_studio() && theme.is_dark() => ui.visuals().panel_fill,
                     theme if theme.is_studio() => crate::shell::studio::INK,
                     _ => Color32::from_black_alpha(4),
                 },

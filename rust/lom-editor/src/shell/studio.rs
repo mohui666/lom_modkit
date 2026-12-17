@@ -28,6 +28,12 @@ pub fn header_color(theme: Theme) -> Color32 {
         Theme::Sky => rgb(22, 108, 200),
         Theme::Graphite => rgb(29, 29, 30),
         Theme::Dusk => rgb(255, 253, 255),
+        Theme::Cloud => rgb(246, 247, 248),
+        Theme::Rose => rgb(251, 231, 236),
+        Theme::Sand => rgb(131, 69, 47),
+        Theme::Amber => rgb(33, 30, 26),
+        Theme::Harbor => rgb(21, 32, 42),
+        Theme::Midnight => rgb(14, 14, 16),
         _ => INK,
     }
 }
@@ -45,8 +51,8 @@ pub fn header_frame(ctx: &Context) -> Frame {
 
 pub fn menu_style(ui: &mut Ui) {
     let theme = theme(ui.ctx());
-    let light = theme == Theme::Dusk;
-    let text = if light || theme == Theme::Graphite {
+    let light = matches!(theme, Theme::Dusk | Theme::Rose | Theme::Cloud);
+    let text = if light || theme.is_dark() {
         ui.visuals().text_color()
     } else {
         rgb(246, 248, 253)
@@ -71,13 +77,19 @@ pub fn menu_style(ui: &mut Ui) {
     }
 }
 
-pub fn primary_button(ctx: &Context, label: String) -> Button<'static> {
-    let (bg, fg) = match theme(ctx) {
-        Theme::Sky => (Color32::WHITE, rgb(16, 85, 165)),
+pub(super) fn action_colors(theme: Theme, accent: Color32, toolbar: bool) -> (Color32, Color32) {
+    match theme {
+        Theme::Sky if toolbar => (Color32::WHITE, rgb(16, 85, 165)),
+        Theme::Mist if toolbar => (rgb(239, 209, 162), INK),
+        Theme::Sand if toolbar => (rgb(255, 243, 222), header_color(theme)),
         Theme::Graphite => (GRAPHITE_ACTION, Color32::WHITE),
-        Theme::Dusk => (super::accent_for(ctx), Color32::WHITE),
-        _ => (rgb(239, 209, 162), INK),
-    };
+        _ if theme.is_dark() => (accent, header_color(theme)),
+        _ => (accent, Color32::WHITE),
+    }
+}
+
+pub fn primary_button(ctx: &Context, label: String) -> Button<'static> {
+    let (bg, fg) = action_colors(theme(ctx), super::accent_for(ctx), true);
     Button::new(RichText::new(label).color(fg))
         .fill(bg)
         .min_size(vec2(108., if theme(ctx).compact() { 26. } else { 32. }))
@@ -330,7 +342,7 @@ pub fn step(
         _ => v.weak_text_color(),
     };
     let (selected_fill, marker) = match theme {
-        Theme::Graphite => (v.selection.bg_fill, accent),
+        _ if theme.is_dark() => (v.selection.bg_fill, accent),
         Theme::Mist => (rgb(49, 60, 83), rgb(239, 209, 162)),
         _ => (accent, Color32::from_white_alpha(200)),
     };
@@ -404,12 +416,8 @@ pub fn progress(ui: &mut Ui, index: usize, total: usize) -> Option<usize> {
 }
 pub fn play_button(ctx: &Context, label: String) -> Button<'static> {
     if active(ctx) {
-        let fill = if theme(ctx) == Theme::Graphite {
-            GRAPHITE_ACTION
-        } else {
-            super::accent_for(ctx)
-        };
-        Button::new(RichText::new(label).color(Color32::WHITE))
+        let (fill, text) = action_colors(theme(ctx), super::accent_for(ctx), false);
+        Button::new(RichText::new(label).color(text))
             .fill(fill)
             .min_size(vec2(62., 30.))
     } else {

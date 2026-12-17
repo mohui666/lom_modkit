@@ -8,13 +8,25 @@ pub enum Theme {
     Sky,
     Graphite,
     Dusk,
+    Cloud,
+    Rose,
+    Sand,
+    Amber,
+    Harbor,
+    Midnight,
     Light,
     Dark,
     WarmPaper,
     Bamboo,
 }
 impl Theme {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 15] = [
+        Self::Cloud,
+        Self::Rose,
+        Self::Sand,
+        Self::Amber,
+        Self::Harbor,
+        Self::Midnight,
         Self::Sky,
         Self::Graphite,
         Self::Mist,
@@ -33,6 +45,12 @@ impl Theme {
             Self::Sky => "sky",
             Self::Graphite => "graphite",
             Self::Dusk => "dusk",
+            Self::Cloud => "cloud",
+            Self::Rose => "rose",
+            Self::Sand => "sand",
+            Self::Amber => "amber",
+            Self::Harbor => "harbor",
+            Self::Midnight => "midnight",
             Self::Light => "light",
             Self::Dark => "dark",
             Self::WarmPaper => "warm-paper",
@@ -47,6 +65,12 @@ impl Theme {
             Self::Sky => "晴空",
             Self::Graphite => "石墨",
             Self::Dusk => "暮霞",
+            Self::Cloud => "云白",
+            Self::Rose => "樱雪",
+            Self::Sand => "赤陶",
+            Self::Amber => "琥珀",
+            Self::Harbor => "深海",
+            Self::Midnight => "极夜",
             Self::Light => "浅色",
             Self::Dark => "深色",
             Self::WarmPaper => "暖纸色",
@@ -55,15 +79,21 @@ impl Theme {
     }
 
     pub fn is_dark(self) -> bool {
-        matches!(self, Self::Dark | Self::Graphite)
+        matches!(
+            self,
+            Self::Dark | Self::Graphite | Self::Harbor | Self::Amber | Self::Midnight
+        )
     }
 
     pub fn is_studio(self) -> bool {
-        matches!(self, Self::Mist | Self::Sky | Self::Graphite | Self::Dusk)
+        matches!(self, Self::Mist | Self::Sky | Self::Rose | Self::Sand) || self.compact()
     }
 
     pub fn compact(self) -> bool {
-        matches!(self, Self::Graphite | Self::Dusk)
+        matches!(
+            self,
+            Self::Graphite | Self::Dusk | Self::Cloud | Self::Amber | Self::Harbor | Self::Midnight
+        )
     }
 
     pub fn picker(ui: &mut egui::Ui, current: &mut Self) {
@@ -209,6 +239,108 @@ impl Theme {
                 selection_text: rgb(99, 54, 131),
                 warning: rgb(146, 83, 40),
                 error: rgb(176, 46, 80),
+            },
+            Self::Cloud => Palette {
+                canvas: rgb(219, 221, 224),
+                surface: rgb(255, 255, 255),
+                text: rgb(39, 42, 46),
+                muted: rgb(102, 105, 109),
+                input: rgb(248, 249, 250),
+                faint: rgb(244, 245, 246),
+                button: rgb(246, 247, 248),
+                hover: rgb(236, 238, 241),
+                active: rgb(223, 226, 230),
+                border: rgb(224, 226, 228),
+                hover_border: rgb(149, 155, 163),
+                accent: rgb(65, 73, 86),
+                selection: rgb(226, 229, 233),
+                selection_text: rgb(45, 53, 64),
+                ..Self::Mist.palette()
+            },
+            Self::Rose => Palette {
+                canvas: rgb(244, 233, 236),
+                surface: rgb(255, 253, 254),
+                text: rgb(67, 50, 59),
+                muted: rgb(121, 97, 108),
+                input: rgb(252, 248, 249),
+                faint: rgb(251, 244, 246),
+                button: rgb(252, 247, 248),
+                hover: rgb(247, 230, 235),
+                active: rgb(239, 212, 221),
+                border: rgb(235, 221, 226),
+                hover_border: rgb(203, 146, 166),
+                accent: rgb(164, 63, 97),
+                selection: rgb(246, 223, 231),
+                selection_text: rgb(135, 48, 79),
+                ..Self::Mist.palette()
+            },
+            Self::Sand => Palette {
+                canvas: rgb(239, 232, 222),
+                surface: rgb(255, 253, 248),
+                text: rgb(64, 52, 45),
+                muted: rgb(117, 99, 84),
+                input: rgb(250, 246, 240),
+                faint: rgb(248, 243, 235),
+                button: rgb(251, 247, 241),
+                hover: rgb(245, 231, 217),
+                active: rgb(239, 216, 195),
+                border: rgb(231, 220, 208),
+                hover_border: rgb(190, 144, 113),
+                accent: rgb(161, 77, 45),
+                selection: rgb(244, 224, 205),
+                selection_text: rgb(125, 56, 31),
+                ..Self::Mist.palette()
+            },
+            Self::Amber => Palette {
+                canvas: rgb(24, 22, 20),
+                surface: rgb(41, 38, 34),
+                text: rgb(234, 228, 217),
+                muted: rgb(188, 178, 165),
+                input: rgb(33, 31, 28),
+                faint: rgb(48, 45, 40),
+                button: rgb(53, 49, 44),
+                hover: rgb(68, 60, 50),
+                active: rgb(85, 68, 51),
+                border: rgb(75, 68, 59),
+                hover_border: rgb(148, 117, 77),
+                accent: rgb(235, 193, 130),
+                selection: rgb(87, 69, 46),
+                selection_text: rgb(255, 241, 220),
+                ..Self::Graphite.palette()
+            },
+            Self::Harbor => Palette {
+                canvas: rgb(15, 23, 31),
+                surface: rgb(29, 40, 50),
+                text: rgb(225, 234, 242),
+                muted: rgb(163, 182, 199),
+                input: rgb(22, 33, 43),
+                faint: rgb(35, 49, 61),
+                button: rgb(40, 56, 69),
+                hover: rgb(48, 73, 92),
+                active: rgb(53, 81, 105),
+                border: rgb(57, 78, 96),
+                hover_border: rgb(99, 139, 170),
+                accent: rgb(137, 200, 238),
+                selection: rgb(43, 80, 107),
+                selection_text: rgb(228, 245, 255),
+                ..Self::Graphite.palette()
+            },
+            Self::Midnight => Palette {
+                canvas: rgb(8, 8, 9),
+                surface: rgb(20, 20, 22),
+                text: rgb(226, 225, 230),
+                muted: rgb(163, 162, 172),
+                input: rgb(14, 14, 16),
+                faint: rgb(27, 27, 30),
+                button: rgb(35, 35, 39),
+                hover: rgb(48, 48, 54),
+                active: rgb(66, 61, 86),
+                border: rgb(56, 56, 61),
+                hover_border: rgb(119, 109, 157),
+                accent: rgb(193, 179, 244),
+                selection: rgb(65, 57, 88),
+                selection_text: rgb(243, 240, 255),
+                ..Self::Graphite.palette()
             },
             Self::Classic | Self::Light => Palette {
                 canvas: rgb(238, 242, 246),
@@ -567,6 +699,23 @@ mod tests {
             assert_eq!(classic.style().visuals.window_fill, classic_fill);
             assert!(!classic.style().visuals.dark_mode);
             assert_eq!(visuals.dark_mode, theme.is_dark());
+            if theme.is_studio() {
+                for toolbar in [false, true] {
+                    let (bg, fg) = super::super::studio::action_colors(
+                        theme,
+                        visuals.hyperlink_color,
+                        toolbar,
+                    );
+                    assert!(
+                        contrast(fg, bg) >= 4.5,
+                        "{theme:?} action button, toolbar={toolbar}"
+                    );
+                }
+                assert!(
+                    contrast(visuals.hyperlink_color, visuals.window_fill) >= 4.5,
+                    "{theme:?} link"
+                );
+            }
             for background in [
                 visuals.window_fill,
                 visuals.widgets.inactive.bg_fill,

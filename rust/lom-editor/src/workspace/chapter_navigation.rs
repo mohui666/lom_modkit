@@ -904,14 +904,12 @@ impl App {
                                 };
                                 let secondary = egui::TextFormat {
                                     font_id: egui::FontId::proportional(12.0),
-                                    color: if selected {
-                                        if modern {
-                                            Color32::from_rgb(232, 237, 248)
-                                        } else {
-                                            ui.visuals().selection.stroke.color
-                                        }
-                                    } else {
+                                    color: if !selected {
                                         ui.visuals().weak_text_color()
+                                    } else if modern && !self.theme.is_dark() {
+                                        Color32::from_rgb(232, 237, 248)
+                                    } else {
+                                        ui.visuals().selection.stroke.color
                                     },
                                     ..Default::default()
                                 };
