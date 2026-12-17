@@ -1,0 +1,2 @@
+[alias]
+smoke = "test --locked -p lom-editor --bin lom-editor -- ::smoke_"

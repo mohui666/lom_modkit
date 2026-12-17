@@ -565,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn native_reveals_preserve_a_project_background_until_explicit_clear() {
+    fn smoke_reveals_keep_the_project_background_until_cleared() {
         let mut s = initial_state(&Value::Null);
         apply(
             &mut s,

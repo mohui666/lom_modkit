@@ -266,6 +266,7 @@ impl App {
         }
     }
     pub(super) fn right(&mut self, ctx: &egui::Context) {
+        let modern = shell::studio::active(ctx);
         self.preview
             .prepare_images(&self.last.assets, self.screenshot.is_none());
         if self.center == Center::Node && self.is_vanilla_patch() {
@@ -384,6 +385,7 @@ impl App {
         let mut lua_export = None;
         let panel = egui::SidePanel::right("preview")
             .frame(surface(ctx, true))
+            .show_separator_line(!modern)
             .default_width(self.usability.widths[1])
             .min_width(320.0)
             .max_width((ctx.available_rect().width() - 300.0).max(320.0))
@@ -398,13 +400,27 @@ impl App {
                     ] {
                         let selected =
                             self.view == view || (view == View::Lua && self.view == View::Checks);
-                        if ui
-                            .add(
+                        let response = if modern {
+                            let glyph = match view {
+                                View::Stage => "monitor",
+                                View::Portraits => "portrait",
+                                View::Graph => "graph",
+                                _ => "code",
+                            };
+                            shell::studio::tab(
+                                ui,
+                                crate::i18n::key(key),
+                                glyph,
+                                selected,
+                                ui.max_rect().width() >= 454.,
+                            )
+                        } else {
+                            ui.add(
                                 egui::Button::selectable(selected, crate::i18n::key(key))
                                     .frame(selected),
                             )
-                            .clicked()
-                        {
+                        };
+                        if response.clicked() {
                             self.needs_compile |= view == View::Lua && !selected;
                             self.preview.cancel_layout_drag();
                             self.view = view;
@@ -480,8 +496,38 @@ impl App {
                         egui::TopBottomPanel::bottom("stage-transport")
                             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 5)))
                             .show_inside(ui, |ui| {
+                                let mut timeline_sound_control = |ui: &mut egui::Ui| {
+                                    if ui
+                                        .add_enabled(
+                                            cfg!(windows),
+                                            egui::Checkbox::new(
+                                                &mut self.preview_sound,
+                                                crate::i18n::key("editor.audio.timeline_sound"),
+                                            ),
+                                        )
+                                        .on_hover_text(crate::i18n::key(
+                                            "editor.audio.timeline_hint",
+                                        ))
+                                        .changed()
+                                        && !self.preview_sound
+                                    {
+                                        self.preview_audio.stop();
+                                        self.preview_buffering = None;
+                                    }
+                                };
+                                if modern {
+                                    let total = story["nodes"].as_array().map_or(0, Vec::len);
+                                    if let Some(i) =
+                                        shell::studio::progress(ui, self.selected, total)
+                                    {
+                                        self.selected = i;
+                                    }
+                                }
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.add_space(((ui.available_width() - 350.0) / 2.0).max(0.0));
+                                    let controls = if modern { 368. } else { 350. };
+                                    ui.add_space(
+                                        ((ui.available_width() - controls) / 2.0).max(0.0),
+                                    );
                                     if ui.button(crate::i18n::key("stage.home")).clicked() {
                                         self.selected = story["nodes"]
                                             .as_array()
@@ -508,11 +554,14 @@ impl App {
                                         );
                                     }
                                     if ui
-                                        .button(crate::i18n::key(if self.auto {
-                                            "stage.pause"
-                                        } else {
-                                            "stage.play"
-                                        }))
+                                        .add(shell::studio::play_button(
+                                            ctx,
+                                            crate::i18n::key(if self.auto {
+                                                "stage.pause"
+                                            } else {
+                                                "stage.play"
+                                            }),
+                                        ))
                                         .on_hover_text(crate::i18n::key(
                                             "editor.shortcuts.preview_hint",
                                         ))
@@ -526,25 +575,20 @@ impl App {
                                     {
                                         stop = true;
                                     }
-                                    if ui
-                                        .add_enabled(
-                                            cfg!(windows),
-                                            egui::Checkbox::new(
-                                                &mut self.preview_sound,
-                                                crate::i18n::key("editor.audio.timeline_sound"),
-                                            ),
-                                        )
-                                        .on_hover_text(crate::i18n::key(
-                                            "editor.audio.timeline_hint",
-                                        ))
-                                        .changed()
-                                        && !self.preview_sound
-                                    {
-                                        self.preview_audio.stop();
-                                        self.preview_buffering = None;
+                                    if !modern {
+                                        timeline_sound_control(ui);
                                     }
                                 });
                                 ui.horizontal_wrapped(|ui| {
+                                    if modern
+                                        && self.preview_pace == preview::dialogue::Pace::Editor
+                                    {
+                                        ui.add_space(((ui.available_width() - 276.) / 2.).max(0.));
+                                    }
+                                    if modern {
+                                        timeline_sound_control(ui);
+                                        ui.separator();
+                                    }
                                     self.preview_pace.controls(ui);
                                     ui.label(egui::RichText::new("ⓘ").small())
                                         .on_hover_text(crate::i18n::key("timing.note"));

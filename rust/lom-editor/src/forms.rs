@@ -858,6 +858,9 @@ impl Catalog {
         let mut font_uniform = false;
         let mut translated_row = None;
         ui.horizontal_wrapped(|ui| {
+            if crate::shell::studio::active(ui.ctx()) {
+                crate::shell::studio::badge(ui, &kind);
+            }
             ui.heading(self.node_label(node));
             let help_key = format!("help.{kind}");
             let help = crate::i18n::key(&help_key);
@@ -868,6 +871,9 @@ impl Catalog {
             }
             self.parameter_defaults.editor(self, ui, node);
         });
+        if crate::shell::studio::active(ui.ctx()) {
+            ui.separator();
+        }
         ui.add_space(6.0);
         if kind == "say" {
             changed |= self.field(ui, node, "mode", "模式", "mode", true, node_ids, story_ids);
@@ -1802,11 +1808,12 @@ impl Catalog {
             == Some(key);
         let field_response = ui.push_id(key, |ui| {
             let width = ui.available_width();
-            let stacked = width < 560.0;
+            let theme = crate::shell::studio::theme(ui.ctx());
+            let stacked = width < if theme.is_studio() { 414. } else { 560. };
             let label_width = if stacked {
                 width
             } else {
-                (width * 0.32).clamp(160.0, 220.0)
+                (width * 0.32).clamp(if theme.compact() { 176.0 } else { 160.0 }, 220.0)
             };
             let value_width = if stacked {
                 width
@@ -6450,7 +6457,7 @@ mod tests {
         assert_eq!(value[1], before[1]);
     }
     #[test]
-    fn every_node_form_renders_without_modifying_untouched_document() {
+    fn smoke_all_node_forms_leave_documents_unchanged() {
         let catalog = Catalog::new();
         let context = egui::Context::default();
         for kind in catalog.schema["NODE_SCHEMAS"].as_object().unwrap().keys() {

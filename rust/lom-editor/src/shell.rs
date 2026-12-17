@@ -3,6 +3,8 @@ use eframe::egui::{self, Color32, Vec2};
 
 #[path = "shell/themes.rs"]
 mod themes;
+#[path = "shell/studio.rs"]
+pub mod studio;
 pub use themes::{accent_for, apply_theme, dialog_frame_for, surface_for, Theme};
 
 pub const ACCENT: Color32 = Color32::from_rgb(41, 101, 158);

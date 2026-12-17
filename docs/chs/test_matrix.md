@@ -1,6 +1,10 @@
 # 测试入口与验证边界
 
-本版变化见 [1.7.7 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.7)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.8 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.8)。本页记录测试入口、观察结果和覆盖范围。
+
+## 界面主题与预览定位
+
+分别用紧凑、卡片和旧布局打开同一工程，核对已选色卡和重启后的主题。新布局下点击进度条首尾、连续拖动并切章，核对选中步骤与预览是否一致。单步章节不应跳到越界位置。
 
 ## 舞台画面和动态效果
 
@@ -79,7 +83,9 @@ cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --noca
 
 ## 常用命令
 
-在仓库根目录执行。`sh scripts/test-native.sh` 串联格式、workspace 测试、预览、生成器和包检查。下列独立步骤便于区分结果：
+日常在仓库根目录执行 `cargo smoke` 或 `sh scripts/test-native.sh`，两者等价。只运行编辑器的四项 `smoke_` 测试，检查所有节点表单只读渲染、旧工程跨章保存、黑白转场保留自定义背景、旧包编辑导出重开及替换 Lua 拒绝。涉及其他功能时按改动补跑对应测试。
+
+完整验证使用 `sh scripts/test-native.sh --full`，其中工作区回归已包含上述四项。也可单独执行以下步骤。
 
 ```sh
 cargo fmt --all -- --check
@@ -90,7 +96,7 @@ cargo run --locked -p lomc -- inspect out/showcase3-check/showcase3.lommod --jso
 sh scripts/build-macos.sh
 ```
 
-样例生成应使用尚未存在的输出目录。当前生成器创建新 Project，不能凭命令中的输出路径认领已有章节文件；若 `out/showcase3-check` 已有生成内容，改用新的目录名。固定使用 `out/showcase3-native` 的 `scripts/test-native.sh` 也受此限制，不应通过删除未知文件或绕过所有权检查继续。
+完整脚本每次在 `out/` 下创建独立目录。手动生成时也应使用新路径，避免覆盖既有工程。
 
 ## 需要外部依赖的案例
 

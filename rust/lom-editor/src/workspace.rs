@@ -454,6 +454,7 @@ pub fn run() -> eframe::Result {
     let mut open = None;
     let mut screenshot = None;
     let mut screenshot_panel = None;
+    let mut screenshot_theme = None;
     let mut screenshot_video = None;
     let mut initial_chapter = None;
     let mut initial_node = None;
@@ -468,16 +469,26 @@ pub fn run() -> eframe::Result {
                 i += 1;
                 screenshot_video = args.get(i).map(PathBuf::from);
             }
+            "--screenshot-theme" => {
+                i += 1;
+                screenshot_theme = shell::Theme::ALL
+                    .into_iter()
+                    .find(|theme| args.get(i).is_some_and(|id| id == theme.id()));
+                if screenshot_theme.is_none() {
+                    eprintln!("--screenshot-theme 需要有效主题 ID");
+                    std::process::exit(2);
+                }
+            }
             "--screenshot-panel" => {
                 i += 1;
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
                 if !matches!(
                     panel,
-                    "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
+                    "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
                         | "native-library" | "native-entry" | "scene-picker"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker"
+                        "--screenshot-panel 需要 settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker"
                     );
                     std::process::exit(2);
                 }
@@ -508,8 +519,14 @@ pub fn run() -> eframe::Result {
                 }
             });
     let mut viewport = shell::viewport();
+    let wide_capture = screenshot.is_some() && args.iter().any(|arg| arg == "--wide-capture");
     if screenshot.is_some() {
         viewport = viewport.with_active(false);
+        if wide_capture {
+            viewport = viewport
+                .with_inner_size([1660., 980.])
+                .with_clamp_size_to_monitor_size(false);
+        }
     }
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
@@ -522,6 +539,9 @@ pub fn run() -> eframe::Result {
         },
         Box::new(move |cc| {
             let mut app = App::new(cc, open, screenshot);
+            if wide_capture {
+                app.usability.widths = [shell::NAVIGATION_WIDTH, 672.];
+            }
             if let Some(chapter) = initial_chapter.filter(|id| app.project.stories.contains_key(id))
             {
                 app.current = chapter;
@@ -536,10 +556,15 @@ pub fn run() -> eframe::Result {
                 }
             }
             if app.screenshot.is_some() {
+                if let Some(theme) = screenshot_theme {
+                    app.theme = theme;
+                    shell::apply_theme(&cc.egui_ctx, theme);
+                }
                 if let Some(path) = screenshot_video {
                     app.movie.load(&cc.egui_ctx, path);
                 }
                 match screenshot_panel.as_deref() {
+                    Some("settings") => app.settings_open = true,
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("game") => app.open_tool_page(ToolPage::Game),
@@ -691,7 +716,7 @@ impl App {
         let prefs = lom_core::load_json(user_root().join("rust/preferences.json"))
             .or_else(|_| lom_core::load_json(user_root().join("settings.json")))
             .unwrap_or(json!({}));
-        let theme = shell::Theme::from_id(prefs["ui_theme"].as_str().unwrap_or("classic"));
+        let theme = shell::Theme::from_id(prefs["ui_theme"].as_str().unwrap_or("mist"));
         preview.resolution = preview::resolution::from_preferences(&prefs);
         preview.read_size = preview::resolution::read_size(&prefs);
         shell::apply_theme(ctx, theme);
@@ -720,6 +745,12 @@ impl App {
             &prefs,
             (!cfg!(test)).then(|| user_root().join("rust/preferences.json")),
         );
+        let mut usability = usability::Preferences::load(&prefs);
+        if theme.is_studio() && prefs["workspace_widths"].is_null() {
+            if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
+                usability.widths[1] = (rect.width() * 0.405).clamp(shell::PREVIEW_WIDTH, 900.);
+            }
+        }
         let mut app = Self {
             project: p,
             catalog,
@@ -779,7 +810,7 @@ impl App {
             diagnostics: vec![],
             preflight_tracked: false,
             problems_open: false,
-            usability: usability::Preferences::load(&prefs),
+            usability,
             error_issues: vec![],
             needs_compile: true,
             live_compile: None,
@@ -1004,6 +1035,15 @@ impl eframe::App for App {
             .frame(surface(ctx, false))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    if shell::studio::active(ctx) {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
+                        let c = if self.dirty() {
+                            Color32::from_rgb(191, 128, 44)
+                        } else {
+                            shell::accent_for(ctx)
+                        };
+                        ui.painter().circle_filled(r.center(), 4., c);
+                    }
                     self.save_indicator(ui);
                     self.review_button(ui);
                     if !self.status.is_empty() {

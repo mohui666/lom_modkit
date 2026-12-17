@@ -25,6 +25,9 @@ pub(super) fn configure_shortcuts(ctx: &egui::Context, prefs: &Value, path: Opti
     ctx.data_mut(|data| data.insert_temp(egui::Id::new(SHORTCUTS_ID), UserShortcuts { ids, path }));
 }
 
+pub(super) fn has_shortcuts(ctx: &egui::Context) -> bool {
+    !user_shortcuts(ctx).ids.is_empty()
+}
 fn user_shortcuts(ctx: &egui::Context) -> UserShortcuts {
     ctx.data(|data| data.get_temp(egui::Id::new(SHORTCUTS_ID)))
         .unwrap_or_default()

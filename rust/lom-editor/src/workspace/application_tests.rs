@@ -27,7 +27,7 @@ fn theme_settings_persist_the_choice_and_preserve_other_preferences() {
         assert_eq!(app.theme, theme);
         assert_eq!(prefs["ui_locale"], "chs");
         assert_eq!(prefs["auto_save_seconds"], 60);
-        assert_eq!(ctx.style().visuals.dark_mode, theme == shell::Theme::Dark);
+        assert_eq!(ctx.style().visuals.dark_mode, theme.is_dark());
     }
 }
 

@@ -1030,7 +1030,7 @@ mod tests {
             .is_reversed());
     }
     #[test]
-    fn released_150_exact_date_package_edits_to_original_entry_range_and_rejects_lua_swap() {
+    fn smoke_released_150_date_edit_roundtrip_rejects_lua_swap() {
         use lom_core::{package, project::Project};
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../lom-core/tests/fixtures/released-1.5.0-scenario-dates.lommod");
