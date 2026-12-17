@@ -2983,7 +2983,7 @@ impl Preview {
                 outer,
                 8.0,
                 if crate::shell::studio::active(ui.ctx()) {
-                    Color32::from_rgb(29, 48, 50)
+                    crate::shell::studio::INK
                 } else {
                     Color32::from_black_alpha(4)
                 },

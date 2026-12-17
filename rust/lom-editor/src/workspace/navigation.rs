@@ -209,22 +209,8 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     if modern {
-                        studio::brand(ui);
                         ui.spacing_mut().item_spacing.x = 5.;
-                        let v = ui.visuals_mut();
-                        v.override_text_color = Some(studio::CLOUD);
-                        v.weak_text_color = Some(egui::Color32::from_rgb(173, 197, 191));
-                        for (w, alpha) in [
-                            (&mut v.widgets.inactive, 0),
-                            (&mut v.widgets.hovered, 29),
-                            (&mut v.widgets.open, 44),
-                            (&mut v.widgets.active, 57),
-                        ] {
-                            w.weak_bg_fill = Color32::from_white_alpha(alpha);
-                            w.bg_fill = w.weak_bg_fill;
-                            w.bg_stroke = egui::Stroke::NONE;
-                            w.fg_stroke.color = studio::CLOUD;
-                        }
+                        studio::menu_style(ui);
                     }
                     #[cfg(not(target_os = "macos"))]
                     if ui
@@ -544,9 +530,7 @@ impl App {
                                 cfg!(windows),
                                 if modern {
                                     let label = crate::i18n::key("usability.testing.story");
-                                    egui::Button::new(RichText::new(label).color(studio::INK))
-                                        .fill(Color32::from_rgb(237, 205, 152))
-                                        .min_size(egui::vec2(108., 32.))
+                                    studio::primary_button(ctx, label)
                                 } else {
                                     egui::Button::new(crate::i18n::key("usability.testing.story"))
                                 },
@@ -559,7 +543,11 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(crate::i18n::key("usability.export.title"))
-                                    .fill(if modern { studio::JADE } else { ui.visuals().selection.bg_fill }),
+                                    .fill(if modern {
+                                        ui.visuals().text_color().gamma_multiply(0.12)
+                                    } else {
+                                        ui.visuals().selection.bg_fill
+                                    }),
                             )
                             .clicked()
                         {

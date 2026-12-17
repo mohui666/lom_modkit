@@ -857,9 +857,6 @@ impl Catalog {
         let mut font_conversion = false;
         let mut font_uniform = false;
         let mut translated_row = None;
-        if crate::shell::studio::active(ui.ctx()) {
-            crate::shell::studio::bamboo(ui);
-        }
         ui.horizontal_wrapped(|ui| {
             if crate::shell::studio::active(ui.ctx()) {
                 crate::shell::studio::badge(ui, &kind);
@@ -1811,11 +1808,12 @@ impl Catalog {
             == Some(key);
         let field_response = ui.push_id(key, |ui| {
             let width = ui.available_width();
-            let stacked = width < if crate::shell::studio::active(ui.ctx()){414.}else{560.};
+            let theme = crate::shell::studio::theme(ui.ctx());
+            let stacked = width < if theme.is_studio() { 414. } else { 560. };
             let label_width = if stacked {
                 width
             } else {
-                (width * 0.32).clamp(160.0, 220.0)
+                (width * 0.32).clamp(if theme.compact() { 176.0 } else { 160.0 }, 220.0)
             };
             let value_width = if stacked {
                 width

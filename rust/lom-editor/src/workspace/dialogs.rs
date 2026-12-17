@@ -225,16 +225,12 @@ impl App {
                     ui.separator();
                     ui.add_space(8.0);
                     egui::ScrollArea::vertical()
-                        .max_height((ctx.content_rect().height() - 180.0).max(80.0))
+                        .max_height((ctx.content_rect().height() - 244.0).max(80.0))
                         .show(ui, |ui| {
                     match self.settings_page {
                         0 => {
                             ui.strong(tr("界面主题"));
-                            ui.horizontal_wrapped(|ui| {
-                                for choice in shell::Theme::ALL {
-                                    ui.selectable_value(&mut theme, choice, tr(choice.label()));
-                                }
-                            });
+                            shell::Theme::picker(ui, &mut theme);
                             ui.add_space(12.0);
                             ui.strong(tr("界面语言"));
                             for (locale, name) in crate::i18n::LOCALES.into_iter().zip(crate::i18n::NAMES) {

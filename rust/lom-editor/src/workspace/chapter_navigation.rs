@@ -703,7 +703,7 @@ impl App {
                     &chapter_view.rows,
                 );
                 let rows = extra.as_deref().unwrap_or(&chapter_view.rows);
-                let row_height = if modern { 49.0 } else { 44.0 };
+                let row_height = if modern && !self.theme.compact() { 49.0 } else { 44.0 };
                 let mut scroll = egui::ScrollArea::vertical()
                     .id_salt("steps")
                     .auto_shrink([false, false]);
@@ -906,7 +906,7 @@ impl App {
                                     font_id: egui::FontId::proportional(12.0),
                                     color: if selected {
                                         if modern {
-                                            Color32::from_rgb(204, 235, 224)
+                                            Color32::from_rgb(232, 237, 248)
                                         } else {
                                             ui.visuals().selection.stroke.color
                                         }

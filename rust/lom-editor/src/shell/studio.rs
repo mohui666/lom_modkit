@@ -1,197 +1,87 @@
-//! Qinglan chrome. All motion is input driven and stops when settled.
+//! Shared controls for the editor themes. All motion is input driven and stops when settled.
+use super::Theme;
 use eframe::egui::{self, *};
 
 const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
-pub const JADE: Color32 = rgb(24, 111, 98);
-pub const INK: Color32 = rgb(23, 52, 57);
-pub const CLOUD: Color32 = rgb(231, 241, 233);
-const GOLD: Color32 = rgb(241, 205, 145);
+pub const INDIGO: Color32 = rgb(69, 83, 111);
+const CINNABAR: Color32 = rgb(161, 66, 45);
+pub const INK: Color32 = rgb(33, 40, 58);
+pub fn theme(ctx: &Context) -> Theme {
+    ctx.data(|data| {
+        data.get_temp::<Theme>(Id::new("editor-theme"))
+            .unwrap_or_default()
+    })
+}
 
 pub fn active(ctx: &Context) -> bool {
-    ctx.data(|data| {
-        data.get_temp::<bool>(Id::new("qinglan-active"))
-            .unwrap_or(false)
-    })
+    theme(ctx).is_studio()
 }
 pub fn combined(ctx: &Context) -> bool {
     active(ctx) && ctx.content_rect().width() >= 1100.
 }
+
+pub fn header_color(theme: Theme) -> Color32 {
+    match theme {
+        Theme::Sky => rgb(22, 108, 200),
+        Theme::Graphite => rgb(26, 28, 34),
+        Theme::Dusk => rgb(255, 253, 255),
+        _ => INK,
+    }
+}
+
 pub fn header_frame(ctx: &Context) -> Frame {
-    if !active(ctx) {
+    let theme = theme(ctx);
+    if !theme.is_studio() {
         return super::surface_for(ctx, false);
     }
+    let padding = if theme.compact() { 5 } else { 9 };
     Frame::NONE
-        .fill(INK)
-        .inner_margin(Margin::symmetric(16, 11))
+        .fill(header_color(theme))
+        .inner_margin(Margin::symmetric(12, padding))
 }
-fn landscape(ui: &Ui, rect: Rect) {
-    let paint = ui.painter().with_clip_rect(rect);
-    let width = rect.width();
-    let moon = rect.center() + vec2(25., -5.);
-    let mut mesh = Mesh::default();
-    // Soft reflected light behind layers of cut ink wash.
-    for i in 0..=80 {
-        let x = i as f32 / 80.;
-        let t = (1. - (x - 0.54).abs() * 2.25).max(0.);
-        mesh.colored_vertex(
-            pos2(rect.left() + width * x, rect.top()),
-            INK.lerp_to_gamma(rgb(61, 102, 102), t),
-        );
-        mesh.colored_vertex(
-            pos2(rect.left() + width * x, rect.bottom()),
-            INK.lerp_to_gamma(rgb(149, 181, 157), t),
-        );
-        if i > 0 {
-            let a = i * 2;
-            mesh.add_triangle(a - 2, a - 1, a);
-            mesh.add_triangle(a - 1, a, a + 1);
-        }
-    }
-    paint.add(Shape::mesh(mesh));
-    for r in [34., 26., 20.] {
-        paint.circle_filled(moon, r, Color32::from_rgba_unmultiplied(255, 220, 144, 12));
-    }
-    paint.circle_filled(moon, 13.5, rgb(249, 221, 166));
-    for layer in 0..4 {
-        let mut hills = Mesh::default();
-        let mut outline = Vec::new();
-        let n = (width / 2.).ceil() as u32;
-        for i in 0..=n {
-            let x = width * i as f32 / n as f32;
-            let px = x + layer as f32 * 75.;
-            let wave = (px * 0.049).sin() * 4.8
-                + (px * 0.094).cos() * 2.2
-                + (px * 0.27).sin() * 1.2
-                + (px * 0.82).sin() * 0.54;
-            let side = ((x - width * 0.55).abs() / 110.).min(1.);
-            let depth = (width * 0.5 - (x - width * 0.5).abs()).min(70.) / 70.;
-            let y = rect.top() + rect.height() * (0.60 + 0.118 * layer as f32)
-                - side * (14. + (px * 0.034).sin() * 8.)
-                + wave;
-            let pt = pos2(rect.left() + x, y);
-            outline.push(pt);
-            let color = [
-                rgb(102, 144, 134),
-                rgb(66, 114, 109),
-                rgb(40, 81, 82),
-                rgb(18, 47, 52),
-            ][layer];
-            hills.colored_vertex(pt, INK.lerp_to_gamma(color, depth));
-            hills.colored_vertex(
-                pos2(pt.x, rect.bottom() + 1.),
-                INK.lerp_to_gamma(color, depth * 0.62),
-            );
-            if i > 0 {
-                let a = i * 2;
-                hills.add_triangle(a - 2, a - 1, a);
-                hills.add_triangle(a - 1, a, a + 1);
-            }
-        }
-        paint.add(Shape::mesh(hills));
-        if layer == 2 {
-            paint.add(Shape::line(
-                outline,
-                Stroke::new(0.7_f32, Color32::from_rgba_unmultiplied(204, 184, 126, 115)),
-            ));
-        }
-    }
-    let hover = ui.rect_contains_pointer(rect);
-    let fly = ui
-        .ctx()
-        .animate_bool_with_time(ui.id().with("flock"), hover, 0.65);
-    for (dx, dy, s) in [
-        (-52., -3., 1.),
-        (-63., -9., 0.58),
-        (-78., -5., 0.75),
-        (-36., -10., 0.6),
-    ] {
-        let p = moon + vec2(dx + fly * 10. * s, dy - fly * 4.);
-        let wing = 3.3 + 1.5 * (fly * std::f32::consts::TAU).sin();
-        paint.add(Shape::line(
-            vec![
-                p + vec2(-6., -wing) * s,
-                p + vec2(-2., -2.) * s,
-                p,
-                p + vec2(2., -wing) * s,
-                p + vec2(5., -wing - 0.6) * s,
-            ],
-            Stroke::new(1.1_f32, INK),
-        ));
-    }
-    for (x, y, w) in [
-        (1., -5., 22.),
-        (10., -2., 35.),
-        (-22., 7., 24.),
-        (-40., 9., 29.),
-    ] {
-        paint.line_segment(
-            [moon + vec2(x, y), moon + vec2(x + w, y)],
-            Stroke::new(0.8_f32, GOLD.gamma_multiply(0.72)),
-        );
-    }
-}
-pub fn brand(ui: &mut Ui) {
-    let area = ui.max_rect();
-    let width = area.width();
-    if width > 1140. && matches!(crate::i18n::locale(), "chs" | "cht") {
-        let rect = Rect::from_min_max(
-            pos2(area.left() + 536., area.top() - 11.),
-            pos2(area.right() - 502., area.top() + 45.),
-        );
-        if rect.width() > 100. {
-            landscape(ui, rect);
-        }
-    }
-    if width < 1024. {
-        return;
-    }
-    let (rect, _) = ui.allocate_exact_size(vec2(195., 34.), Sense::hover());
-    let p = ui.painter();
-    let mark = Rect::from_min_size(rect.min, Vec2::splat(34.));
-    p.rect_filled(mark, 7, rgb(192, 73, 50));
-    p.rect_stroke(
-        mark.shrink(3.),
-        5,
-        Stroke::new(1.0_f32, rgb(251, 189, 141)),
-        StrokeKind::Inside,
-    );
-    let font = if ui
-        .ctx()
-        .data(|d| d.get_temp::<bool>(Id::new("preview-kai")).unwrap_or(false))
-    {
-        FontFamily::Name("preview-kai".into())
+
+pub fn menu_style(ui: &mut Ui) {
+    let theme = theme(ui.ctx());
+    let light = theme == Theme::Dusk;
+    let text = if light {
+        ui.visuals().text_color()
     } else {
-        FontFamily::Proportional
+        rgb(246, 248, 253)
     };
-    p.text(
-        mark.center(),
-        Align2::CENTER_CENTER,
-        "侠",
-        FontId::new(24., font.clone()),
-        Color32::WHITE,
-    );
-    p.text(
-        rect.left_center() + vec2(45., 0.),
-        Align2::LEFT_CENTER,
-        "活侠传",
-        FontId::new(24., font),
-        rgb(255, 247, 222),
-    );
-    p.vline(
-        rect.left() + 126.,
-        rect.top() + 9.0..=rect.bottom() - 9.,
-        Stroke::new(1.0_f32, GOLD.gamma_multiply(0.52)),
-    );
-    p.text(
-        rect.left_center() + vec2(137., 0.),
-        Align2::LEFT_CENTER,
-        "MODKIT",
-        FontId::proportional(13.),
-        GOLD,
-    );
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(text);
+    v.weak_text_color = Some(text.gamma_multiply(0.8));
+    for (w, alpha) in [
+        (&mut v.widgets.inactive, 0),
+        (&mut v.widgets.hovered, 28),
+        (&mut v.widgets.open, 42),
+        (&mut v.widgets.active, 54),
+    ] {
+        w.weak_bg_fill = if light {
+            Color32::from_black_alpha(alpha / 2)
+        } else {
+            Color32::from_white_alpha(alpha)
+        };
+        w.bg_fill = w.weak_bg_fill;
+        w.bg_stroke = egui::Stroke::NONE;
+        w.fg_stroke.color = text;
+    }
 }
+
+pub fn primary_button(ctx: &Context, label: String) -> Button<'static> {
+    let (bg, fg) = match theme(ctx) {
+        Theme::Sky => (Color32::WHITE, rgb(16, 85, 165)),
+        Theme::Graphite => (rgb(49, 102, 181), Color32::WHITE),
+        Theme::Dusk => (super::accent_for(ctx), Color32::WHITE),
+        _ => (rgb(239, 209, 162), INK),
+    };
+    Button::new(RichText::new(label).color(fg))
+        .fill(bg)
+        .min_size(vec2(108., if theme(ctx).compact() { 26. } else { 32. }))
+}
+
 pub fn icon(p: &Painter, center: Pos2, kind: &str, c: Color32) {
     let s = Stroke::new(1.45_f32, c);
     let pt = |x, y| center + vec2(x, y);
@@ -338,11 +228,25 @@ pub fn icon(p: &Painter, center: Pos2, kind: &str, c: Color32) {
     }
 }
 pub fn tab(ui: &mut Ui, label: String, kind: &str, selected: bool, wide: bool) -> Response {
-    let color = if selected { JADE } else { rgb(81, 101, 100) };
+    let theme = theme(ui.ctx());
+    let accent = if theme == Theme::Mist {
+        CINNABAR
+    } else {
+        ui.visuals().hyperlink_color
+    };
+    let color = if selected {
+        accent
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let compact = theme.compact();
     let font = FontId::proportional(14.);
     let text = ui.painter().layout_no_wrap(label.clone(), font, color);
     let (r, response) = ui.allocate_exact_size(
-        vec2(text.size().x + if wide { 51. } else { 26. }, 32.),
+        vec2(
+            text.size().x + if wide { 51. } else { 26. },
+            if compact { 28. } else { 32. },
+        ),
         Sense::click(),
     );
     response.widget_info(|| {
@@ -358,8 +262,11 @@ pub fn tab(ui: &mut Ui, label: String, kind: &str, selected: bool, wide: bool) -
         response.hovered() || selected,
         0.16,
     );
-    ui.painter()
-        .rect_filled(r, 7, JADE.gamma_multiply(k * 0.08));
+    ui.painter().rect_filled(
+        r,
+        if compact { 2 } else { 7 },
+        accent.gamma_multiply(k * if compact { 0.13 } else { 0.08 }),
+    );
     if wide {
         icon(ui.painter(), r.left_center() + vec2(18., 0.), kind, color);
     }
@@ -376,16 +283,20 @@ pub fn tab(ui: &mut Ui, label: String, kind: &str, selected: bool, wide: bool) -
                 vec2(t * (r.width() - 18.), 2.5),
             ),
             2,
-            JADE,
+            accent,
         );
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 pub fn badge(ui: &mut Ui, kind: &str) {
-    let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
-    ui.painter().rect_filled(r, 8, rgb(220, 239, 230));
-    icon(ui.painter(), r.center(), kind, JADE);
+    let compact = theme(ui.ctx()).compact();
+    let (r, _) =
+        ui.allocate_exact_size(Vec2::splat(if compact { 20. } else { 28. }), Sense::hover());
+    if !compact {
+        ui.painter().rect_filled(r, 7, ui.visuals().faint_bg_color);
+    }
+    icon(ui.painter(), r.center(), kind, ui.visuals().hyperlink_color);
 }
 pub fn step(
     ui: &mut Ui,
@@ -406,28 +317,42 @@ pub fn step(
     let hover =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.14);
-    let c = match kind {
-        "scene" | "background" | "cg" => rgb(55, 113, 155),
-        "choice" | "branch" => rgb(173, 104, 38),
-        "say" | "message" => JADE,
-        "show" | "hide" | "move" => rgb(134, 86, 120),
-        _ => rgb(89, 128, 129),
+    let theme = theme(ui.ctx());
+    let v = ui.visuals();
+    let compact = theme.compact();
+    let accent = v.hyperlink_color;
+    let color = match kind {
+        "scene" | "background" | "cg" => rgb(80, 145, 191),
+        "choice" | "branch" => rgb(200, 139, 75),
+        "say" | "message" => accent,
+        "show" | "hide" | "move" => rgb(163, 110, 150),
+        _ => v.weak_text_color(),
+    };
+    let (selected_fill, marker) = match theme {
+        Theme::Graphite => (v.selection.bg_fill, accent),
+        Theme::Mist => (rgb(49, 60, 83), rgb(239, 209, 162)),
+        _ => (accent, Color32::from_white_alpha(200)),
+    };
+    let base = if compact {
+        v.window_fill
+    } else {
+        v.faint_bg_color
     };
     let fill = if selected {
-        JADE.lerp_to_gamma(rgb(22, 91, 82), k)
+        selected_fill
     } else {
-        rgb(247, 249, 246).lerp_to_gamma(rgb(227, 242, 234), hover)
+        base.lerp_to_gamma(v.widgets.hovered.bg_fill, hover)
     };
-    p.rect_filled(r, 8, fill);
+    p.rect_filled(r, if compact { 2 } else { 8 }, fill);
     p.rect_filled(
         Rect::from_center_size(r.left_center() + vec2(2., 0.), vec2(3., 16. + k * 14.)),
         2,
-        if selected { GOLD } else { c },
+        if selected { marker } else { color },
     );
     p.with_clip_rect(ui.clip_rect().intersect(r)).galley(
         r.left_center() + vec2(10. + k * 3., -label.size().y / 2.),
         label,
-        INK,
+        v.text_color(),
     );
     response
 }
@@ -448,9 +373,13 @@ pub fn progress(ui: &mut Ui, index: usize, total: usize) -> Option<usize> {
         fraction,
         if response.dragged() { 0.0 } else { 0.22 },
     );
+    let accent = ui.visuals().hyperlink_color;
     let thumb = a.lerp(b, t);
-    p.line_segment([a, b], Stroke::new(3.0_f32, rgb(218, 230, 223)));
-    p.line_segment([a, thumb], Stroke::new(3.0_f32, JADE));
+    p.line_segment(
+        [a, b],
+        Stroke::new(3.0_f32, ui.visuals().window_stroke.color),
+    );
+    p.line_segment([a, thumb], Stroke::new(3.0_f32, accent));
     if (2..=42).contains(&total) {
         for i in 0..total {
             let pt = a.lerp(b, i as f32 / (total - 1) as f32);
@@ -458,14 +387,14 @@ pub fn progress(ui: &mut Ui, index: usize, total: usize) -> Option<usize> {
                 pt,
                 2.4,
                 if pt.x < thumb.x {
-                    JADE
+                    accent
                 } else {
-                    rgb(174, 199, 187)
+                    ui.visuals().weak_text_color().gamma_multiply(0.58)
                 },
             );
         }
     }
-    p.circle_filled(thumb, 6., JADE);
+    p.circle_filled(thumb, 6., accent);
     p.circle_filled(thumb, 2.5, Color32::WHITE);
     if last > 0 {
         response.on_hover_cursor(CursorIcon::PointingHand);
@@ -474,112 +403,56 @@ pub fn progress(ui: &mut Ui, index: usize, total: usize) -> Option<usize> {
 }
 pub fn play_button(ctx: &Context, label: String) -> Button<'static> {
     if active(ctx) {
+        let fill = if theme(ctx) == Theme::Graphite {
+            rgb(49, 102, 181)
+        } else {
+            super::accent_for(ctx)
+        };
         Button::new(RichText::new(label).color(Color32::WHITE))
-            .fill(JADE)
+            .fill(fill)
             .min_size(vec2(62., 30.))
     } else {
         Button::new(label)
     }
 }
 
-/// Tapered brush strokes in the inspector's spare header space.
-pub fn bamboo(ui: &Ui) {
-    if ui.available_width() < 405. {
-        return;
-    }
-    let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 34.));
-    let p = ui
-        .painter()
-        .with_clip_rect(area.expand(6.).intersect(ui.clip_rect()));
-    let end = area.right_top() + vec2(5., -5.);
-    let tint = |a| Color32::from_rgba_unmultiplied(31, 107, 85, a);
-    for (i, (x, y)) in [
-        (0., 0.),
-        (-14., 7.),
-        (-27., 11.),
-        (-51., 13.),
-        (-70., 22.),
-        (-99., 25.),
-        (-116., 31.),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let start = end + vec2(x, y);
-        let v = if i % 2 == 0 {
-            vec2(-21., 13.)
-        } else {
-            vec2(-23., -2.)
-        };
-        p.line_segment([start, start + v], Stroke::new(1.0_f32, tint(64)));
-    }
-    p.add(Shape::line(
-        vec![
-            end,
-            end + vec2(-47., 13.),
-            end + vec2(-75., 23.),
-            end + vec2(-104., 26.),
-            end + vec2(-126., 36.),
-        ],
-        Stroke::new(1.4_f32, tint(73)),
-    ));
-    for (x, y, dx, dy, w) in [
-        (-1., 2., -9., 31., 4.),
-        (-12., 5., -19., 24., 3.),
-        (-24., 9., -26., -12., 3.),
-        (-27., 10., -20., -1., 2.),
-        (-39., 12., -26., -8., 3.),
-        (-38., 13., -10., 24., 3.),
-        (-36., 13., -2., 29., 3.5),
-        (-53., 16., -23., 12., 3.),
-        (-52., 15., -10., 28., 4.),
-        (-68., 22., -26., -10., 3.),
-        (-72., 22., -27., 0., 2.),
-        (-94., 25., -21., -9., 2.),
-        (-97., 25., -28., -2., 2.),
-        (-100., 25., -12., 21., 3.),
-        (-111., 30., -26., 10., 2.),
-    ] {
-        let a = end + vec2(x, y);
-        let v = vec2(dx, dy);
-        let n = v.normalized().rot90() * w;
-        p.add(Shape::convex_polygon(
-            vec![
-                a,
-                a + v * 0.38 + n,
-                a + v * 0.7 + n * 0.8,
-                a + v,
-                a + v * 0.47 - n * 0.55,
-            ],
-            tint(68),
-            Stroke::NONE,
-        ));
-    }
-}
-
 pub fn palette_row(ui: &mut Ui, kind: &str, label: String) -> Response {
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 31.), Sense::click());
+    let compact = theme(ui.ctx()).compact();
+    let (r, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if compact { 26. } else { 31. }),
+        Sense::click(),
+    );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), &label));
     if ui.is_rect_visible(r) {
         let p = ui.painter();
+        let v = ui.visuals();
+        let plain = if compact {
+            v.window_fill
+        } else {
+            v.faint_bg_color
+        };
         let t = ui
             .ctx()
             .animate_bool_with_time(response.id.with(kind), response.hovered(), 0.16);
-        p.rect_filled(
-            r,
-            6,
-            rgb(243, 247, 245).lerp_to_gamma(rgb(212, 235, 225), t),
-        );
+        p.rect_filled(r, 6, plain.lerp_to_gamma(v.widgets.hovered.bg_fill, t));
         let x = 9. + t * 3.;
-        icon(p, r.left_center() + vec2(x + 6., 0.), kind, JADE);
-        let mut job =
-            egui::text::LayoutJob::simple_singleline(label, FontId::proportional(13.), INK);
+        icon(
+            p,
+            r.left_center() + vec2(x + 6., 0.),
+            kind,
+            v.hyperlink_color,
+        );
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            label,
+            FontId::proportional(13.),
+            v.text_color(),
+        );
         job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - x - 25.).max(10.));
         let text = ui.fonts_mut(|fonts| fonts.layout_job(job));
         p.with_clip_rect(r.intersect(ui.clip_rect())).galley(
             r.left_center() + vec2(x + 21., -text.size().y / 2.),
             text.clone(),
-            INK,
+            v.text_color(),
         );
         if t > 0. && text.size().x + 56. < r.width() {
             p.text(
@@ -587,7 +460,7 @@ pub fn palette_row(ui: &mut Ui, kind: &str, label: String) -> Response {
                 Align2::CENTER_CENTER,
                 "+",
                 FontId::proportional(18.),
-                JADE.gamma_multiply(t),
+                v.hyperlink_color.gamma_multiply(t),
             );
         }
     }
@@ -601,6 +474,7 @@ mod tests {
     #[test]
     fn timeline_animates_then_settles_and_seeks_without_overflow() {
         let ctx = Context::default();
+        super::super::apply_theme(&ctx, Theme::Mist);
         let frame = |time, index, total, events| {
             let mut clicked = None;
             let out = ctx.run(
@@ -620,7 +494,7 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|shape| match &shape.shape {
-                    Shape::Circle(c) if c.fill == JADE && c.radius == 6. => Some(c.center),
+                    Shape::Circle(c) if c.fill == INDIGO && c.radius == 6. => Some(c.center),
                     _ => None,
                 })
                 .unwrap();

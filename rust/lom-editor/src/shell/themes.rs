@@ -5,14 +5,20 @@ pub enum Theme {
     #[default]
     Classic,
     Mist,
+    Sky,
+    Graphite,
+    Dusk,
     Light,
     Dark,
     WarmPaper,
     Bamboo,
 }
 impl Theme {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
+        Self::Sky,
+        Self::Graphite,
         Self::Mist,
+        Self::Dusk,
         Self::Classic,
         Self::Light,
         Self::Dark,
@@ -24,6 +30,9 @@ impl Theme {
         match self {
             Self::Classic => "classic",
             Self::Mist => "mist",
+            Self::Sky => "sky",
+            Self::Graphite => "graphite",
+            Self::Dusk => "dusk",
             Self::Light => "light",
             Self::Dark => "dark",
             Self::WarmPaper => "warm-paper",
@@ -35,10 +44,79 @@ impl Theme {
         match self {
             Self::Classic => "经典",
             Self::Mist => "青岚",
+            Self::Sky => "晴空",
+            Self::Graphite => "石墨",
+            Self::Dusk => "暮霞",
             Self::Light => "浅色",
             Self::Dark => "深色",
             Self::WarmPaper => "暖纸色",
             Self::Bamboo => "竹青色",
+        }
+    }
+
+    pub fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::Graphite)
+    }
+
+    pub fn is_studio(self) -> bool {
+        matches!(self, Self::Mist | Self::Sky | Self::Graphite | Self::Dusk)
+    }
+
+    pub fn compact(self) -> bool {
+        matches!(self, Self::Graphite | Self::Dusk)
+    }
+
+    pub fn picker(ui: &mut egui::Ui, current: &mut Self) {
+        let gap = ui.spacing().item_spacing.x;
+        let columns = if ui.available_width() >= 410. { 3 } else { 2 };
+        let width = (ui.available_width() + gap) / columns as f32 - gap;
+        for row in Self::ALL.chunks(columns) {
+            ui.horizontal(|ui| {
+                for &choice in row {
+                    let selected = *current == choice;
+                    let colors = choice.palette();
+                    let label = crate::i18n::tr(choice.label());
+                    let response =
+                        ui.add_sized([width, 34.], egui::Button::selectable(selected, label));
+                    let p = ui.painter();
+                    let center = response.rect.left_center() + egui::vec2(16., 0.);
+                    let swatch = egui::Rect::from_center_size(center, egui::vec2(16., 16.));
+                    p.rect_filled(swatch, 3, colors.surface);
+                    p.rect_filled(
+                        egui::Rect::from_min_size(swatch.min, egui::vec2(16., 6.)),
+                        2,
+                        if choice.is_studio() {
+                            super::studio::header_color(choice)
+                        } else {
+                            colors.canvas
+                        },
+                    );
+                    p.line_segment(
+                        [center + egui::vec2(-5., 3.), center + egui::vec2(5., 3.)],
+                        egui::Stroke::new(2.0_f32, colors.accent),
+                    );
+                    p.rect_stroke(
+                        swatch,
+                        3,
+                        egui::Stroke::new(
+                            1.0_f32,
+                            ui.visuals().weak_text_color().gamma_multiply(0.45),
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                    if selected {
+                        p.rect_stroke(
+                            response.rect,
+                            5,
+                            egui::Stroke::new(1.5_f32, ui.visuals().hyperlink_color),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if response.clicked() {
+                        *current = choice;
+                    }
+                }
+            });
         }
     }
 
@@ -61,22 +139,76 @@ impl Theme {
         let rgb = Color32::from_rgb;
         match self {
             Self::Mist => Palette {
-                canvas: rgb(229, 236, 233),
-                surface: rgb(254, 254, 251),
-                text: rgb(31, 53, 53),
-                muted: rgb(91, 111, 110),
-                input: rgb(246, 249, 247),
-                faint: rgb(241, 246, 243),
-                button: rgb(246, 249, 247),
-                hover: rgb(227, 243, 236),
-                active: rgb(206, 233, 223),
-                border: rgb(211, 224, 218),
-                hover_border: rgb(117, 172, 157),
-                accent: super::studio::JADE,
-                selection: rgb(219, 240, 231),
-                selection_text: rgb(18, 90, 79),
+                canvas: rgb(237, 235, 230),
+                surface: rgb(255, 254, 251),
+                text: rgb(44, 45, 52),
+                muted: rgb(103, 101, 101),
+                input: rgb(250, 249, 246),
+                faint: rgb(246, 244, 239),
+                button: rgb(250, 249, 246),
+                hover: rgb(241, 236, 228),
+                active: rgb(228, 221, 209),
+                border: rgb(224, 220, 212),
+                hover_border: rgb(167, 146, 119),
+                accent: super::studio::INDIGO,
+                selection: rgb(230, 233, 241),
+                selection_text: rgb(46, 58, 81),
                 warning: rgb(143, 86, 33),
                 error: rgb(178, 57, 45),
+            },
+            Self::Sky => Palette {
+                canvas: rgb(228, 240, 252),
+                surface: rgb(255, 255, 255),
+                text: rgb(35, 53, 77),
+                muted: rgb(83, 107, 136),
+                input: rgb(248, 251, 255),
+                faint: rgb(242, 248, 255),
+                button: rgb(246, 250, 255),
+                hover: rgb(224, 240, 255),
+                active: rgb(205, 229, 255),
+                border: rgb(208, 226, 244),
+                hover_border: rgb(93, 164, 244),
+                accent: rgb(26, 104, 193),
+                selection: rgb(216, 236, 255),
+                selection_text: rgb(22, 79, 155),
+                warning: rgb(146, 85, 14),
+                error: rgb(182, 41, 64),
+            },
+            Self::Graphite => Palette {
+                canvas: rgb(19, 21, 26),
+                surface: rgb(33, 36, 44),
+                text: rgb(225, 228, 237),
+                muted: rgb(166, 173, 192),
+                input: rgb(25, 28, 35),
+                faint: rgb(39, 43, 53),
+                button: rgb(44, 49, 60),
+                hover: rgb(53, 63, 82),
+                active: rgb(53, 76, 110),
+                border: rgb(60, 65, 78),
+                hover_border: rgb(97, 131, 183),
+                accent: rgb(138, 187, 255),
+                selection: rgb(48, 73, 109),
+                selection_text: rgb(233, 242, 255),
+                warning: rgb(245, 191, 115),
+                error: rgb(255, 141, 144),
+            },
+            Self::Dusk => Palette {
+                canvas: rgb(220, 216, 229),
+                surface: rgb(255, 253, 255),
+                text: rgb(57, 48, 72),
+                muted: rgb(111, 95, 123),
+                input: rgb(251, 248, 253),
+                faint: rgb(247, 243, 251),
+                button: rgb(249, 246, 252),
+                hover: rgb(244, 230, 247),
+                active: rgb(235, 218, 242),
+                border: rgb(230, 219, 236),
+                hover_border: rgb(183, 139, 193),
+                accent: rgb(122, 77, 152),
+                selection: rgb(238, 224, 248),
+                selection_text: rgb(99, 54, 131),
+                warning: rgb(146, 83, 40),
+                error: rgb(176, 46, 80),
             },
             Self::Classic | Self::Light => Palette {
                 canvas: rgb(238, 242, 246),
@@ -212,7 +344,7 @@ fn themed_visuals(theme: Theme) -> egui::Visuals {
         return classic_visuals();
     }
     let palette = theme.palette();
-    let mut visuals = if theme == Theme::Dark {
+    let mut visuals = if theme.is_dark() {
         egui::Visuals::dark()
     } else {
         egui::Visuals::light()
@@ -262,7 +394,7 @@ fn themed_visuals(theme: Theme) -> egui::Visuals {
         offset: [0, 8],
         blur: 24,
         spread: 0,
-        color: Color32::from_black_alpha(if theme == Theme::Dark { 90 } else { 36 }),
+        color: Color32::from_black_alpha(if theme.is_dark() { 90 } else { 36 }),
     };
     visuals
 }
@@ -270,13 +402,13 @@ fn themed_visuals(theme: Theme) -> egui::Visuals {
 /// Switch colors without reloading the installed fonts. Each context owns its
 /// visuals; another editor or a parallel test retains its own selected theme.
 pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
-    let egui_theme = if theme == Theme::Dark {
+    let egui_theme = if theme.is_dark() {
         egui::Theme::Dark
     } else {
         egui::Theme::Light
     };
     ctx.set_theme(egui_theme);
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new("qinglan-active"), theme == Theme::Mist));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("editor-theme"), theme));
     let mut style = (*ctx.style()).clone();
     style.visuals = themed_visuals(theme);
     style.spacing.item_spacing = Vec2::new(12.0, 8.0);
@@ -301,7 +433,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
         egui::TextStyle::Small,
         defaults.text_styles[&egui::TextStyle::Small].clone(),
     );
-    if theme == Theme::Mist {
+    if theme.is_studio() {
         style.spacing.item_spacing = Vec2::new(8., 7.);
         style.spacing.button_padding = Vec2::new(10., 6.);
         style.spacing.scroll.bar_width = 5.;
@@ -314,6 +446,13 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
         style
             .text_styles
             .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+        let compact = theme.compact();
+        if compact {
+            style.spacing.item_spacing = Vec2::new(7., 5.);
+            style.spacing.button_padding = Vec2::new(8., 4.);
+            style.spacing.interact_size.y = 26.;
+            style.animation_time = 0.12;
+        }
         let w = &mut style.visuals.widgets;
         for widget in [
             &mut w.inactive,
@@ -322,7 +461,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
             &mut w.open,
             &mut w.noninteractive,
         ] {
-            widget.corner_radius = egui::CornerRadius::same(7);
+            widget.corner_radius = egui::CornerRadius::same(if compact { 3 } else { 7 });
             widget.expansion = 0.;
         }
     }
@@ -336,12 +475,19 @@ pub fn accent_for(ctx: &egui::Context) -> Color32 {
 
 pub fn surface_for(ctx: &egui::Context, content: bool) -> egui::Frame {
     let visuals = &ctx.style().visuals;
+    if content && super::studio::theme(ctx).compact() {
+        return super::surface(true)
+            .fill(visuals.window_fill)
+            .inner_margin(egui::Margin::symmetric(11, 9))
+            .outer_margin(egui::Margin::same(1))
+            .corner_radius(0);
+    }
     if content && super::studio::active(ctx) {
         return super::surface(true)
             .fill(visuals.window_fill)
             .outer_margin(egui::Margin::symmetric(5, 9))
             .corner_radius(12)
-            .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(214, 224, 217)))
+            .stroke(visuals.window_stroke)
             .shadow(egui::epaint::Shadow {
                 offset: [0, 2],
                 blur: 5,
@@ -420,7 +566,7 @@ mod tests {
             );
             assert_eq!(classic.style().visuals.window_fill, classic_fill);
             assert!(!classic.style().visuals.dark_mode);
-            assert_eq!(visuals.dark_mode, theme == Theme::Dark);
+            assert_eq!(visuals.dark_mode, theme.is_dark());
             for background in [
                 visuals.window_fill,
                 visuals.widgets.inactive.bg_fill,

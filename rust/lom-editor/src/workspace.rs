@@ -454,6 +454,7 @@ pub fn run() -> eframe::Result {
     let mut open = None;
     let mut screenshot = None;
     let mut screenshot_panel = None;
+    let mut screenshot_theme = None;
     let mut screenshot_video = None;
     let mut initial_chapter = None;
     let mut initial_node = None;
@@ -468,16 +469,26 @@ pub fn run() -> eframe::Result {
                 i += 1;
                 screenshot_video = args.get(i).map(PathBuf::from);
             }
+            "--screenshot-theme" => {
+                i += 1;
+                screenshot_theme = shell::Theme::ALL
+                    .into_iter()
+                    .find(|theme| args.get(i).is_some_and(|id| id == theme.id()));
+                if screenshot_theme.is_none() {
+                    eprintln!("--screenshot-theme 需要有效主题 ID");
+                    std::process::exit(2);
+                }
+            }
             "--screenshot-panel" => {
                 i += 1;
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
                 if !matches!(
                     panel,
-                    "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
+                    "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
                         | "native-library" | "native-entry" | "scene-picker"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker"
+                        "--screenshot-panel 需要 settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker"
                     );
                     std::process::exit(2);
                 }
@@ -545,10 +556,15 @@ pub fn run() -> eframe::Result {
                 }
             }
             if app.screenshot.is_some() {
+                if let Some(theme) = screenshot_theme {
+                    app.theme = theme;
+                    shell::apply_theme(&cc.egui_ctx, theme);
+                }
                 if let Some(path) = screenshot_video {
                     app.movie.load(&cc.egui_ctx, path);
                 }
                 match screenshot_panel.as_deref() {
+                    Some("settings") => app.settings_open = true,
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("game") => app.open_tool_page(ToolPage::Game),
@@ -730,7 +746,7 @@ impl App {
             (!cfg!(test)).then(|| user_root().join("rust/preferences.json")),
         );
         let mut usability = usability::Preferences::load(&prefs);
-        if theme == shell::Theme::Mist && prefs["workspace_widths"].is_null() {
+        if theme.is_studio() && prefs["workspace_widths"].is_null() {
             if let Some(rect) = ctx.input(|i| i.viewport().inner_rect) {
                 usability.widths[1] = (rect.width() * 0.405).clamp(shell::PREVIEW_WIDTH, 900.);
             }
@@ -1024,7 +1040,7 @@ impl eframe::App for App {
                         let c = if self.dirty() {
                             Color32::from_rgb(191, 128, 44)
                         } else {
-                            shell::studio::JADE
+                            shell::accent_for(ctx)
                         };
                         ui.painter().circle_filled(r.center(), 4., c);
                     }
