@@ -4,13 +4,15 @@ use super::{egui, Color32, Vec2, ACCENT, TEXT};
 pub enum Theme {
     #[default]
     Classic,
+    Mist,
     Light,
     Dark,
     WarmPaper,
     Bamboo,
 }
 impl Theme {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
+        Self::Mist,
         Self::Classic,
         Self::Light,
         Self::Dark,
@@ -21,6 +23,7 @@ impl Theme {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Classic => "classic",
+            Self::Mist => "mist",
             Self::Light => "light",
             Self::Dark => "dark",
             Self::WarmPaper => "warm-paper",
@@ -31,6 +34,7 @@ impl Theme {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Classic => "经典",
+            Self::Mist => "青岚",
             Self::Light => "浅色",
             Self::Dark => "深色",
             Self::WarmPaper => "暖纸色",
@@ -56,6 +60,24 @@ impl Theme {
     fn palette(self) -> Palette {
         let rgb = Color32::from_rgb;
         match self {
+            Self::Mist => Palette {
+                canvas: rgb(229, 236, 233),
+                surface: rgb(254, 254, 251),
+                text: rgb(31, 53, 53),
+                muted: rgb(91, 111, 110),
+                input: rgb(246, 249, 247),
+                faint: rgb(241, 246, 243),
+                button: rgb(246, 249, 247),
+                hover: rgb(227, 243, 236),
+                active: rgb(206, 233, 223),
+                border: rgb(211, 224, 218),
+                hover_border: rgb(117, 172, 157),
+                accent: super::studio::JADE,
+                selection: rgb(219, 240, 231),
+                selection_text: rgb(18, 90, 79),
+                warning: rgb(143, 86, 33),
+                error: rgb(178, 57, 45),
+            },
             Self::Classic | Self::Light => Palette {
                 canvas: rgb(238, 242, 246),
                 surface: rgb(255, 255, 255),
@@ -254,6 +276,7 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
         egui::Theme::Light
     };
     ctx.set_theme(egui_theme);
+    ctx.data_mut(|data| data.insert_temp(egui::Id::new("qinglan-active"), theme == Theme::Mist));
     let mut style = (*ctx.style()).clone();
     style.visuals = themed_visuals(theme);
     style.spacing.item_spacing = Vec2::new(12.0, 8.0);
@@ -272,6 +295,37 @@ pub fn apply_theme(ctx: &egui::Context, theme: Theme) {
     style
         .text_styles
         .insert(egui::TextStyle::Heading, egui::FontId::proportional(19.0));
+    let defaults = egui::Style::default();
+    style.animation_time = defaults.animation_time;
+    style.text_styles.insert(
+        egui::TextStyle::Small,
+        defaults.text_styles[&egui::TextStyle::Small].clone(),
+    );
+    if theme == Theme::Mist {
+        style.spacing.item_spacing = Vec2::new(8., 7.);
+        style.spacing.button_padding = Vec2::new(10., 6.);
+        style.spacing.scroll.bar_width = 5.;
+        style.spacing.scroll.bar_inner_margin = 4.;
+        style.spacing.icon_width = 16.;
+        style.animation_time = 0.18;
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+        let w = &mut style.visuals.widgets;
+        for widget in [
+            &mut w.inactive,
+            &mut w.hovered,
+            &mut w.active,
+            &mut w.open,
+            &mut w.noninteractive,
+        ] {
+            widget.corner_radius = egui::CornerRadius::same(7);
+            widget.expansion = 0.;
+        }
+    }
     ctx.set_style_of(egui_theme, style);
     ctx.request_repaint();
 }
@@ -282,6 +336,19 @@ pub fn accent_for(ctx: &egui::Context) -> Color32 {
 
 pub fn surface_for(ctx: &egui::Context, content: bool) -> egui::Frame {
     let visuals = &ctx.style().visuals;
+    if content && super::studio::active(ctx) {
+        return super::surface(true)
+            .fill(visuals.window_fill)
+            .outer_margin(egui::Margin::symmetric(5, 9))
+            .corner_radius(12)
+            .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(214, 224, 217)))
+            .shadow(egui::epaint::Shadow {
+                offset: [0, 2],
+                blur: 5,
+                spread: 0,
+                color: Color32::from_black_alpha(8),
+            });
+    }
     if visuals.panel_fill == Color32::TRANSPARENT {
         return super::surface(content);
     }

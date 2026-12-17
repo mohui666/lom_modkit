@@ -3,6 +3,7 @@ use super::*;
 
 impl App {
     pub(super) fn step_palette(&mut self, ctx: &egui::Context) {
+        let modern = shell::studio::active(ctx);
         let story = self.project.stories.get(&self.current);
         let imported = story.is_some_and(|story| story.get("vanilla_import").is_some());
         let structured = story.is_some_and(|story| story["vanilla_import"]["schema"] == 2);
@@ -14,12 +15,20 @@ impl App {
         }
         egui::SidePanel::left("step-palette")
             .frame(surface(ctx, true))
-            .default_width(168.0)
+            .show_separator_line(!modern)
+            .default_width(if modern {
+                (ctx.content_rect().width() * 0.132).clamp(183., 230.)
+            } else {
+                168.
+            })
             .min_width(140.0)
             .max_width(260.0)
             .resizable(true)
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    if modern {
+                        shell::studio::badge(ui, "grid");
+                    }
                     ui.strong(crate::i18n::key("editor.workspace.add_steps"));
                     if ui
                         .small_button("×")
@@ -61,7 +70,9 @@ impl App {
                         }
                     }
                 }
-                ui.small(crate::i18n::key("editor.workspace.insert_hint"));
+                if !modern {
+                    ui.small(crate::i18n::key("editor.workspace.insert_hint"));
+                }
                 if ui
                     .checkbox(
                         &mut self.usability.auto_hide_palette,
@@ -71,9 +82,14 @@ impl App {
                 {
                     self.save_usability_preferences();
                 }
-                ui.small(crate::i18n::key("usability.palette.reopen_hint"));
+                if !modern {
+                    ui.small(crate::i18n::key("usability.palette.reopen_hint"));
+                }
                 if ui
-                    .button(crate::i18n::key("editor.workspace.parallel"))
+                    .add(egui::Button::new(
+                        RichText::new(crate::i18n::key("editor.workspace.parallel"))
+                            .size(if modern { 13. } else { 14. }),
+                    ))
                     .on_hover_text(crate::i18n::key("editor.workspace.parallel_hint"))
                     .clicked()
                 {
@@ -123,6 +139,23 @@ impl App {
                             .default_open(true)
                             .show(ui, |ui| {
                                 for kind in kinds {
+                                    if modern {
+                                        if shell::studio::palette_row(
+                                            ui,
+                                            kind,
+                                            self.catalog.label(kind).to_string(),
+                                        )
+                                        .on_hover_text(format!(
+                                            "{}\n{}",
+                                            self.catalog.label(kind),
+                                            crate::i18n::key("editor.workspace.insert_hint")
+                                        ))
+                                        .clicked()
+                                        {
+                                            self.add_node(kind);
+                                        }
+                                        continue;
+                                    }
                                     if ui
                                         .add_sized(
                                             [ui.available_width(), 26.0],
@@ -140,8 +173,10 @@ impl App {
             });
     }
     pub(super) fn sidebar(&mut self, ctx: &egui::Context) {
+        let modern = shell::studio::active(ctx);
         let panel = egui::SidePanel::left("chapters")
             .frame(surface(ctx, true))
+            .show_separator_line(!modern)
             .default_width(self.usability.widths[0])
             .min_width(180.0)
             .max_width((ctx.available_rect().width() - 620.0).max(180.0))
@@ -152,11 +187,20 @@ impl App {
                 }
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                 {
-                    ui.strong(
-                        self.project.manifest["name"]
-                            .as_str()
-                            .unwrap_or("未命名作品"),
-                    );
+                    let name = self.project.manifest["name"]
+                        .as_str()
+                        .unwrap_or("未命名作品");
+                    if modern {
+                        ui.horizontal(|ui| {
+                            shell::studio::badge(ui, "list");
+                            ui.add(
+                                egui::Label::new(RichText::new(name).size(17.).strong()).truncate(),
+                            )
+                            .on_hover_text(name);
+                        });
+                    } else {
+                        ui.strong(name);
+                    }
                     ui.horizontal(|ui| {
                         ui.small(crate::i18n::key(
                             if self.project.manifest["play_mode"] == "addon" {
@@ -235,7 +279,9 @@ impl App {
                         ui.small(crate::i18n::key("editor.workspace.settings_hint"));
                         return;
                     }
-                    ui.small(crate::i18n::key("editor.workspace.story_hint"));
+                    if !modern {
+                        ui.small(crate::i18n::key("editor.workspace.story_hint"));
+                    }
                 }
                 egui::TopBottomPanel::bottom("add-step-bottom")
                     .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 5)))
@@ -253,7 +299,9 @@ impl App {
                                 self.open_dialogue_authoring(ui.ctx());
                             }
                         });
-                        ui.small(crate::i18n::key("editor.workspace.panel_resize"));
+                        if !modern {
+                            ui.small(crate::i18n::key("editor.workspace.panel_resize"));
+                        }
                     });
                 let old = self.current.clone();
                 let mut chapter_names: Vec<_> = self
@@ -265,10 +313,12 @@ impl App {
                     })
                     .collect();
                 crate::forms::number_duplicate_labels(&mut chapter_names);
-                ui.label(crate::i18n::key("nav.story"));
+                if !modern {
+                    ui.label(crate::i18n::key("nav.story"));
+                }
                 ui.horizontal(|ui| {
                     crate::forms::SearchCombo::from_id_salt("chapters")
-                        .width((ui.available_width() - 112.0).max(75.0))
+                        .width((ui.available_width() - if modern { 86.0 } else { 112.0 }).max(75.0))
                         .selected_text(
                             chapter_names
                                 .iter()
@@ -456,7 +506,7 @@ impl App {
                     self.needs_compile = true;
                     self.center = Center::Node;
                 }
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 if ui
                     .add_sized(
                         [ui.available_width(), 30.0],
@@ -583,12 +633,12 @@ impl App {
                     }
                 });
                 ctx.data_mut(|data| data.insert_temp(selection_mode_id, selection_mode));
-                ui.small(crate::i18n::key(if selection_mode {
+                if selection_mode || !modern {ui.small(crate::i18n::key(if selection_mode {
                     "usability.steps.multiselect_active_hint"
                 } else {
                     "usability.steps.select_hint"
                 }))
-                .on_hover_text(crate::i18n::key("usability.steps.select_detail"));
+                .on_hover_text(crate::i18n::key("usability.steps.select_detail"));}
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
@@ -646,9 +696,14 @@ impl App {
                 if let Some(error) = &chapter_view.sections_error {
                     crate::error_ui::show_with_actions(ui, error);
                 }
-                let extra=self.reading.rows(&self.current,&self.project.stories[&self.current],self.document_revision,&chapter_view.rows);
-                let rows=extra.as_deref().unwrap_or(&chapter_view.rows);
-                let row_height = 44.0;
+                let extra = self.reading.rows(
+                    &self.current,
+                    &self.project.stories[&self.current],
+                    self.document_revision,
+                    &chapter_view.rows,
+                );
+                let rows = extra.as_deref().unwrap_or(&chapter_view.rows);
+                let row_height = if modern { 49.0 } else { 44.0 };
                 let mut scroll = egui::ScrollArea::vertical()
                     .id_salt("steps")
                     .auto_shrink([false, false]);
@@ -833,18 +888,28 @@ impl App {
                                         let (r,_)=ui.allocate_exact_size(Vec2::splat(30.),egui::Sense::hover());
                                         crate::forms::gallery::thumbnail(ui,r,cid,Some(node["portrait"].as_str().unwrap_or("normal")),true);
                                     }
-                                }else if !scene{ui.add_space(10.);}
+                                } else if !scene && !modern {
+                                    ui.add_space(10.);
+                                }
                                 let selected =
                                     self.selected == index || self.multiselect.contains(&index);
                                 let primary = egui::TextFormat {
                                     font_id: egui::FontId::proportional(14.0),
-                                    color: ui.visuals().text_color(),
+                                    color: if selected && modern {
+                                        Color32::WHITE
+                                    } else {
+                                        ui.visuals().text_color()
+                                    },
                                     ..Default::default()
                                 };
                                 let secondary = egui::TextFormat {
                                     font_id: egui::FontId::proportional(12.0),
                                     color: if selected {
-                                        ui.visuals().selection.stroke.color
+                                        if modern {
+                                            Color32::from_rgb(204, 235, 224)
+                                        } else {
+                                            ui.visuals().selection.stroke.color
+                                        }
                                     } else {
                                         ui.visuals().weak_text_color()
                                     },
@@ -864,7 +929,7 @@ impl App {
                                     secondary.clone(),
                                 );
                                 let mut title=self.catalog.node_label(&node);
-                                if scene{title=format!("━ {title}");}
+                                if scene && !modern{title=format!("━ {title}");}
                                 if recordings::stale(&node){title.push_str(&format!(" · {}",crate::i18n::key("record.pending")));}
                                 label.append(&title, 0.0, primary);
                                 let note = node["_editor"]["note"]
@@ -874,6 +939,7 @@ impl App {
                                 let preview = match (note, summary.is_empty()) {
                                     (Some(remark), false) => format!("{remark} · {summary}"),
                                     (Some(remark), true) => remark.to_owned(),
+                                    (None, false) if modern => summary.clone(),
                                     (None, false) => format!("{summary} · {id}"),
                                     (None, true) => id.to_owned(),
                                 };
@@ -884,6 +950,15 @@ impl App {
                                     label.append(&short(&preview, 26), 23.0, secondary);
                                 }
                                 let label = ui.fonts_mut(|fonts| fonts.layout_job(label));
+                                if modern {
+                                    return shell::studio::step(
+                                        ui,
+                                        label,
+                                        row_height,
+                                        selected,
+                                        node["type"].as_str().unwrap_or(""),
+                                    );
+                                }
                                 ui.add_sized(
                                     [ui.available_width(), row_height],
                                     egui::Button::new(label)

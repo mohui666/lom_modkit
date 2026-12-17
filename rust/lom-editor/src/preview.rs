@@ -2631,6 +2631,15 @@ impl Preview {
         {
             return;
         }
+        if crate::shell::studio::active(ui.ctx()) {
+            ui.horizontal_wrapped(|ui| {
+                ui.small(crate::i18n::tr("当前使用旧版预览素材。"));
+                if ui.link(crate::i18n::tr("从游戏提取预览素材…")).clicked() {
+                    self.extract_requested = true;
+                }
+            });
+            return;
+        }
         ui.small(crate::i18n::tr("当前使用旧版预览素材。"));
         if ui.button(crate::i18n::tr("从游戏提取预览素材…")).clicked() {
             self.extract_requested = true;
@@ -2970,8 +2979,15 @@ impl Preview {
         );
         let (outer, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         if !self.stage_only {
-            ui.painter()
-                .rect_filled(outer, 8.0, Color32::from_black_alpha(4));
+            ui.painter().rect_filled(
+                outer,
+                8.0,
+                if crate::shell::studio::active(ui.ctx()) {
+                    Color32::from_rgb(29, 48, 50)
+                } else {
+                    Color32::from_black_alpha(4)
+                },
+            );
         }
         let rect = viewport::fit(outer, self.resolution);
         self.drop_rect = Some(rect);

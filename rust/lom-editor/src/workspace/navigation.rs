@@ -200,12 +200,32 @@ impl App {
         self.section_toolbar(ctx);
     }
     pub(super) fn menu_toolbar(&mut self, ctx: &egui::Context) {
+        use shell::studio;
+        let modern = studio::active(ctx);
         let shortcut =
             |modifiers, key| ctx.format_shortcut(&egui::KeyboardShortcut::new(modifiers, key));
         egui::TopBottomPanel::top("commands")
-            .frame(surface(ctx, false))
+            .frame(studio::header_frame(ctx))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if modern {
+                        studio::brand(ui);
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        let v = ui.visuals_mut();
+                        v.override_text_color = Some(studio::CLOUD);
+                        v.weak_text_color = Some(egui::Color32::from_rgb(173, 197, 191));
+                        for (w, alpha) in [
+                            (&mut v.widgets.inactive, 0),
+                            (&mut v.widgets.hovered, 29),
+                            (&mut v.widgets.open, 44),
+                            (&mut v.widgets.active, 57),
+                        ] {
+                            w.weak_bg_fill = Color32::from_white_alpha(alpha);
+                            w.bg_fill = w.weak_bg_fill;
+                            w.bg_stroke = egui::Stroke::NONE;
+                            w.fg_stroke.color = studio::CLOUD;
+                        }
+                    }
                     #[cfg(not(target_os = "macos"))]
                     if ui
                         .add(egui::Button::new(tr("设置")).shortcut_text("Ctrl+,"))
@@ -215,6 +235,7 @@ impl App {
                         self.settings_error = None;
                     }
                     ui.menu_button(tr("文件"), |ui| {
+                        if modern { ui.set_style(ctx.style()); }
                         ui.menu_button(crate::i18n::key("editor.workspace.new_project"), |ui| {
                             if ui.add(egui::Button::new(crate::i18n::key("editor.workspace.new_free"))
                                 .shortcut_text(shortcut(egui::Modifiers::COMMAND, egui::Key::N))).clicked() {
@@ -350,6 +371,7 @@ impl App {
                     });
 
                     ui.menu_button(crate::i18n::key("editor.workspace.edit"), |ui| {
+                        if modern { ui.set_style(ctx.style()); }
                         if ui
                             .add_enabled(
                                 !self.undo.is_empty() || self.pending_history.is_some(),
@@ -425,6 +447,7 @@ impl App {
                         });
                     });
                     ui.menu_button(tr("剧情工具"), |ui| {
+                        if modern { ui.set_style(ctx.style()); }
                         let editable = matches!(self.center, Center::Node | Center::Chapter) && !self.is_vanilla_patch();
                         if ui.add_enabled(editable,egui::Button::new(crate::i18n::key("editor.shortcuts.add_dialogue"))
                             .shortcut_text(shortcut(egui::Modifiers::COMMAND,egui::Key::Enter))).clicked(){self.add_node("say");ui.close();}
@@ -490,6 +513,7 @@ impl App {
                         }
                     });
                     ui.menu_button(crate::i18n::key("menu.help_item"), |ui| {
+                        if modern { ui.set_style(ctx.style()); }
                         if ui
                             .add(egui::Button::new(crate::i18n::key("help.guide_tab")).shortcut_text("F1"))
                             .clicked()
@@ -518,7 +542,14 @@ impl App {
                         if ui
                             .add_enabled(
                                 cfg!(windows),
-                                egui::Button::new(crate::i18n::key("usability.testing.story")),
+                                if modern {
+                                    let label = crate::i18n::key("usability.testing.story");
+                                    egui::Button::new(RichText::new(label).color(studio::INK))
+                                        .fill(Color32::from_rgb(237, 205, 152))
+                                        .min_size(egui::vec2(108., 32.))
+                                } else {
+                                    egui::Button::new(crate::i18n::key("usability.testing.story"))
+                                },
                             )
                             .on_hover_text(crate::i18n::key("editor.play.hint"))
                             .clicked()
@@ -528,7 +559,7 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(crate::i18n::key("usability.export.title"))
-                                    .fill(ui.visuals().selection.bg_fill),
+                                    .fill(if modern { studio::JADE } else { ui.visuals().selection.bg_fill }),
                             )
                             .clicked()
                         {
@@ -538,7 +569,28 @@ impl App {
                 });
             });
     }
+    pub(super) fn section_tabs(&mut self, ui: &mut egui::Ui) {
+        for (section, label, icon) in [
+            (Section::Story, "剧情编辑", "edit"),
+            (Section::Materials, "素材管理", "image"),
+            (Section::Game, "游戏与 MOD", "game"),
+            (Section::Release, "发布", "upload"),
+        ] {
+            if shell::studio::tab(ui, tr(label), icon, self.section() == section, true).clicked() {
+                self.navigate(section);
+            }
+        }
+        self.search_control(ui);
+    }
     pub(super) fn section_toolbar(&mut self, ctx: &egui::Context) {
+        if self.managed_tab && shell::studio::combined(ctx) {
+            if super::quick_tools::has_shortcuts(ctx) {
+                egui::TopBottomPanel::top("workspace-sections")
+                    .frame(surface(ctx, false))
+                    .show(ctx, |ui| self.quick_shortcuts(ui));
+            }
+            return
+        }
         egui::TopBottomPanel::top("workspace-sections")
             .frame(surface(ctx, false))
             .show(ctx, |ui| {

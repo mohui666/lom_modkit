@@ -48,6 +48,7 @@ pub(super) struct Workspace {
 const TAB_HEIGHT: f32 = 38.0;
 
 fn tab_bar_color(ctx: &egui::Context) -> Color32 {
+    if shell::studio::active(ctx){return ctx.style().visuals.window_fill}
     let dark = ctx.style().visuals.dark_mode;
     ctx.style().visuals.window_fill.lerp_to_gamma(
         if dark { Color32::WHITE } else { Color32::BLACK },
@@ -115,9 +116,22 @@ fn project_tab(ui: &mut egui::Ui, tab: &Tab, selected: bool, reveal: bool) -> (b
     let accent = shell::accent_for(ui.ctx());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
-        painter.rect_filled(rect, 0.0, fill);
-        painter.vline(rect.right() - 0.5, rect.y_range(), border);
-        if selected {
+        if shell::studio::active(ui.ctx()) {
+            let ease = ui.ctx().animate_bool_with_time(
+                response.id.with("tab-fill"),
+                selected || hovered,
+                0.16,
+            );
+            painter.rect_filled(
+                rect.shrink2(egui::vec2(4., 3.)),
+                7,
+                accent.gamma_multiply(0.095 * ease),
+            );
+        } else {
+            painter.rect_filled(rect, 0.0, fill);
+            painter.vline(rect.right() - 0.5, rect.y_range(), border);
+        }
+        if selected && !shell::studio::active(ui.ctx()) {
             painter.rect_filled(
                 egui::Rect::from_min_max(rect.min, egui::pos2(rect.right(), rect.top() + 2.5)),
                 0.0,
@@ -455,16 +469,33 @@ impl Workspace {
         let active_id = self.tabs[self.active].id;
         let reveal_active = self.visible_tab != Some(active_id);
         let border = ctx.style().visuals.widgets.inactive.bg_stroke;
+        let combined = shell::studio::combined(ctx);
         let panel = egui::TopBottomPanel::top("project-tabs")
-            .frame(egui::Frame::NONE.fill(tab_bar_color(ctx)))
-            .exact_height(TAB_HEIGHT)
+            .frame(
+                egui::Frame::NONE
+                    .fill(tab_bar_color(ctx))
+                    .inner_margin(if combined {
+                        egui::Margin::symmetric(12, 4)
+                    } else {
+                        egui::Margin::ZERO
+                    }),
+            )
+            .exact_height(if combined {
+                TAB_HEIGHT + 8.
+            } else {
+                TAB_HEIGHT
+            })
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 ui.add_enabled_ui(!blocked, |ui| {
                     ui.horizontal(|ui| {
                         egui::ScrollArea::horizontal()
                             .id_salt("open-project-tabs")
-                            .max_width((ui.available_width() - 72.0).max(80.0))
+                            .max_width(if combined {
+                                (ui.available_width() * 0.5 - 274.).max(196.)
+                            } else {
+                                (ui.available_width() - 72.0).max(80.0)
+                            })
                             .max_height(TAB_HEIGHT)
                             .min_scrolled_height(TAB_HEIGHT)
                             .auto_shrink([false, false])
@@ -561,6 +592,11 @@ impl Workspace {
                             menu.response
                                 .on_hover_text(crate::i18n::key("workspace.tabs.select"));
                         });
+                        if combined {
+                            ui.spacing_mut().item_spacing = egui::vec2(9., 5.);
+                            ui.add_space(8.);
+                            self.tabs[self.active].app.section_tabs(ui);
+                        }
                     });
                 });
             });

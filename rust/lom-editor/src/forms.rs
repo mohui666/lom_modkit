@@ -857,7 +857,13 @@ impl Catalog {
         let mut font_conversion = false;
         let mut font_uniform = false;
         let mut translated_row = None;
+        if crate::shell::studio::active(ui.ctx()) {
+            crate::shell::studio::bamboo(ui);
+        }
         ui.horizontal_wrapped(|ui| {
+            if crate::shell::studio::active(ui.ctx()) {
+                crate::shell::studio::badge(ui, &kind);
+            }
             ui.heading(self.node_label(node));
             let help_key = format!("help.{kind}");
             let help = crate::i18n::key(&help_key);
@@ -868,6 +874,9 @@ impl Catalog {
             }
             self.parameter_defaults.editor(self, ui, node);
         });
+        if crate::shell::studio::active(ui.ctx()) {
+            ui.separator();
+        }
         ui.add_space(6.0);
         if kind == "say" {
             changed |= self.field(ui, node, "mode", "模式", "mode", true, node_ids, story_ids);
@@ -1802,7 +1811,7 @@ impl Catalog {
             == Some(key);
         let field_response = ui.push_id(key, |ui| {
             let width = ui.available_width();
-            let stacked = width < 560.0;
+            let stacked = width < if crate::shell::studio::active(ui.ctx()){414.}else{560.};
             let label_width = if stacked {
                 width
             } else {
