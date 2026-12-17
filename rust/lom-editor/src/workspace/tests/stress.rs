@@ -29,6 +29,8 @@ fn original_chapter_edit_soak() {
     let mut app = app();
     app.install(project);
     app.current = "main".into();
+    // Installation expands legacy compound instructions into editable steps.
+    let len = app.story()["nodes"].as_array().unwrap().len();
     app.managed_tab = true;
     app.frame = 1;
     let temporary = tempfile::tempdir().unwrap();

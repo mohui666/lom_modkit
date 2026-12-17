@@ -130,17 +130,15 @@ impl Project {
             project.has_manifest = path.join("manifest.json").is_file();
             if project.has_manifest {
                 let manifest = package::resolve_confined_file(&path, &path.join("manifest.json"))?;
-                project.manifest = load_json(manifest)?;
+                project.manifest = load_json(manifest).context("无法读取 manifest.json")?;
                 ensure!(project.manifest.is_object(), "manifest 必须是对象");
                 ensure!(
                     project.manifest.get("entry").is_none_or(Value::is_string),
                     "manifest.entry 必须是字符串"
                 );
                 if crate::scenario::enabled(&project.manifest) {
-                    project.scenario = Some(load_json(package::resolve_confined_file(
-                        &path,
-                        &path.join("scenario.json"),
-                    )?)?);
+                    let scenario = package::resolve_confined_file(&path, &path.join("scenario.json"))?;
+                    project.scenario = Some(load_json(scenario).context("无法读取 scenario.json")?);
                 }
             }
             project.story_subdir = path.join("story").is_dir();

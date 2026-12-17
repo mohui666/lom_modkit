@@ -88,12 +88,25 @@ def translations(game, source):
     Duplicate Story_N TextAssets have identical names across languages; never guess
     their language from Chinese characters or object order.
     """
-    import UnityPy
     keys = set(re.findall(r'GetStoryText\s*\(\s*["\']([A-Za-z0-9_-]+)["\']', source))
     option_references = set(re.findall(r'["\'](O_[A-Za-z0-9_]+(?:\|[^"\'\r\n]*)?)["\']', source))
     keys.update(reference.split("|", 1)[0] for reference in option_references)
     if not keys:
         return {}
+    result = story_entries(game, keys)
+    # DiceOption.UpdateContent localizes the first pipe-separated field and
+    # displays the second as its condition. Preserve the original suffix bytes.
+    for reference in option_references:
+        key, separator, suffix = reference.partition("|")
+        if separator and key in result:
+            result[reference] = result[key] + separator + suffix
+    return result
+
+
+def story_entries(game, keys=None):
+    """Read Simplified Chinese Story/ entries, optionally filtered by key."""
+    import UnityPy
+
     environment = UnityPy.load(str(Path(game) / "Mortal_Data/level0"))
     result = {}
 
@@ -119,16 +132,10 @@ def translations(game, source):
         for _ in range(count):
             name, at = _string(raw, at)
             text, at = _string(raw, at)
-            if name.startswith("Story/") and name[6:] in keys:
+            if name.startswith("Story/") and (keys is None or name[6:] in keys):
                 result[name[6:]] = text
     if not result:
         raise ValueError("没有读到原版章节的简体文字，请核对当前游戏版本")
-    # DiceOption.UpdateContent localizes the first pipe-separated field and
-    # displays the second as its condition. Preserve the original suffix bytes.
-    for reference in option_references:
-        key, separator, suffix = reference.partition("|")
-        if separator and key in result:
-            result[reference] = result[key] + separator + suffix
     return result
 
 

@@ -3,8 +3,11 @@ use eframe::egui;
 #[cfg(test)]
 use serde_json::Value;
 use std::fmt::Display;
+#[path = "error_context.rs"]
+mod context;
 #[path = "error_operations.rs"]
 mod operations;
+pub use context::{project_save_failed, show_for_destination, show_problem};
 pub(crate) use operations::key as operation_key;
 #[cfg(test)]
 #[path = "error_operations_tests.rs"]
@@ -17,7 +20,7 @@ pub fn capture(error: impl Display) -> String {
 
 /// Show the next action in user language. The original error remains in diagnostics.
 pub fn show(ui: &mut egui::Ui, message: &str) {
-    ui.add(egui::Label::new(text(message)).wrap().selectable(true));
+    show_problem(ui, message, None);
 }
 
 pub fn title(message: &str) -> String {
@@ -25,7 +28,7 @@ pub fn title(message: &str) -> String {
         "editor.error.title.open"
     } else if message.contains("试听") || message.contains("原版音频") {
         "editor.error.title.audio"
-    } else if message.contains("保存") {
+    } else if message.contains("保存") || project_save_failed(message) {
         "editor.error.title.save"
     } else if message.contains("检查错误") || message.contains("节点 \"") {
         "editor.error.title.validation"
@@ -91,11 +94,23 @@ pub fn text(message: &str) -> String {
 }
 
 fn readable_summary(message: &str) -> String {
+    if message.contains("指向不存在的节点 \"") {
+        return crate::i18n::key(if message.contains("start 指向不存在的节点") {
+            "common.error.missing_start"
+        } else {
+            "common.error.missing_next"
+        });
+    }
+    if message.contains("节点 \"") && message.contains("未知字段 \"") {
+        return crate::i18n::key("editor.error.unknown_field");
+    }
     // Keep the exact affected steps even when their IDs contain Latin letters.
-    if let Some(edges) = message.strip_prefix("跨章只能从章首进入，以下跳转需先调整\n") {
+    if let Some(edges) = message.strip_prefix("跨章只能从章首进入，以下跳转需先调整\n")
+    {
         return format!("{}\n{edges}", crate::i18n::key("split.crossing"));
     }
-    if let Some(step) = message.strip_suffix(" 含原生逻辑，无法确认局部变量与跨章去向") {
+    if let Some(step) = message.strip_suffix(" 含原生逻辑，无法确认局部变量与跨章去向")
+    {
         return crate::i18n::message("split.native", &[("step", step.to_owned())]);
     }
     if let Some(section) = message
@@ -104,7 +119,10 @@ fn readable_summary(message: &str) -> String {
     {
         return crate::i18n::message("split.section", &[("name", section.to_owned())]);
     }
-    if let Some(edge) = message.strip_suffix(" 无法定位").filter(|s| s.contains(" → ")) {
+    if let Some(edge) = message
+        .strip_suffix(" 无法定位")
+        .filter(|s| s.contains(" → "))
+    {
         return crate::i18n::message("split.missing", &[("edge", edge.to_owned())]);
     }
     for prefix in [
@@ -146,6 +164,7 @@ fn readable_summary(message: &str) -> String {
     }
     if (message.starts_with("无法打开") || message.starts_with("打开失败"))
         && message.contains("scenario.json")
+        && context::json_hint(message).is_none()
     {
         return crate::i18n::key("common.error.no_scenario");
     }
@@ -223,6 +242,10 @@ fn readable_summary(message: &str) -> String {
     }
     if let Some(key) = operation_key(message) {
         return crate::i18n::key(key);
+    }
+    // Managed caches and downloads have their own recovery actions above.
+    if let Some(hint) = context::json_hint(message) {
+        return hint;
     }
     if message.contains("音频试听失败") || message.contains("无法试听") {
         return crate::i18n::key("editor.error.audio_playback");
@@ -325,6 +348,12 @@ fn readable_summary(message: &str) -> String {
     }
     let field = crate::error_location::field(message);
     let label = field.as_deref().map(|field| field_label(message, field));
+    if let Some(hint) = label
+        .as_deref()
+        .and_then(|label| context::field_hint(message, label))
+    {
+        return hint;
+    }
     if message.contains("缺少必填字段") {
         return crate::i18n::message(
             "common.error.fill_field",

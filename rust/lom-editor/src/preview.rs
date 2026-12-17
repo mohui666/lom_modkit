@@ -29,6 +29,8 @@ use handles::{opaque_bounds, LayoutClipboard, LayoutCommand, LayoutDrag, LayoutO
 #[cfg(test)]
 #[path = "preview/export_tests.rs"]
 mod export_tests;
+#[cfg(test)]
+mod restore_tests;
 #[path = "preview/resolution.rs"]
 pub(crate) mod resolution;
 #[path = "preview_simulation.rs"]
@@ -359,6 +361,16 @@ pub(crate) fn initial_state(story: &Value) -> Value {
     state
 }
 fn simulate_until(story: &Value, target: &str, include_target: bool) -> Value {
+    let mut state = stage_until(story, target, include_target);
+    if story["nodes"].is_array() {
+        state["effects"] = effects::simulate(story, target, 0.0, include_target, None);
+    }
+    state
+}
+
+// Prelude generation restores persistent stage state, never past one-shot
+// effects. Avoid a second route traversal and effect simulation for that path.
+fn stage_until(story: &Value, target: &str, include_target: bool) -> Value {
     let mut state = initial_state(story);
     let Some(ns) = story["nodes"].as_array() else {
         return state;
@@ -381,11 +393,18 @@ fn simulate_until(story: &Value, target: &str, include_target: bool) -> Value {
         }
     }
     state["steps"] = walk.len().into();
-    state["effects"] = effects::simulate(story, target, 0.0, include_target, None);
     state
 }
 pub fn build_playtest_prelude(story: &Value, target: &str) -> Vec<Value> {
-    let state = simulate_until(story, target, false);
+    let state = stage_until(story, target, false);
+    stage_steps(story, state, target)
+}
+
+pub(crate) fn chapter_prelude(story: &Value, target: &str) -> Vec<Value> {
+    let mut state = stage_until(story, target, false);
+    // A real chapter transition inherits the player's actual flag values.
+    // A shortest-path preview must never overwrite them at a branch merge.
+    state.as_object_mut().unwrap().remove("custom_flags");
     stage_steps(story, state, target)
 }
 
@@ -399,7 +418,7 @@ pub(crate) fn replay_prelude(
     let Some(start) = prior.first() else {
         return Ok(build_playtest_prelude(story, first));
     };
-    let mut state = simulate_until(story, start, false);
+    let mut state = stage_until(story, start, false);
     let nodes: BTreeMap<_, _> = story["nodes"]
         .as_array()
         .into_iter()
@@ -429,11 +448,7 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
             .as_array()
             .into_iter()
             .flatten()
-            .cloned()
-            .map(|mut node| {
-                node.as_object_mut().unwrap().remove("wait_after");
-                node
-            }),
+            .cloned(),
     );
     for (character, title) in state["character_titles"].as_object().into_iter().flatten() {
         nodes.push(json!({"type":"character_title","character":character,
@@ -469,6 +484,9 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
     if let Some(background) = state["background"].as_str().filter(|v| !v.is_empty()) {
         nodes.push(json!({"type":"background","action":"set","image":background}));
     }
+    if matches!(state["day_type"].as_i64(), Some(1 | 2)) {
+        nodes.push(json!({"type":"dayenv","day_type":state["day_type"]}));
+    }
     for (slot, overlay) in state["overlays"].as_object().into_iter().flatten() {
         if !text(overlay, "image").is_empty() {
             let mut node = json!({"type":"overlay","action":"show","slot":slot,"image":overlay["image"],"position":overlay.get("position").cloned().unwrap_or(json!("center")),"scale":number(overlay,"scale",100.0),"opacity":number(overlay,"opacity",100.0),"layer":overlay.get("layer").cloned().unwrap_or(json!("front")),"fade":0});
@@ -480,8 +498,11 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
             nodes.push(node);
         }
     }
-    let positions: Value = serde_json::from_str(include_str!("../../../data/stage_positions.json"))
-        .expect("embedded stage positions");
+    static POSITIONS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../data/stage_positions.json"))
+            .expect("embedded stage positions")
+    });
+    let positions = &*POSITIONS;
     let mut actors: Vec<_> = state["actors"].as_object().into_iter().flatten().collect();
     actors.sort_by(|(a, x), (b, y)| {
         let pos = |v: &Value| number(&positions["positions"][text(v, "position")], "x", 0.5);
@@ -490,9 +511,9 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
     for (id, actor) in actors {
         let holder = actor_slot(actor);
         let restore_holder = !id.starts_with("user:")
-            && slot_size(&positions, holder, Vec2::new(1920.0, 1080.0))
+            && slot_size(positions, holder, Vec2::new(1920.0, 1080.0))
                 != slot_size(
-                    &positions,
+                    positions,
                     text(actor, "position"),
                     Vec2::new(1920.0, 1080.0),
                 );
@@ -511,13 +532,12 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
         }
         if actor["layout_active"] == true {
             nodes.push(json!({"type":"offset","character":id,"x":number(actor,"offset_x",0.0),"y":number(actor,"offset_y",0.0),"absolute":true,"scale":actor.get("layout_scale").cloned().unwrap_or(json!(100)),"duration":0}));
-            if number(actor, "rotation", 0.0) != 0.0 {
-                nodes.push(
-                    json!({"type":"rotate","character":id,"angle":actor["rotation"],"duration":0}),
-                );
-            }
         } else if number(actor, "offset_x", 0.0) != 0.0 || number(actor, "offset_y", 0.0) != 0.0 {
             nodes.push(json!({"type":"offset","character":id,"x":actor["offset_x"],"y":actor["offset_y"],"duration":0}));
+        }
+        if number(actor, "rotation", 0.0) != 0.0 {
+            // Rotation is independent of offsets. Its schema requires a positive duration.
+            nodes.push(json!({"type":"rotate","character":id,"angle":actor["rotation"],"duration":0.001}));
         }
         if state["dimming_modes"][id]
             .as_str()
@@ -528,6 +548,11 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
             nodes.push(json!({"type":"dim","character":id,"dimmed":dimmed}));
         } else if actor["dimmed"] == true {
             nodes.push(json!({"type":"dim","character":id,"dimmed":true,"mode":"until_dialogue"}));
+        }
+    }
+    for id in state["focus_order"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        if state["actors"].get(id).is_some() {
+            nodes.push(json!({"type":"focus","character":id}));
         }
     }
     for (id, setting) in state["mood_overrides"].as_object().into_iter().flatten() {
@@ -570,19 +595,24 @@ pub(crate) fn stage_steps(story: &Value, mut state: Value, target: &str) -> Vec<
             nodes.push(audio.clone());
         }
     }
-    let mut used: std::collections::BTreeSet<String> = story["nodes"]
+    let used: std::collections::BTreeSet<&str> = story["nodes"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| v["id"].as_str().map(str::to_owned))
+        .filter_map(|v| v["id"].as_str().filter(|id| id.starts_with("zz_playtest_")))
         .collect();
     let mut seq = 0;
     for node in &mut nodes {
-        while used.contains(&format!("zz_playtest_{seq}")) {
+        // A restored parallel child is now a standalone node. Its previous
+        // delay and hold have both already elapsed.
+        if let Some(fields) = node.as_object_mut() {
+            fields.remove("start_delay");
+            fields.remove("wait_after");
+        }
+        while used.contains(format!("zz_playtest_{seq}").as_str()) {
             seq += 1;
         }
         let id = format!("zz_playtest_{seq}");
-        used.insert(id.clone());
         node["id"] = id.into();
         seq += 1;
     }
@@ -769,9 +799,17 @@ fn apply_base(s: &mut Value, n: &Value) {
                 "dir":n["dir"].as_str().unwrap_or("lr")});
         }
         "scene" => {
-            if let Some(map) = s.as_object_mut() { map.remove("view_cover"); }
-            s["view"] = n["view"].clone();
             s["background"] = Value::Null;
+            // Match the scene generator: out hides the view without loading
+            // an image named "out" or replacing the flowchart's ViewName.
+            if n["view"] == "out" {
+                s["view_cover"] = json!("black");
+                s["view"] = Value::Null;
+            } else {
+                s["view_cover"] = Value::Null;
+                s["view"] = n["view"].clone();
+                s["flow_values"]["ViewName"] = n["view"].clone();
+            }
         }
         "combat" => {
             let background = n.get("background").cloned().unwrap_or(json!("center"));

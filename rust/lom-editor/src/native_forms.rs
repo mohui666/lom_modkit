@@ -353,7 +353,28 @@ pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
                 ui.label(key("native.form.merge"));
                 return false;
             }
-            if operations.len() > 1 && instructions::display_block(operations).is_some() {
+            let block = instructions::display_block(operations);
+            if matches!(block, Some("view" | "view_white"))
+                && (operations.len() == 1
+                    || (operations.len() == 2
+                        && operations[0]["value"]["kind"] == "literal"
+                        && operations[0]["value"]["value"].is_string()))
+            {
+                let mut inherit = operations.len() == 1;
+                if ui.checkbox(&mut inherit, key("native.form.inherit_view")).changed() {
+                    if inherit {
+                        operations.remove(0);
+                    } else {
+                        let mut preset = instructions::preset("set:ViewName").unwrap();
+                        operations.insert(0, preset["operations"][0].take());
+                    }
+                    return true;
+                }
+                if !inherit && operations[0]["value"]["value"] == "black" {
+                    ui.label(key("native.form.explicit_black"));
+                }
+            }
+            if operations.len() > 1 && block.is_some() {
                 let settings = operations.len() - 1;
                 let mut changed = false;
                 for (index, setting) in operations[..settings].iter_mut().enumerate() {
@@ -1659,6 +1680,47 @@ mod tests {
             },
         );
         (output, changed)
+    }
+
+    #[test]
+    fn old_black_view_is_preserved_until_the_author_selects_inherit() {
+        for preset in ["block:view_white", "block:view"] {
+            let context = egui::Context::default();
+            context.enable_accesskit();
+            let mut node = instructions::preset(preset).unwrap();
+            node["id"] = json!("reveal");
+            node["goto"] = json!("end");
+            let inherited = node.clone();
+            let black = instructions::preset("set:ViewName").unwrap();
+            node["operations"].as_array_mut().unwrap().insert(0, black["operations"][0].clone());
+            let original = node.clone();
+            for expected in [&inherited, &original] {
+                let before = node.clone();
+                let (output, changed) = frame(&context, &mut node, vec![]);
+                assert!(!changed);
+                assert_eq!(node, before);
+                let caption = key("native.form.inherit_view");
+                let checkbox = output.platform_output.accesskit_update.unwrap().nodes
+                    .iter().find(|(_, n)| n.label() == Some(caption.as_str())).unwrap().0;
+                let (_, changed) = frame(
+                    &context,
+                    &mut node,
+                    vec![egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Click,
+                        target: checkbox,
+                        data: None,
+                    })],
+                );
+                assert!(changed);
+                assert_eq!(&node, expected);
+                let story = json!({"id":"main","start":"base","nodes":[
+                    {"id":"base","type":"scene","view":"center"}, node,
+                    {"id":"end","type":"end"}
+                ]});
+                let state = crate::preview::simulate(&story, "reveal");
+                assert_eq!(state["view"], if expected == &inherited { "center" } else { "black" });
+            }
+        }
     }
 
     #[test]

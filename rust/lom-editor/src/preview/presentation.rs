@@ -8,7 +8,12 @@ pub(super) fn enter(state: &mut Value, node: &Value) {
         pictures.remove("march");
     }
     if let Some(map) = state.as_object_mut() {
-        for name in ["notice", "screen_effect", "native_transition"] {
+        for name in [
+            "notice",
+            "screen_effect",
+            "native_transition",
+            "view_cover_alpha",
+        ] {
             map.remove(name);
         }
         if !lom_core::codegen::keeps_think_mask(node) {
@@ -227,15 +232,20 @@ fn block(s: &mut Value, name: &str) {
             s["screen_effect"] = json!({"name":name,"seconds":seconds,"color":vars["FlashName"],"position":vars["ShockPosition"],"strength":0.72});
         }
         "out" | "out_2" | "out_white" => {
+            s["native_transition"] = json!("view_hide");
             s["view_cover"] = json!(if name == "out_white" {
                 "white"
             } else {
                 "black"
             });
         }
-        "view" | "view_white" if vars["ViewName"].is_string() => {
-            s["view"] = vars["ViewName"].clone();
-            s["background"] = Value::Null;
+        "view" | "view_white" => {
+            // A native reveal updates the underlying view only. The separate
+            // project image stays visible until background_clear or a scene.
+            if let Some(view) = vars["ViewName"].as_str().filter(|v| !v.is_empty()) {
+                s["view"] = json!(view);
+            }
+            s["native_transition"] = json!(name);
             s["view_cover"] = Value::Null;
         }
         _ => {}
@@ -271,6 +281,18 @@ pub(super) fn animate(state: &mut Value, before: &Value, node: &Value, elapsed: 
     let kind = text(node, "type");
     if matches!(kind, "block" | "native_action") {
         let t = (elapsed / PREVIEW_TRANSITION_SECONDS).clamp(0.0, 1.0);
+        match text(state, "native_transition") {
+            "view_hide" => state["view_cover_alpha"] = json!(t),
+            name @ ("view" | "view_white") if t < 1.0 => {
+                state["view_cover"] = json!(if name == "view_white" {
+                    "white"
+                } else {
+                    "black"
+                });
+                state["view_cover_alpha"] = json!(1.0 - t);
+            }
+            _ => {}
+        }
         for (key, field) in [("movie", "movie_black"), ("blackout", "blackout")] {
             if state["native_transition"] == key {
                 let (from, to) = if key == "movie" {
@@ -373,13 +395,14 @@ pub(super) fn paint_environment(p: &egui::Painter, r: Rect, s: &Value) {
         p.rect_filled(r, 0., Color32::from_rgba_unmultiplied(10, 23, 66, 100));
     }
     if let Some(color) = s["view_cover"].as_str() {
+        let alpha = (number(s, "view_cover_alpha", 1.0) * 255.0).round() as u8;
         p.rect_filled(
             r,
             0.,
             if color == "white" {
-                Color32::WHITE
+                Color32::from_white_alpha(alpha)
             } else {
-                Color32::BLACK
+                Color32::from_black_alpha(alpha)
             },
         );
     }
@@ -509,6 +532,88 @@ pub(super) fn diagram(p: &egui::Painter, r: Rect, n: &Value, elapsed: Option<f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_replaces_stale_view_name_and_reveal_keeps_the_actor() {
+        let mut s = initial_state(&Value::Null);
+        let show = lom_core::native_instructions::preset("block:view_white").unwrap();
+        let black = lom_core::native_instructions::preset("set:ViewName").unwrap();
+        apply(&mut s, &black);
+        apply(&mut s, &show);
+        assert_eq!(s["view"], "black");
+        apply(&mut s, &json!({"type":"scene","view":"backmountain"}));
+        apply(
+            &mut s,
+            &json!({"type":"show","character":"player","position":"M"}),
+        );
+        let actors = s["actors"].clone();
+        apply(&mut s, &show);
+        assert_eq!(s["view"], "backmountain");
+        apply(&mut s, &json!({"type":"scene","view":"out"}));
+        assert!(s["view"].is_null());
+        assert_eq!(s["view_cover"], "black");
+        apply(&mut s, &show);
+        assert_eq!(s["view"], "backmountain");
+        assert!(s["view_cover"].is_null());
+        assert_eq!(s["actors"], actors);
+        apply(&mut s, &black);
+        apply(
+            &mut s,
+            &lom_core::native_instructions::preset("block:view").unwrap(),
+        );
+        assert_eq!(s["view"], "black");
+    }
+
+    #[test]
+    fn native_reveals_preserve_a_project_background_until_explicit_clear() {
+        let mut s = initial_state(&Value::Null);
+        apply(
+            &mut s,
+            &json!({"type":"parallel","actions":[
+                {"type":"background","action":"set","image":"user:inn"}
+            ]}),
+        );
+        for name in ["view_white", "view"] {
+            apply(
+                &mut s,
+                &json!({"type":"block","flowchart":"view","name":name,
+                "vars":[{"name":"ViewName","value":"center"}]}),
+            );
+            assert_eq!(s["background"], "user:inn");
+            assert_eq!(s["view"], "center");
+        }
+        apply(&mut s, &json!({"type":"background","action":"clear"}));
+        assert!(s["background"].is_null());
+        assert_eq!(s["view"], "center");
+    }
+
+    #[test]
+    fn view_covers_fade_and_release_even_without_a_known_view_name() {
+        for (hide, show, color) in [
+            ("out_white", "view_white", "white"),
+            ("out", "view", "black"),
+            ("out_2", "view", "black"),
+        ] {
+            let mut s = initial_state(&Value::Null);
+            for (name, alpha) in [(hide, 0.25), (show, 0.75)] {
+                let node = json!({"type":"block","flowchart":"view","name":name});
+                let before = s.clone();
+                apply(&mut s, &node);
+                let mut frame = s.clone();
+                let seconds = duration(&node).unwrap();
+                animate(&mut frame, &before, &node, seconds * 0.25);
+                assert_eq!(frame["view_cover"], color);
+                assert_eq!(frame["view_cover_alpha"], alpha);
+                if name == hide {
+                    assert_eq!(s["view_cover"], color);
+                    apply(&mut s, &json!({"type":"wait","seconds":1}));
+                    assert_eq!(s["view_cover"], color);
+                } else {
+                    assert!(s["view_cover"].is_null());
+                }
+            }
+        }
+    }
 
     #[test]
     fn automatic_mask_survives_wait_and_check_but_manual_mask_owns_its_lifetime() {

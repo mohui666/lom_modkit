@@ -121,6 +121,35 @@ fn chapter_groups_support_rename_move_undo_and_project_roundtrip() {
     assert_eq!(chapter_group(&app.project.stories["main"]), "任务");
 }
 #[test]
+fn new_reveals_follow_the_scene_even_if_it_changes_after_insertion() {
+    let mut editor = app();
+    let story = editor.project.stories.get_mut("main").unwrap();
+    story["start"] = json!("base");
+    story["nodes"] = json!([
+        {"id":"base","type":"scene","view":"center"},
+        {"id":"end","type":"end"}
+    ]);
+    editor.selected = 0;
+    for preset in ["block:view_white", "block:view"] {
+        editor.add_native_preset(preset);
+        assert!(editor.error.is_none());
+        let added = &editor.story()["nodes"][editor.selected];
+        let ops = added["operations"].as_array().unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(
+            lom_core::native_instructions::display_block(ops),
+            preset.strip_prefix("block:")
+        );
+    }
+    let story = editor.project.stories.get_mut("main").unwrap();
+    story["nodes"][0]["view"] = json!("backmountain");
+    for step in &story["nodes"].as_array().unwrap()[1..=2] {
+        let state = crate::preview::simulate(story, step["id"].as_str().unwrap());
+        assert_eq!(state["view"], "backmountain");
+    }
+}
+
+#[test]
 fn original_presets_work_in_ordinary_chapters_and_respect_legacy_imports() {
     let mut editor = app();
     editor.add_native_preset("topmaskgradient.Show");

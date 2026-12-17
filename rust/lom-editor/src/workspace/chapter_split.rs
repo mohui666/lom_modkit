@@ -160,6 +160,14 @@ fn build(p: &Project, current: &str, selection: &[usize], rev: u64) -> Result<Pl
     );
     let mut chapters = vec![];
     let mut index = 0;
+    // Clone the metadata once, not the whole node array for every part.
+    let mut metadata = Value::Object(
+        story.as_object().context("章节格式无效")?
+            .iter()
+            .filter(|(key, _)| *key != "nodes")
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    );
     for (part, range) in [0..first, first..end, end..nodes.len()]
         .into_iter()
         .enumerate()
@@ -167,7 +175,14 @@ fn build(p: &Project, current: &str, selection: &[usize], rev: u64) -> Result<Pl
         if part == 2 && range.is_empty() {
             continue;
         }
-        let mut chapter = story.clone();
+        let mut chapter = metadata.clone();
+        if part == 0 {
+            // Tests retain their original start chapter. Both the CLI and
+            // editor collect tests from all chapters and require unique names.
+            if let Some(editor) = metadata.get_mut("_editor").and_then(Value::as_object_mut) {
+                editor.remove("tests");
+            }
+        }
         chapter["id"] = json!(ids[part]);
         let mut body = nodes[range.clone()].to_vec();
         let mut mapping = BTreeMap::new();
@@ -192,7 +207,7 @@ fn build(p: &Project, current: &str, selection: &[usize], rev: u64) -> Result<Pl
         body.extend(exits);
         if part > 0 {
             let target = nodes[range.start]["id"].as_str().context("入口缺少编号")?;
-            let mut setup = preview::build_playtest_prelude(story, target);
+            let mut setup = preview::chapter_prelude(story, target);
             if part == 1 {
                 index = setup.len();
             }
@@ -326,6 +341,48 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn split_preserves_custom_flags_on_both_incoming_routes() {
+        let mut project = Project::new();
+        let story = json!({"id":"main","story_schema":2,"start":"pick","nodes":[
+            {"id":"pick","type":"choice","options":[{"text":"左","goto":"left"},{"text":"右","goto":"right"}]},
+            {"id":"left","type":"custom_flag","key":"钥匙","op":"set","value":1,"goto":"join"},
+            {"id":"right","type":"custom_flag","key":"钥匙","op":"set","value":2,"goto":"join"},
+            {"id":"join","type":"say","mode":"narrative","text":"汇合"},
+            {"id":"check","type":"custom_flag_check","key":"钥匙","op":"==","value":2,"success":"yes","failure":"no"},
+            {"id":"yes","type":"end"},
+            {"id":"no","type":"end"}
+        ]});
+        project.stories.insert("main".into(), story.clone());
+        let cases = json!([
+            {"name":"left","story":"main","actions":{"choices":[{"node":"pick","option":0}]},"assert":{"reaches_node":"no","custom_flags":{"钥匙":1}}},
+            {"name":"right","story":"main","actions":{"choices":[{"node":"pick","option":1}]},"assert":{"reaches_node":"yes","custom_flags":{"钥匙":2}}}
+        ]);
+        project.stories.get_mut("main").unwrap()["_editor"] = json!({"tests":cases});
+        let check = |p: &Project| {
+            let all:Vec<_> = p.stories.values()
+                .flat_map(|s| s["_editor"]["tests"].as_array().into_iter().flatten().cloned())
+                .collect();
+            assert_eq!(all.len(), 2);
+            let runs = lom_core::analysis::run_story_tests(&p.stories, &Value::Array(all)).unwrap();
+            for row in runs.as_array().unwrap() {
+                assert_eq!(row["status"], "pass", "{row}");
+            }
+        };
+        check(&project);
+        let plan = build(&project, "main", &[3, 4, 5, 6], 0).unwrap();
+        for chapter in plan.chapters {
+            project.stories.insert(chapter["id"].as_str().unwrap().into(), chapter);
+        }
+        check(&project);
+        let dir = lom_core::workdir::create().unwrap();
+        let path = dir.path().join("split.lommod");
+        project.export(&path).unwrap();
+        check(&Project::open(&path).unwrap());
+        assert!(preview::build_playtest_prelude(&story, "join")
+            .iter().any(|n| n["type"] == "custom_flag"));
+    }
+
     #[test]
     fn split_two_hundred_and_one_only_allows_intact_incoming_edges() {
         let mut p = Project::new();

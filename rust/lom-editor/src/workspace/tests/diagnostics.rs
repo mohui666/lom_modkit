@@ -213,3 +213,118 @@ fn error_button_opens_and_focuses_the_manifest_field_without_changing_the_projec
         .is_none());
     assert!(snapshot(&app.project) == before);
 }
+
+fn error_labels(output: &egui::FullOutput) -> String {
+    output
+        .platform_output
+        .accesskit_update
+        .as_ref()
+        .unwrap()
+        .nodes
+        .iter()
+        .filter_map(|(_, node)| node.label().or_else(|| node.value()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn error_save_conflict_ignores_old_preflight_and_can_expand_and_copy_just_this_failure() {
+    let mut app = app();
+    app.project.stories.get_mut("main").unwrap()["start"] = json!("old_missing_target");
+    app.refresh_full_problems();
+    assert!(!app.error_issues.is_empty());
+    let raw="保存失败；修改仍保留在编辑器中。\n章节已在编辑器外修改，未覆盖或删除：story/patch1.json。请先另存项目，避免旧窗口覆盖新进度";
+    app.error = Some(raw.into());
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let mut render = |events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| app.dialogs(ctx),
+        )
+    };
+    render(vec![]);
+    let out = render(vec![]);
+    let visible = error_labels(&out);
+    for required in [
+        "story/patch1.json",
+        "空文件夹",
+        "另存项目目录…",
+        "查看原始错误",
+    ] {
+        assert!(visible.contains(required), "{visible}");
+    }
+    for hidden in ["old_missing_target", "未覆盖或删除", "修改出错步骤"] {
+        assert!(!visible.contains(hidden), "{visible}");
+    }
+    render(vec![click_named_option(&out, "查看原始错误")]);
+    let opened = render(vec![]);
+    let labels = error_labels(&opened);
+    assert!(labels.contains("未覆盖或删除"), "{labels}");
+    let copied = render(vec![click_named_option(&opened, "复制诊断信息")]);
+    assert!(copied
+        .platform_output
+        .commands
+        .iter()
+        .any(|cmd| matches!(cmd,egui::OutputCommand::CopyText(value) if value==raw)));
+    assert!(app
+        .error_issues
+        .iter()
+        .any(|i| i.message.contains("old_missing_target")));
+}
+
+#[test]
+fn error_problems_panel_names_the_broken_option_and_navigates_to_the_source() {
+    let mut app = app();
+    app.project.stories.insert(
+        "other".into(),
+        json!({"story_schema":2,"id":"other","title":"山道初遇","start":"ask","nodes":[
+        {"id":"ask","type":"choice","_editor":{"note":"客栈门前"},"options":[
+            {"text":"回山","goto":"end"},{"text":"进店打听","goto":"ask_inn"}]},
+        {"id":"end","type":"end"}]}),
+    );
+    app.refresh_full_problems();
+    app.problems_open = true;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut panel = |events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 900.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.problems_panel(ctx),
+        )
+    };
+    panel(vec![]);
+    let out = panel(vec![]);
+    let visible = error_labels(&out);
+    for part in [
+        "山道初遇",
+        "第 1 步",
+        "客栈门前",
+        "选项 2",
+        "进店打听",
+        "ask_inn",
+        "重新选择",
+    ] {
+        assert!(visible.contains(part), "{visible}");
+    }
+    assert!(!visible.contains("goto"), "{visible}");
+    // The unreachable-chapter reminder also has a link titled just "山道初遇".
+    panel(vec![click_named_option(
+        &out,
+        "山道初遇 · 第 1 步 · 客栈门前",
+    )]);
+    assert_eq!(app.current, "other");
+    assert_eq!(app.selected, 0);
+    assert_eq!(app.center, Center::Node);
+}

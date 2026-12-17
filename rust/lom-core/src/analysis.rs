@@ -1,7 +1,7 @@
 //! Conservative authoring analysis and deterministic offline story tests.
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 type Graph = BTreeMap<String, BTreeSet<String>>;
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
@@ -514,6 +514,39 @@ fn truth(value: &Value) -> bool {
         Value::Object(o) => !o.is_empty(),
     }
 }
+// One index per visited chapter, shared by cases in this run only. Scan just
+// enough of the chapter to resolve each new ID, retaining the first duplicate.
+#[derive(Default)]
+struct TestRouteIndex<'a> {
+    ids: HashMap<&'a str, usize>,
+    scanned: usize,
+    probes: u8,
+}
+
+impl<'a> TestRouteIndex<'a> {
+    fn locate(&mut self, nodes: &'a [Value], id: &str) -> Option<usize> {
+        // A choice can jump straight to the end of a very large chapter.
+        // Avoid allocating an entire index for only a handful of lookups.
+        if self.probes < 4 {
+            self.probes += 1;
+            return nodes.iter().position(|node| text(node, "id") == id);
+        }
+        if let Some(&index) = self.ids.get(id) {
+            return Some(index);
+        }
+        while let Some(node) = nodes.get(self.scanned) {
+            let index = self.scanned;
+            self.scanned += 1;
+            let key = text(node, "id");
+            self.ids.entry(key).or_insert(index);
+            if key == id {
+                return Some(index);
+            }
+        }
+        None
+    }
+}
+
 pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Result<Value> {
     fn fields(value: &Value, allowed: &[&str], label: &str) -> Result<()> {
         for key in value
@@ -529,6 +562,7 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
         Ok(())
     }
     let cases = cases.as_array().context("测试定义必须为数组")?;
+    let mut indexes = HashMap::<&str, TestRouteIndex>::new();
     let mut names = BTreeSet::new();
     let mut results = Vec::new();
     for case in cases {
@@ -644,13 +678,14 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
         let mut ending = false;
         let execution = (|| -> Result<()> {
             for _ in 0..1000 {
-                let story = stories.get(&sid).context("起始或下一章节不存在")?;
+                let (chapter, story) = stories.get_key_value(&sid).context("起始或下一章节不存在")?;
                 let ns = nodes(story);
-                let (index, n) = ns
-                    .iter()
-                    .enumerate()
-                    .find(|(_, n)| text(n, "id") == nid)
+                let index = indexes
+                    .entry(chapter.as_str())
+                    .or_default()
+                    .locate(ns, &nid)
                     .context("节点不存在")?;
+                let n = &ns[index];
                 visited.push(json!([sid, nid]));
                 let kind = text(n, "type");
                 if [
@@ -803,6 +838,14 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             .into();
                     }
                     "end" => {
+                        if n["resume_original"] == true && story.get("vanilla_import").is_some() {
+                            if let Some(target) = crate::vanilla_import::resume_index(story, index) {
+                                nid = text(&ns[target], "id").into();
+                                continue;
+                            }
+                            ending = true;
+                            return Ok(());
+                        }
                         if !text(n, "next_script").is_empty() {
                             sid = text(n, "next_script").into();
                             nid = stories
@@ -815,11 +858,15 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                         ending = true;
                         return Ok(());
                     }
-                    "goto_scene" | "death" => {
+                    _ if final_ending(n) => {
                         ending = true;
                         return Ok(());
                     }
                     _ => {}
+                }
+                if next.is_empty() && implicit_original_ending(story, index) {
+                    ending = true;
+                    return Ok(());
                 }
                 ensure!(!next.is_empty(), "节点没有后继: {sid}/{nid}");
                 nid = next;
@@ -895,7 +942,7 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
         };
         results.push(json!({"name":name,"status":status,"message":message,"visited":visited,"variables":variables,"flags":flags,"custom_flags":custom_flags}));
     }
-    Ok(json!(results))
+    Ok(Value::Array(results))
 }
 #[cfg(test)]
 mod tests {
