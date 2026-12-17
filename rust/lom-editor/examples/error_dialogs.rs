@@ -33,6 +33,17 @@ impl Preview {
             "audio" => ("缺少试听组件", "无法试听音频“子彈咻咻_001”：原版音频试听组件缺失：C:/LoM Modkit/audio-decoder/vgmstream-cli.exe。请下载新版完整 Windows 包并完整解压，保留其中的 asset-extractor 和 audio-decoder 文件夹。内置更新不会补装这两个组件。".into()),
             "dynamic" => ("多段音效", "准备音频试听失败（exit code: 1）：此音频事件包含多段或动态混音，目前不能作为单段试听；请在游戏中确认".into()),
             "save" => ("保存失败", error_ui::capture(anyhow::anyhow!("Permission denied (os error 5)").context("C:/我的作品/story/chapter1.json").context("保存失败；修改仍保留在编辑器中。"))),
+            "conflict" => ("章节保存冲突", "保存失败；修改仍保留在编辑器中。\n章节已在编辑器外修改，未覆盖或删除：story/patch1.json。请先另存项目，避免旧窗口覆盖新进度".into()),
+            "syntax" => ("章节格式错误", "打开失败\nC:/作品\n无法读取章节 C:/作品/story/patch1.json: trailing comma at line 27 column 6".into()),
+            "choice" => {
+                let story = serde_json::json!({"story_schema":2,"id":"main","title":"山道初遇","start":"ask","nodes":[
+                    {"id":"ask","type":"choice","_editor":{"note":"客栈门前"},"options":[
+                        {"text":"回山","goto":"end"},{"text":"进店打听","goto":"ask_inn"}]},
+                    {"id":"end","type":"end"}]});
+                let issue = lom_core::release::compiler_issues("main", &story).remove(0);
+                project.stories.insert("main".into(), story);
+                ("选项跳转失效", issue.message)
+            }
             "open" => ("包内脚本与章节不一致", "打开失败\nC:/我的作品/测试模组.lommod\n包内 lua/chapter1.lua 不是由对应 story/chapter1.json 编译生成，拒绝导入".into()),
             "validation" => {
                 for (id, title, node) in [
@@ -78,14 +89,19 @@ impl eframe::App for Preview {
                 egui::ScrollArea::vertical()
                     .max_height(ctx.content_rect().height() * 0.5)
                     .show(ui, |ui| {
-                        error_ui::show(ui, &self.message);
+                        let target = error_location::resolve(&self.message, &self.project);
+                        error_ui::show_for_destination(ui, &self.message, &self.project, &target);
                         for issue in &self.issues {
                             ui.add_space(10.0);
                             ui.group(|ui| {
-                                ui.strong(error_location::issue_label(issue, &self.project));
-                                error_ui::show(ui, &issue.message);
                                 let target =
                                     error_location::issue_destination(issue, &self.project);
+                                error_ui::show_for_destination(
+                                    ui,
+                                    &issue.message,
+                                    &self.project,
+                                    &target,
+                                );
                                 let _ = ui.button(target.label());
                             });
                         }
@@ -93,6 +109,13 @@ impl eframe::App for Preview {
                     });
                 ui.add_space(16.0);
                 shell::dialog_buttons(ui, |ui| {
+                    let _ = ui.button(i18n::key("feedback.title"));
+                    let target = error_location::resolve(&self.message, &self.project);
+                    if error_ui::project_save_failed(&self.message) {
+                        let _ = ui.button("另存项目目录…");
+                    } else if target != error_location::Destination::Current {
+                        let _ = ui.button(target.label());
+                    }
                     ui.add_sized([80.0, 30.0], egui::Button::new("关闭"));
                 });
             });

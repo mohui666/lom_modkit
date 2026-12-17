@@ -1,4 +1,4 @@
 interface:
   display_name: "活侠传剧本制作"
-  short_description: "使用 Python 对象接口批量制作活侠传剧本，并通过 Rust CLI 校验和导出"
-  default_prompt: "使用 $lom-modkit-authoring，根据我的剧本编写 Python 制作脚本，生成可编辑工程和 MOD。"
+  short_description: "保留作者原文，核对活侠传人物关系，编排画面和声音，生成可编辑 MOD 工程"
+  default_prompt: "使用 $lom-modkit-authoring 保留我的剧本原文，核对人物关系，编排演出并复查音效，用 Python 生成可编辑工程和 MOD。"

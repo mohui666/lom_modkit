@@ -1,6 +1,6 @@
 # 测试入口与验证边界
 
-本版变化见 [1.7.6 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.6)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.7 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.7)。本页记录测试入口、观察结果和覆盖范围。
 
 ## 舞台画面和动态效果
 

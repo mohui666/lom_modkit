@@ -89,6 +89,14 @@ pub fn output_summary(command: &str, value: &Value, output: &Path) -> Value {
 pub fn sdk(target: &Path) -> Result<Value> {
     let package = target.join("lom_modkit");
     // Do not overwrite a user's modified SDK or scripts.
+    macro_rules! skill_file {
+        ($name:literal) => {
+            (
+                target.join(concat!("skill/lom-modkit-authoring/", $name)),
+                include_bytes!(concat!("../../../skills/lom-modkit-authoring/", $name)).to_vec(),
+            )
+        };
+    }
     let files = [
         (
             package.join("authoring.py"),
@@ -137,14 +145,14 @@ pub fn sdk(target: &Path) -> Result<Value> {
             target.join("cli_parameters.md"),
             include_bytes!("../../../docs/chs/cli_parameters.md").to_vec(),
         ),
-        (
-            target.join("skill/lom-modkit-authoring/SKILL.md"),
-            include_bytes!("../../../skills/lom-modkit-authoring/SKILL.md").to_vec(),
-        ),
-        (
-            target.join("skill/lom-modkit-authoring/agents/openai.yaml"),
-            include_bytes!("../../../skills/lom-modkit-authoring/agents/openai.yaml").to_vec(),
-        ),
+        skill_file!("SKILL.md"),
+        skill_file!("agents/openai.yaml"),
+        skill_file!("references/relationships.md"),
+        skill_file!("references/huoxia-wenbi.md"),
+        skill_file!("references/voices.json"),
+        skill_file!("references/workflow.md"),
+        skill_file!("scripts/story_context.py"),
+        skill_file!("scripts/review_audio.py"),
     ];
     for (path, _) in &files {
         ensure!(

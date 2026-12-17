@@ -16,6 +16,36 @@ fn cli(args: &[&str]) -> (i32, Value) {
 fn recipe(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_vec(value).unwrap()).unwrap();
 }
+
+#[test]
+fn sdk_bundles_the_complete_skill_and_checks_conflicts_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("sdk");
+    let skill = target.join("skill/lom-modkit-authoring");
+    let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/lom-modkit-authoring");
+    let args = ["sdk", "-o", target.to_str().unwrap()];
+    let (code, report) = cli(&args);
+    assert_eq!(code, 0, "{report}");
+    for section in ["", "agents", "references", "scripts"] {
+        for entry in fs::read_dir(original.join(section)).unwrap() {
+            let file = entry.unwrap().path();
+            if file.is_file() {
+                let path = file.strip_prefix(&original).unwrap();
+                assert!(
+                    fs::read(skill.join(path)).unwrap() == fs::read(&file).unwrap(),
+                    "{path:?}"
+                );
+            }
+        }
+    }
+    let other = dir.path().join("existing");
+    let edited = other.join("skill/lom-modkit-authoring/scripts/review_audio.py");
+    fs::create_dir_all(edited.parent().unwrap()).unwrap();
+    fs::write(&edited, "custom").unwrap();
+    assert_ne!(cli(&["sdk", "-o", other.to_str().unwrap()]).0, 0);
+    assert_eq!(fs::read_to_string(edited).unwrap(), "custom");
+    assert!(!other.join("lom_modkit/contract.json").exists());
+}
 #[test]
 fn catalog_filter_writes_full_matching_rows_and_only_summarizes_stdout() {
     let directory = tempfile::tempdir().unwrap();

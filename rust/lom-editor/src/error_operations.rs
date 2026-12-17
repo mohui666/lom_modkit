@@ -46,6 +46,11 @@ pub(crate) fn key(message: &str) -> Option<&'static str> {
     } else if has(&["无法连接下载地址"]) {
         "editor.error.ops_download_unavailable"
     } else if has(&[
+        "章节已在编辑器外修改，未覆盖或删除",
+        "资源已在编辑器外修改，未删除",
+    ]) {
+        "editor.error.conflict"
+    } else if has(&[
         "目标文件不属于当前项目",
         "目标资源不属于当前项目",
         "目标 manifest 不属于当前项目",

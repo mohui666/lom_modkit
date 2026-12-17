@@ -43,21 +43,25 @@ pub fn issue_label(issue: &lom_core::release::PreflightIssue, project: &Project)
     let Some(story) = project.stories.get(&issue.story_id) else {
         return issue_destination(issue, project).label();
     };
+    story_label(story, &issue.story_id, &issue.node_id)
+}
+
+pub fn story_label(story: &Value, story_id: &str, node_id: &str) -> String {
     let chapter = story["title"]
         .as_str()
         .filter(|title| !title.is_empty())
-        .unwrap_or(&issue.story_id);
+        .unwrap_or(story_id);
     if let Some((index, node)) = story["nodes"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
-        .find(|(_, node)| node["id"] == issue.node_id)
+        .find(|(_, node)| !node_id.is_empty() && node["id"] == node_id)
     {
         let note = node["_editor"]["note"]
             .as_str()
             .filter(|note| !note.is_empty())
-            .unwrap_or(&issue.node_id);
+            .unwrap_or(node_id);
         crate::i18n::message(
             "editor.error.issue_location",
             &[
@@ -117,6 +121,9 @@ pub fn field(message: &str) -> Option<String> {
         .chars()
         .take_while(|c| c.is_ascii_alphabetic() || *c == '_')
         .collect();
+    if prefix.is_empty() {
+        return None;
+    }
     let known = authoring_schema()["NODE_SCHEMAS"]
         .as_object()
         .unwrap()
@@ -128,7 +135,7 @@ pub fn field(message: &str) -> Option<String> {
                 .flatten()
                 .any(|field| field[0] == prefix)
         });
-    (!prefix.is_empty() && known).then_some(prefix)
+    known.then_some(prefix)
 }
 
 pub fn focus_field(ctx: &eframe::egui::Context, message: &str) {
@@ -173,30 +180,39 @@ pub fn resolve(message: &str, project: &Project) -> Destination {
     }
     // Only recognized validator prefixes identify nodes. A destination mentioned
     // inside an error must never be mistaken for the node that needs fixing.
-    let source = project.stories.keys().find(|id| {
-        message.contains(&format!("story/{id}.json"))
-            || message.contains(&format!("story\\{id}.json"))
-    });
+    static STORY_PATH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let source = STORY_PATH
+        .get_or_init(|| {
+            regex::Regex::new(r"(?:^|[\\/\s：:])story[\\/]([^\\/\r\n]+)\.json(?:$|[\s：:])")
+                .unwrap()
+        })
+        .captures(message)
+        .and_then(|m| m.get(1))
+        .map(|id| id.as_str());
     let node_id = message
         .split_once("节点 \"")
         .and_then(|(_, rest)| rest.split_once("\"("))
         .map(|(id, _)| id);
     if let Some(node_id) = node_id {
-        let matches: Vec<_> = project
+        let mut matches = project
             .stories
             .iter()
-            .filter(|(id, _)| source.is_none_or(|source| source == *id))
+            .filter(|(id, _)| source.is_none_or(|source| source == id.as_str()))
             .filter(|(_, story)| {
                 story["nodes"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .any(|node| node["id"] == node_id)
-            })
-            .collect();
-        if let [(story, _)] = matches.as_slice() {
-            return Destination::Story((*story).clone(), Some(node_id.into()));
+            });
+        if let (Some((story, _)), None) = (matches.next(), matches.next()) {
+            return Destination::Story(story.clone(), Some(node_id.into()));
         }
+        // Do not redirect an ambiguous node to another panel based on its ID.
+        return source
+            .filter(|id| project.stories.contains_key(*id))
+            .map(|id| Destination::Story(id.into(), None))
+            .unwrap_or(Destination::Current);
     }
     if message.contains("manifest.json")
         || message.contains("manifest.")
@@ -228,8 +244,8 @@ pub fn resolve(message: &str, project: &Project) -> Destination {
     if message.contains("scenario.json") || message.contains("invalid_scenario") {
         return Destination::Events;
     }
-    if let Some(story) = source {
-        return Destination::Story(story.clone(), None);
+    if let Some(story) = source.filter(|id| project.stories.contains_key(*id)) {
+        return Destination::Story(story.into(), None);
     }
     if ["asset-extractor", "预览素材", "提取", "preview_map"]
         .iter()

@@ -184,6 +184,9 @@ pub fn preset(key: &str) -> Option<Value> {
         }
         let mut operations = block_variables(block)
             .iter()
+            // A reveal consumes the scene's current ViewName on each route.
+            // Only an explicit background selection should assign a new one.
+            .filter(|var| **var != "ViewName")
             .map(|var| assign(flow_value(var), flow_default(var)))
             .collect::<Vec<_>>();
         operations.push(action(call(

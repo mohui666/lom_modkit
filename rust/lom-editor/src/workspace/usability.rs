@@ -240,7 +240,9 @@ impl App {
                         if self.diagnostics.is_empty() {
                             ui.label(crate::i18n::key("usability.problems.none"));
                         }
-                        for issue in &self.diagnostics {
+                        for (index, issue) in self.diagnostics.iter().enumerate() {
+                            let target =
+                                crate::error_location::issue_destination(issue, &self.project);
                             ui.horizontal_wrapped(|ui| {
                                 ui.colored_label(
                                     if issue.severity == "error" {
@@ -254,20 +256,31 @@ impl App {
                                         "usability.problems.warning"
                                     }),
                                 );
-                                if ui
-                                    .link(crate::error_location::issue_label(issue, &self.project))
-                                    .clicked()
-                                {
-                                    location = Some((
-                                        crate::error_location::issue_destination(
-                                            issue,
-                                            &self.project,
-                                        ),
-                                        issue.message.clone(),
-                                    ));
+                                let label =
+                                    crate::error_location::issue_label(issue, &self.project);
+                                if target == crate::error_location::Destination::Current {
+                                    ui.label(label);
+                                } else if ui.link(label).clicked() {
+                                    location = Some((target, issue.message.clone()));
                                 }
-                                ui.label(&issue.message);
+                                if issue.code != "compiler_error" {
+                                    ui.label(&issue.message);
+                                }
                             });
+                            if issue.code == "compiler_error" {
+                                let node = self
+                                    .project
+                                    .stories
+                                    .get(&issue.story_id)
+                                    .and_then(|story| story["nodes"].as_array())
+                                    .and_then(|nodes| {
+                                        nodes.iter().find(|n| n["id"] == issue.node_id)
+                                    });
+                                ui.push_id(index, |ui| {
+                                    crate::error_ui::show_problem(ui, &issue.message, node);
+                                });
+                                ui.separator();
+                            }
                         }
                     });
             });

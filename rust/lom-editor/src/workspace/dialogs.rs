@@ -64,56 +64,34 @@ impl App {
             let mut close = false;
             let mut locate = false;
             let mut report = false;
-            let mut issue_location = None;
+            let mut save_as = false;
+            let failed_save = crate::error_ui::project_save_failed(&message);
             let destination = crate::error_location::resolve(&message, &self.project);
             egui::Modal::new(egui::Id::new("operation-error"))
                 .frame(shell::dialog_frame_for(ctx))
                 .show(ctx, |ui| {
                     ui.set_width(460.0_f32.min(ctx.content_rect().width() - 80.0));
                     close |= shell::dialog_header(ui, &crate::error_ui::title(&message));
+                    // Preflight findings belong to the persistent problems panel.
+                    // A later file or playback failure must not inherit those findings.
                     egui::ScrollArea::vertical()
+                        .id_salt(&message)
                         .max_height(ctx.content_rect().height() * 0.5)
                         .show(ui, |ui| {
-                            crate::error_ui::show(ui, &message);
-                            for issue in &self.error_issues {
-                                ui.add_space(10.0);
-                                ui.group(|ui| {
-                                    ui.strong(crate::error_location::issue_label(
-                                        issue,
-                                        &self.project,
-                                    ));
-                                    crate::error_ui::show(ui, &issue.message);
-                                    let target = crate::error_location::issue_destination(
-                                        issue,
-                                        &self.project,
-                                    );
-                                    if target != crate::error_location::Destination::Current
-                                        && ui.button(target.label()).clicked()
-                                    {
-                                        issue_location = Some((target, issue.message.clone()));
-                                    }
-                                });
-                            }
-                            crate::error_ui::copy_button(ui, || {
-                                if self.error_issues.is_empty() {
-                                    message.clone()
-                                } else {
-                                    format!(
-                                        "{message}\n\n{}",
-                                        crate::error_location::issue_report(
-                                            &self.error_issues,
-                                            &self.project
-                                        )
-                                    )
-                                }
-                            });
+                            crate::error_ui::show_for_destination(
+                                ui,
+                                &message,
+                                &self.project,
+                                &destination,
+                            );
+                            crate::error_ui::copy_button(ui, || message.clone());
                         });
                     ui.add_space(16.0);
                     shell::dialog_buttons(ui, |ui| {
                         report = ui.button(crate::i18n::key("feedback.title")).clicked();
-                        if self.error_issues.is_empty()
-                            && destination != crate::error_location::Destination::Current
-                        {
+                        if failed_save {
+                            save_as = ui.button(tr("另存项目目录…")).clicked();
+                        } else if destination != crate::error_location::Destination::Current {
                             locate = ui
                                 .button(crate::error_location::action_label(&message, &destination))
                                 .clicked();
@@ -127,14 +105,17 @@ impl App {
                 self.open_feedback(Some(&message));
                 return;
             }
-            if close || escape_pressed || locate || issue_location.is_some() {
+            if save_as {
                 self.error = None;
-                self.error_issues.clear();
+                if !self.save(true) && self.error.is_none() {
+                    self.error = Some(message);
+                }
+                return;
             }
-            if let Some((target, detail)) = issue_location {
-                crate::error_location::focus_field(ctx, &detail);
-                self.go_to_problem(ctx, target);
-            } else if locate {
+            if close || escape_pressed || locate {
+                self.error = None;
+            }
+            if locate {
                 crate::error_location::focus_field(ctx, &message);
                 self.go_to_problem(ctx, destination);
             }
