@@ -1,6 +1,128 @@
 use super::*;
 
 #[test]
+fn text_mod_dialog_accepts_a_dropped_file_without_touching_current_work() {
+    let ctx = egui::Context::default();
+    let mut app = app();
+    let before = snapshot(&app.project);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("山门.MD");
+    let text = "赵活：开门。";
+    std::fs::write(&path, text).unwrap();
+    let input = egui::RawInput {
+        dropped_files: vec![egui::DroppedFile {
+            path: Some(path.clone()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.file_drop_dialog(ctx));
+    assert!(app.text_mod.open);
+    assert!(app.error.is_none());
+    assert!(before == snapshot(&app.project));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
+fn text_mod_dialog_reviews_then_corrects_only_the_chosen_source_line() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = app();
+    app.managed_tab = true;
+    app.text_mod.novel();
+    let draw = |app: &mut App, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1250., 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.dialogs(ctx),
+        )
+    };
+    let mut out = draw(&mut app, vec![]);
+    let review = crate::i18n::message("text_mod.review", &[("count", "2".into())]);
+    for button in [
+        review,
+        crate::i18n::key("text_mod.dismiss"),
+        crate::i18n::key("text_mod.literal"),
+        crate::i18n::key("text_mod.apply"),
+        crate::i18n::key("text_mod.edit"),
+    ] {
+        let event = click_named_option(&out, &button);
+        draw(&mut app, vec![event]);
+        out = draw(&mut app, vec![]);
+    }
+    let Some(Pending::FromText(project)) = app.tab_action else {
+        panic!("Expected a new project");
+    };
+    let nodes = &project.stories["main"]["nodes"];
+    assert_eq!(nodes[5]["text"], "这么晚了，谁来敲门？");
+    assert_eq!(nodes[8]["mode"], "narrative");
+    assert_eq!(nodes[8]["text"], "赵活（压低声音）：别叫大师兄听见。");
+    assert_eq!(nodes[9]["character"], "sister1");
+    assert_eq!(nodes[11]["text"], "在你脚底下。");
+}
+
+#[test]
+fn text_mod_dialog_walks_each_choice_then_opens_an_independent_editable_tab() {
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut app = app();
+    app.managed_tab = true;
+    let before = snapshot(&app.project);
+    let draw = |app: &mut App, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1250., 900.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                app.shortcuts(ctx);
+                app.dialogs(ctx);
+            },
+        )
+    };
+    app.text_mod.open = true;
+    for (choice, ending) in [("撑开看看", "我说我那件袍子"), ("往她那边", "她把伞撑在了")]
+    {
+        let out = draw(&mut app, vec![]);
+        let example = click_named_option(&out, &crate::i18n::key("text_mod.sample"));
+        let out = draw(&mut app, vec![example]);
+        let click = click_named_option(&out, choice);
+        draw(&mut app, vec![click]);
+        let out = draw(&mut app, vec![]);
+        let nodes = &out.platform_output.accesskit_update.as_ref().unwrap().nodes;
+        assert!(nodes.iter().any(|(_, n)| n
+            .value()
+            .or(n.label())
+            .is_some_and(|s| s.starts_with(ending))));
+    }
+    let out = draw(
+        &mut app,
+        vec![key_event(egui::Key::N, egui::Modifiers::COMMAND)],
+    );
+    assert!(app.tab_action.is_none());
+    let edit = click_named_option(&out, &crate::i18n::key("text_mod.edit"));
+    draw(&mut app, vec![edit]);
+    assert!(!app.text_mod.open);
+    assert!(before == snapshot(&app.project));
+    let next = app.tab_action.take().unwrap();
+    assert!(matches!(next, Pending::FromText(_)));
+    app.perform(next, &ctx);
+    assert_eq!(app.project.stories.len(), 3);
+    assert!(app.dirty());
+    assert!(app.project.source.is_none());
+}
+
+#[test]
 #[ignore = "manual timing of editor hot paths on a large project"]
 fn manual_editor_performance_check() {
     fn measure(label: &str, runs: usize, mut operation: impl FnMut()) {

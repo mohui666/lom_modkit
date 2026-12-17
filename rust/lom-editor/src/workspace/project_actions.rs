@@ -474,6 +474,12 @@ impl App {
             }
             Pending::New => self.install(Project::new_scenario("sandbox")),
             Pending::NewAddon => self.install(Project::new_scenario("addon")),
+            Pending::FromText(project) => {
+                self.install(*project);
+                self.saved.manifest = json!({});
+                self.document_dirty = true;
+                self.status = crate::i18n::key("text_mod.created");
+            }
             Pending::NewVanillaPatch => match Project::new_vanilla_patch("ch1_1") {
                 Ok(project) => {
                     self.install(project);

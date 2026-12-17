@@ -457,6 +457,7 @@ impl Workspace {
             || app.video_dialog.is_some()
             || app.font_conversion_dialog.is_some()
             || app.feedback_dialog.is_some()
+            || app.text_mod.open
             || app.pending_template.is_some()
             || !app.recovery_candidates.is_empty()
     }

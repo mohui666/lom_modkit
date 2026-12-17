@@ -1,6 +1,10 @@
 # 测试入口与验证边界
 
-本版变化见 [1.7.8 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.8)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.9 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.9)。本页记录测试入口、观察结果和覆盖范围。
+
+## 文本生成 MOD
+
+运行 `cargo test --locked -p lom-core --test text_mod` 和 `cargo test --locked -p lom-editor --bin lom-editor text_mod_dialog`。用《山门来信》核对混排对白、逐行纠正和两个选项的去向。三个章节的场景应为外堡夜晚，试读应显示替换提示。再用《借一场雨》检查导出、回读、修改和重导出，确认新作品使用独立存档编号且不覆盖已有文件。
 
 ## 界面主题与预览定位
 
