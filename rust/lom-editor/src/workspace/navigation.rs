@@ -46,6 +46,7 @@ impl App {
             || self.video_dialog.is_some()
             || self.font_conversion_dialog.is_some()
             || self.feedback_dialog.is_some()
+            || self.text_mod.open
             || self.settings_open
             || self.updater.open
             || self.tools_panel.dialog_open()
@@ -231,6 +232,10 @@ impl App {
                             if ui.button(crate::i18n::key("editor.workspace.new_extra")).clicked() {
                                 ui.close();
                                 self.request(Pending::NewAddon,ctx);
+                            }
+                            if ui.button(crate::i18n::key("text_mod.title")).clicked() {
+                                ui.close();
+                                self.text_mod.open = true;
                             }
                             ui.menu_button(tr("从模板新建"), |ui| {
                                 let templates: Value = serde_json::from_str(include_str!(

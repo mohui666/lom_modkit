@@ -297,6 +297,15 @@ impl App {
                 .filter_map(|file| file.path.clone())
                 .collect::<Vec<_>>()
         });
+        if let [path] = paths.as_slice() {
+            if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt") || e.eq_ignore_ascii_case("md"))
+                && self.file_drop.is_none() && self.pending.is_none() && self.error.is_none()
+            {
+                self.text_mod.import(path);
+                return;
+            }
+        }
+        if self.text_mod.open { return; }
         if !paths.is_empty()
             && self.file_drop.is_none()
             && self.recordings.is_none()

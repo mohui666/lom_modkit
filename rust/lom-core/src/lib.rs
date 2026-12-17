@@ -32,6 +32,7 @@ pub mod project_merge;
 pub mod release;
 pub mod story_bookmarks;
 pub mod story_routes;
+pub mod text_mod;
 pub mod validate;
 mod vanilla_delta;
 pub mod vanilla_import;

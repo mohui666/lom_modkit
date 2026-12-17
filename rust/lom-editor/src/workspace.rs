@@ -43,6 +43,7 @@ mod step_deletion;
 mod steps;
 mod tabs;
 mod text_edit;
+mod text_mod;
 mod timeline_audio;
 mod tools;
 mod usability;
@@ -90,6 +91,7 @@ enum Pending {
     OpenVanillaRoutes,
     OpenVanillaBookmark(lom_core::story_bookmarks::Bookmark),
     Template(String),
+    FromText(Box<Project>),
     Recover(PathBuf),
     OpenCheckpoint(PathBuf),
     Open(PathBuf),
@@ -222,6 +224,7 @@ struct App {
     status: String,
     error: Option<String>,
     feedback_dialog: Option<crate::feedback::Dialog>,
+    text_mod: text_mod::Dialog,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
     last: Snapshot,
@@ -485,10 +488,10 @@ pub fn run() -> eframe::Result {
                 if !matches!(
                     panel,
                     "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
-                        | "native-library" | "native-entry" | "scene-picker"
+                        | "native-library" | "native-entry" | "scene-picker" | "text-mod" | "text-mod-novel"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker"
+                        "--screenshot-panel 需要 settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -565,6 +568,8 @@ pub fn run() -> eframe::Result {
                 }
                 match screenshot_panel.as_deref() {
                     Some("settings") => app.settings_open = true,
+                    Some("text-mod") => app.text_mod.example(),
+                    Some("text-mod-novel") => app.text_mod.novel(),
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("game") => app.open_tool_page(ToolPage::Game),
@@ -767,6 +772,7 @@ impl App {
             status: String::new(),
             error,
             feedback_dialog: None,
+            text_mod: Default::default(),
             undo: vec![],
             redo: vec![],
             last: snap.clone(),
@@ -982,6 +988,7 @@ impl eframe::App for App {
             }
         }
         if self.chapter_dialog.is_none()
+            && !self.text_mod.open
             && self.project_choice.is_none()
             && self.delete_chapter_dialog.is_none()
             && self.step_delete_dialog.is_none()

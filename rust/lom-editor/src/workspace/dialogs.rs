@@ -50,6 +50,10 @@ impl App {
         })
     }
     pub(super) fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.text_mod.open && self.pending.is_none() && self.error.is_none() {
+            self.text_mod_dialog(ctx);
+            return;
+        }
         if let Some(dialog) = &mut self.feedback_dialog {
             if dialog.show(ctx) {
                 self.feedback_dialog = None;

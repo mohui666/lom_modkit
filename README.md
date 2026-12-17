@@ -2,15 +2,15 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.7.8 · Windows x64 · 只需一个 exe**
+**当前版本 1.7.9 · Windows x64 · 只需一个 exe**
 
-支持《活侠传》1.0.6001.5。打开「设置 → 常规 → 界面主题」，可从 15 套配色中挑选。换用新增的 10 套主题后，拖动预览进度条即可定位到本章的任一步。
+支持《活侠传》1.0.6001.5。打开「文件 → 新建项目 → [文本生成 MOD](docs/chs/software_usage.md#文本生成-mod)」，粘贴小说或剧本就能试读分支、核对人物，再导出可编辑的 MOD。全程离线，无需 AI。
 
 [挑选主题和定位步骤](docs/chs/software_usage.md#界面主题与预览进度条) · [报错后修改哪里](docs/chs/software_usage.md#报错后修改哪里) · [使用 LLM Kit 辅助制作](docs/chs/ai_cli.md)
 
 [练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
 
-[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.8/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.7.8/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.8) · [全部文档](docs/README.md)
+[国内下载](https://toolbox.mahui.site/downloads/lom-modkit/v1.7.9/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.7.9/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.9) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -23,11 +23,12 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.7.8，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.7.9，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
 | 安装、更新、配置游戏 | [Windows 快速开始](docs/chs/windows_quick_start.md) |
+| 粘贴原文，离线生成可编辑 MOD | [文本生成 MOD](docs/chs/software_usage.md#文本生成-mod) · [小说混排](samples/text-mod/山门来信.txt) · [双结局示例](samples/text-mod/借一场雨.txt) |
 | 编写剧情、预览和导出 | [软件使用教程](docs/chs/software_usage.md) |
 | 改稿、决斗构图、分支试玩与视频校对 | [创作工具与送信支线练习](docs/chs/author_tools.md) |
 | 添加屏幕闪光、渐变遮罩等原版演出 | [原版指令库](docs/chs/software_usage.md#原版指令库) |
