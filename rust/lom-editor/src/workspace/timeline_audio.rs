@@ -33,8 +33,9 @@ impl App {
             let line=self.trial_line.as_ref().unwrap_or(&story["nodes"][self.selected]);
             if self.preview_audio.location().is_none() {
                 self.audio.stop();
+                let path = self.preview.preview_path(story, self.document_revision, &id).unwrap_or_default();
                 self.preview_audio
-                    .begin_line(&self.current, story, self.selected, line);
+                    .begin_line(&self.current, story, self.selected, line, &path);
             } else if self.preview_audio.location() != Some(&(self.current.clone(), id)) {
                 self.preview_audio
                     .enter(&self.current, line);

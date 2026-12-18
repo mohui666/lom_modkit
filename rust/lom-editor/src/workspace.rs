@@ -26,6 +26,7 @@ mod navigation;
 mod original_content;
 mod original_context;
 mod preview_panel;
+mod preview_routes;
 mod project_actions;
 mod project_io;
 mod properties;
@@ -299,6 +300,7 @@ struct App {
     locale: String,
     auto: bool,
     preview_waiting_branch: bool,
+    route_picker_open: bool,
     last_step: Instant,
     preview_elapsed: Option<f64>,
     preview_location: (String, usize),
@@ -457,6 +459,7 @@ pub fn run() -> eframe::Result {
     let mut open = None;
     let mut screenshot = None;
     let mut screenshot_panel = None;
+    let mut screenshot_routes = Vec::new();
     let mut screenshot_theme = None;
     let mut screenshot_video = None;
     let mut initial_chapter = None;
@@ -467,6 +470,14 @@ pub fn run() -> eframe::Result {
             "--screenshot" => {
                 i += 1;
                 screenshot = args.get(i).map(PathBuf::from);
+            }
+            "--screenshot-route" => {
+                i += 1;
+                let Some((from, to)) = args.get(i).and_then(|arg| arg.split_once('=')) else {
+                    eprintln!("--screenshot-route 需要 分支ID=目标ID");
+                    std::process::exit(2);
+                };
+                screenshot_routes.push((from.to_owned(), to.to_owned()));
             }
             "--screenshot-video" => {
                 i += 1;
@@ -487,11 +498,11 @@ pub fn run() -> eframe::Result {
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
                 if !matches!(
                     panel,
-                    "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
+                    "preview-route" | "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
                         | "native-library" | "native-entry" | "scene-picker" | "text-mod" | "text-mod-novel"
                 ) {
                     eprintln!(
-                        "--screenshot-panel 需要 settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -559,6 +570,14 @@ pub fn run() -> eframe::Result {
                 }
             }
             if app.screenshot.is_some() {
+                for (from, to) in screenshot_routes {
+                    let story = &app.project.stories[&app.current];
+                    app.preview.choose_route(story, app.document_revision, &from, Some(&to));
+                    if app.preview.sync_routes(story, app.document_revision).choices().get(&from) != Some(&to) {
+                        eprintln!("找不到可预览的分支连线 {from} → {to}");
+                        std::process::exit(2);
+                    }
+                }
                 if let Some(theme) = screenshot_theme {
                     app.theme = theme;
                     shell::apply_theme(&cc.egui_ctx, theme);
@@ -567,6 +586,7 @@ pub fn run() -> eframe::Result {
                     app.movie.load(&cc.egui_ctx, path);
                 }
                 match screenshot_panel.as_deref() {
+                    Some("preview-route") => app.route_picker_open = true,
                     Some("settings") => app.settings_open = true,
                     Some("text-mod") => app.text_mod.example(),
                     Some("text-mod-novel") => app.text_mod.novel(),
@@ -854,6 +874,7 @@ impl App {
             locale: "cht".into(),
             auto: false,
             preview_waiting_branch: false,
+            route_picker_open: false,
             last_step: Instant::now(),
             preview_elapsed: None,
             preview_location: (String::new(), usize::MAX),

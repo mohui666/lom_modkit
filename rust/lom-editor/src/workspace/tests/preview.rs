@@ -523,3 +523,148 @@ fn preview_drag_and_corner_resize_commit_one_undo_each() {
     app.redo();
     assert_eq!(app.story().clone(), deleted);
 }
+
+#[test]
+fn imported_nested_preview_can_select_skipped_arms_and_restore_auto_without_edits() {
+    let mut app = app();
+    let mut project = Project::new();
+    let story = json!({"id":"main","story_schema":2,"vanilla_import":{"schema":2},"start":"outer","nodes":[
+        {"id":"outer","type":"native_branch","success":"short","failure":"inner"},
+        {"id":"short","type":"scene","view":"library","goto":"join"},
+        {"id":"inner","type":"native_branch","success":"long","failure":"join"},
+        {"id":"long","type":"scene","view":"bamboo_villa_dusk"},
+        {"id":"actor","type":"show","character":"player","position":"L1"},
+        {"id":"track","type":"music","name":"user:theme"},
+        {"id":"join","type":"wait","seconds":0.1},
+        {"id":"later","type":"say","text":"汇合之后"},
+        {"id":"end","type":"end"}
+    ]});
+    project.stories.insert("main".into(), story.clone());
+    app.install(project);
+    app.selected = 7;
+    app.sync_preview_selection();
+    let rev = app.document_revision;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let frame = |app: &mut App, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280., 850.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.right(ctx),
+        )
+    };
+    frame(&mut app, vec![]);
+    let output = frame(&mut app, vec![]);
+    frame(&mut app, vec![click_named_option(&output, &tr("预览路线"))]);
+    assert!(app.route_picker_open);
+    let output = frame(&mut app, vec![]);
+    let click = click_named_option(&output, &format!("{}  →  4", tr("条件成立")));
+    frame(&mut app, vec![click]);
+    assert!(app.route_picker_open);
+    let s = &app.project.stories["main"];
+    let p = &mut app.preview;
+    assert_eq!(
+        p.sync_routes(s, rev).choices().get("outer").unwrap(),
+        "inner"
+    );
+    let stage = p.state_versioned(s, "later", rev);
+    assert_eq!(stage["view"], "bamboo_villa_dusk");
+    assert!(stage["actors"]["player"].is_object());
+    assert_eq!(stage["music"]["name"], "user:theme");
+    assert!(p.state_before_versioned(s, "join", rev)["actors"]["player"].is_object());
+    let mut copy = s.clone();
+    let edit = crate::preview_layout::Change {
+        target: crate::preview_layout::Target::Character("player".into()),
+        x: 35.,
+        y: 0.,
+        scale: 100.,
+        effect_scale: None,
+    };
+    crate::preview_layout::apply_preview(&mut copy, 7, &edit, p, rev).unwrap();
+    assert_eq!(p.state_versioned(s, "short", rev)["view"], "library");
+    assert_eq!(
+        p.state_versioned(s, "later", rev)["view"],
+        "bamboo_villa_dusk"
+    );
+    let mut changed = s.clone();
+    changed["nodes"][7]["text"] = json!("修改台词");
+    assert_eq!(
+        p.state_versioned(&changed, "later", rev + 1)["view"],
+        "bamboo_villa_dusk"
+    );
+    p.choose_route(s, rev, "outer", Some("short"));
+    assert_eq!(p.state_versioned(s, "later", rev)["view"], "library");
+    p.choose_route(s, rev, "inner", Some("long"));
+    assert_eq!(
+        p.state_versioned(s, "later", rev)["view"],
+        "bamboo_villa_dusk"
+    );
+    p.choose_route(s, rev, "inner", Some("join"));
+    let empty = p.state_versioned(s, "later", rev);
+    assert!(empty["view"].is_null() && empty["actors"]["player"].is_null());
+    p.choose_route(s, rev, "", None);
+    assert_eq!(
+        p.state_versioned(s, "later", rev),
+        &preview::simulate(s, "later")
+    );
+    p.choose_route(s, rev, "inner", Some("long"));
+    changed["nodes"][2]["success"] = json!("join");
+    assert!(!p
+        .sync_routes(&changed, rev + 1)
+        .choices()
+        .contains_key("inner"));
+    assert_eq!(app.selected, 7);
+    assert_eq!(app.story(), &story);
+    assert!(!app.dirty());
+}
+
+#[test]
+fn native_playback_pauses_for_an_exit_then_keeps_the_chosen_route_through_the_merge() {
+    let mut app = app();
+    let source = lom_core::vanilla_import::import(
+        "setsaydialog(saydialogs.narrative)\nsetcharacter(narrative)\nif original then\nsay(\"岔路对白\")\nend\nsay(\"汇合对白\")\n",
+        "main", "原版分支", "DEMO", &BTreeMap::new()
+    ).unwrap();
+    let mut project = Project::new();
+    project.stories.insert("main".into(), source);
+    app.install(project);
+    let branch = app.story()["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|n| n["type"] == "native_branch")
+        .unwrap();
+    let yes = app.story()["nodes"][branch]["success"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.selected = branch;
+    app.sync_preview_selection();
+    app.auto = true;
+    app.last_step = Instant::now() - Duration::from_secs(60);
+    app.advance_preview();
+    assert!(app.route_picker_open && app.preview_waiting_branch);
+    app.follow_preview_target(&yes);
+    let index = app.selected;
+    assert_ne!(index, branch);
+    app.selected = branch;
+    app.sync_preview_selection();
+    app.auto = true;
+    app.last_step = Instant::now() - Duration::from_secs(60);
+    app.advance_preview();
+    assert_eq!(app.selected, index);
+    assert!(app.auto && !app.preview_waiting_branch);
+    let fresh = app.project.clone();
+    app.install(fresh);
+    assert!(app
+        .preview
+        .sync_routes(&app.project.stories["main"], app.document_revision)
+        .choices()
+        .is_empty());
+}

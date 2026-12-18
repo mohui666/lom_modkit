@@ -152,6 +152,10 @@ impl App {
         let location = (self.current.clone(), self.selected);
         if self.preview_location != location {
             if self.preview_location.0 != self.current {
+                if !self.preview_location.0.is_empty() {
+                    self.preview.reset_routes();
+                    self.route_picker_open = false;
+                }
                 self.invalidate_document();
             }
             self.preview_audio.stop();
@@ -193,8 +197,24 @@ impl App {
                 "quest_check",
                 "persistent_check",
                 "custom_flag_check",
+                "native_branch",
             ];
             if branching.contains(&node["type"].as_str().unwrap_or("")) {
+                let id = node["id"].as_str().unwrap_or("");
+                if let Some(next) = self.preview.sync_routes(story, self.document_revision)
+                    .playback_exit(id).map(str::to_owned)
+                {
+                    self.follow_preview_target(&next);
+                    return;
+                }
+                if node["type"] != "choice" {
+                    let targets = lom_core::analysis::successors(story, self.selected);
+                    if targets.len() == 1 && story["nodes"].as_array().is_some_and(|ns| ns.iter().any(|n| n["id"] == targets[0])) {
+                        self.follow_preview_target(&targets[0]);
+                        return;
+                    }
+                    self.route_picker_open = true;
+                }
                 self.preview_waiting_branch = true;
                 self.preview_elapsed = Some(self.preview_pace.duration(node));
                 self.status = "流程在条件或选项处分叉，等待选择后继续播放".into();
@@ -382,6 +402,7 @@ impl App {
         let mut stop = false;
         let mut check = false;
         let mut target = None;
+        let mut route_anchor = None;
         let mut lua_export = None;
         let panel = egui::SidePanel::right("preview")
             .frame(surface(ctx, true))
@@ -465,6 +486,27 @@ impl App {
                 let trusted = matches!(preview_story, std::borrow::Cow::Borrowed(_));
                 match self.view {
                     View::Stage => {
+                        let routes = self.preview.sync_routes(story, self.document_revision);
+                        if routes.has_forks() {
+                            let count = routes.choices().len();
+                            ui.horizontal_wrapped(|ui| {
+                                let button = ui.selectable_label(self.route_picker_open, tr("预览路线"));
+                                route_anchor = Some(button.rect);
+                                if button.clicked() {
+                                    self.route_picker_open = !self.route_picker_open;
+                                }
+                                if count == 0 {
+                                    ui.weak(tr("自动选线"));
+                                } else {
+                                    ui.label(format!("{} {count}", tr("已选分支")));
+                                    if !self.route_picker_open && ui.small_button(tr("恢复自动")).clicked() {
+                                        self.preview.choose_route(story, self.document_revision, "", None);
+                                        self.preview_audio.stop();
+                                        self.preview_buffering = None;
+                                    }
+                                }
+                            });
+                        }
                         let inspection = if trusted {
                             self.preview.stage_inspector_versioned(
                                 ui,
@@ -808,6 +850,11 @@ impl App {
         if check {
             self.compile();
         }
+        if self.view == View::Stage && self.route_picker_open {
+            if let Some(anchor) = route_anchor {
+                self.preview_route_window(ctx, anchor);
+            }
+        }
         if let Some(target) = target {
             self.follow_preview_target(&target);
         }
@@ -828,7 +875,7 @@ impl App {
         }
         if let Some(change) = self.preview.layout_edit.take() {
             let mut next = self.story().clone();
-            match crate::preview_layout::apply(&mut next, self.selected, &change) {
+            match crate::preview_layout::apply_preview(&mut next, self.selected, &change, &mut self.preview, self.document_revision) {
                 Ok(selected) => {
                     self.track();
                     self.flush();
