@@ -888,6 +888,9 @@ impl App {
                                         let (r,_)=ui.allocate_exact_size(Vec2::splat(30.),egui::Sense::hover());
                                         crate::forms::gallery::thumbnail(ui,r,cid,Some(node["portrait"].as_str().unwrap_or("normal")),true);
                                     }
+                                } else if modern && shell::studio::character_icon(node["type"].as_str().unwrap_or("")) {
+                                    let (r, _) = ui.allocate_exact_size(Vec2::splat(17.), egui::Sense::hover());
+                                    shell::studio::icon(ui.painter(), r.center(), "character", ui.visuals().hyperlink_color);
                                 } else if !scene && !modern {
                                     ui.add_space(10.);
                                 }

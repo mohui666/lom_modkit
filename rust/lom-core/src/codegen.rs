@@ -397,6 +397,33 @@ fn gameplay_config(node: &Value, scalar: &[&str], lists: &[(&str, &[&str])]) -> 
     }
     parts.join(";")
 }
+fn check_expression(node: &Value) -> Result<String> {
+    let kind = s(node, "type");
+    Ok(match kind {
+        "stat_check" | "affinity_check" | "talent_check" | "persistent_check"
+        | "custom_flag_check" => {
+            let expr = match kind {
+                "stat_check" => format!("luamanager.GetStatData({}, 1)", q(node, "key")),
+                "affinity_check" => format!("mod_affinity_value({})", q(node, "character")),
+                "talent_check" => format!("mod_talent_level({})", q(node, "talent")),
+                "custom_flag_check" => format!("((modvars and modvars[{}]) or 0)", q(node, "key")),
+                _ => format!("mod_persistent_get({})", q(node, "key")),
+            };
+            format!("{expr} {} {}", s(node, "op"), n(node, "value", json!(0)))
+        }
+        "item_check" => {
+            let mut expr = format!("mod_has_item({}, {})", q(node, "category"), q(node, "item"));
+            if b(node, "invert", false) {
+                expr = format!("not ({expr})");
+            }
+            expr
+        }
+        "quest_check" => format!("mod_quest_state({}) == {}", q(node, "quest"), q(node, "state")),
+        "flag_check" => flag_check_expression(node),
+        _ => bail!("不支持的选项解锁条件 {kind}"),
+    })
+}
+
 pub(crate) fn flag_check_expression(node: &Value) -> String {
     let source = s(node, "source");
     let mut expr = match source {
@@ -1054,6 +1081,17 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 out.push("\tlocal option1 = {}".into());
                 for (i, opt) in arr(node, "options").iter().enumerate() {
                     out.push(format!("\toption1[{}] = {}", i + 1, q(opt, "text")));
+                    let conditions = arr(opt, "conditions");
+                    if !conditions.is_empty() {
+                        let join = if opt["match"] == "any" { " or " } else { " and " };
+                        let expr = conditions.iter()
+                            .map(|row| check_expression(row).map(|e| format!("({e})")))
+                            .collect::<Result<Vec<_>>>()?.join(join);
+                        // Fungus.choose strips one leading ~ and disables that button.
+                        // Keep the original slot for callbacks, video presets and echoes.
+                        let slot = i + 1;
+                        out.push(format!("\tif not ({expr}) then option1[{slot}] = \"~\" .. option1[{slot}] end"));
+                    }
                 }
                 out.extend([
                     "\tlocal choice1 = choose(option1)".into(),
@@ -1743,27 +1781,9 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
             out.push("\tmod_custom_shop_end()".into());
         }
         "stat_check" | "affinity_check" | "talent_check" | "persistent_check"
-        | "custom_flag_check" => {
-            let expr = match kind {
-                "stat_check" => format!("luamanager.GetStatData({}, 1)", q(node, "key")),
-                "affinity_check" => format!("mod_affinity_value({c})"),
-                "talent_check" => format!("mod_talent_level({})", q(node, "talent")),
-                "custom_flag_check" => format!("((modvars and modvars[{}]) or 0)", q(node, "key")),
-                _ => format!("mod_persistent_get({})", q(node, "key")),
-            };
-            out = check(
-                format!("{expr} {} {}", s(node, "op"), n(node, "value", json!(0))),
-                node,
-            );
+        | "custom_flag_check" | "item_check" | "flag_check" | "quest_check" => {
+            out = check(check_expression(node)?, node);
         }
-        "item_check" => {
-            let mut expr = format!("mod_has_item({}, {})", q(node, "category"), q(node, "item"));
-            if b(node, "invert", false) {
-                expr = format!("not ({expr})");
-            }
-            out = check(expr, node);
-        }
-        "flag_check" => out = check(flag_check_expression(node), node),
         "activity" => {
             if truth(node, "message") {
                 out.push(call("mainui.DisplayMessageText", &[q(node, "message")]));
@@ -1799,16 +1819,6 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 out.push(call("mainui.DisplayMessageText", &[q(node, "message")]));
             }
             out.push(call("mod_quest_set", &[q(node, "quest"), q(node, "op")]));
-        }
-        "quest_check" => {
-            out = check(
-                format!(
-                    "mod_quest_state({}) == {}",
-                    q(node, "quest"),
-                    q(node, "state")
-                ),
-                node,
-            )
         }
         "custom_flag" => {
             let key = q(node, "key");

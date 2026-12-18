@@ -3,6 +3,7 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use serde_json::{json, Value};
 
 mod branch_conditions;
+mod choice_unlock;
 #[cfg(test)]
 mod camera_characters_tests;
 mod combat_sections;
@@ -1119,6 +1120,10 @@ impl Catalog {
                         ui.ctx().data_mut(|d| d.remove::<String>(egui::Id::new("problem-field")));
                     }
                     changed |= field.inner;
+                    if node[key].as_array().is_some_and(|rows| !rows.is_empty()
+                        && rows.iter().all(|r| r.get("conditions").is_some())) {
+                        ui.colored_label(ui.visuals().warn_fg_color, crate::i18n::key("unlock.fallback"));
+                    }
                     continue;
                 }
                 changed |= self.field(
@@ -1715,7 +1720,7 @@ impl Catalog {
             }
             return changed;
         }
-        if key == "value" && node["type"] == "stat_set" && node["key"] == "lover" {
+        if key == "value" && matches!(node["type"].as_str(), Some("stat_set" | "stat_check")) && node["key"] == "lover" {
             let mut value = node[key].as_i64().unwrap_or(0);
             let options = localized_rows(&self.data["lover_values"], "lover_values");
             let display = options
@@ -1726,7 +1731,9 @@ impl Catalog {
                     |(id, name)| format!("{name}（{id}）"),
                 );
             let mut changed = false;
-            ui.label(crate::i18n::key("editor.form.lover"));
+            if node.get("id").is_some() {
+                ui.label(crate::i18n::key("editor.form.lover"));
+            }
             ui.horizontal_top(|ui| {
                 let width = ui.available_width().max(60.0);
                 ui.vertical(|ui| {
@@ -3214,6 +3221,9 @@ fn array_editor(
         ui.push_id(i, |ui| {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    if matches!(kind, "options" | "activity_options") {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                    }
                     let title=ui.strong(crate::i18n::message(
                         "editor.form.item",
                         &[("index", (i + 1).to_string())],
@@ -3221,7 +3231,10 @@ fn array_editor(
                     if matches!(kind,"options"|"activity_options")&&array[i]["goto"].is_string(){
                         let active=array[i]["remember"].is_string();
                         let caption=crate::i18n::key(if active{"echo.forget"}else{"echo.remember"});
-                        let mut toggle=ui.small_button(&caption).clicked();
+                        let compact = ui.available_width() < 270.0;
+                        let short = crate::i18n::key(if active {"unlock.forget"} else {"unlock.remember"});
+                        let mut toggle=ui.small_button(if compact {&short} else {&caption})
+                            .on_hover_text(&caption).clicked();
                         title.context_menu(|ui|{
                             if ui.button(&caption).clicked(){toggle=true;ui.close();}
                         });
@@ -3279,6 +3292,9 @@ fn array_editor(
                             row["text"] = text.into();
                             changed = true;
                         }
+                    }
+                    if kind == "options" || row.get("conditions").is_some() {
+                        changed |= choice_unlock::show(catalog, ui, row, kind == "options");
                     }
                     changed |= dice::target(catalog, ui, row, story, node_ids);
                     ui.collapsing(crate::i18n::key("dice.advanced"), |ui| {

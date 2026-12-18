@@ -306,6 +306,17 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
                 }
             }
             project_graph.insert(node_key(sid, nid), targets);
+            if kind == "choice" {
+                for rule in choice_conditions(n) {
+                    let (family, name) = match text(rule, "type") {
+                        "custom_flag_check" => ("custom_flag", text(rule, "key")),
+                        "flag_check" => branch_subject(rule),
+                        _ => continue,
+                    };
+                    uses.entry((family.into(), name.into())).or_default()
+                        .push(json!({"story":sid,"node":nid,"access":"read"}));
+                }
+            }
             let symbol = match kind {
                 "custom_flag" => Some(("custom_flag", "write", text(n, "key"))),
                 "custom_flag_check" => Some(("custom_flag", "read", text(n, "key"))),
@@ -490,6 +501,49 @@ pub fn custom_flag_target<'a>(flags: &Value, node: &'a Value) -> Option<&'a str>
         value.into(),
     );
     node[if matches { "success" } else { "failure" }].as_str()
+}
+
+pub fn choice_conditions(node: &Value) -> impl Iterator<Item = &Value> {
+    node["options"].as_array().into_iter().flatten()
+        .flat_map(|row| row["conditions"].as_array().into_iter().flatten())
+}
+
+/// Three-valued logic: preview has no live save. A decisive term can still
+/// resolve the whole group even when a different term needs the game.
+pub fn choice_unlocked(
+    row: &Value, stats: &Value, game_flags: &Value, flags: &Value, custom: &Value,
+) -> Option<bool> {
+    if text(row, "text").starts_with('~') {
+        return Some(false);
+    }
+    let Some(rows) = row.get("conditions") else { return Some(true) };
+    let any = row["match"] == "any";
+    let mut result = Some(!any);
+    for rule in rows.as_array()?.iter() {
+        let check = |v: &Value| Some(compare(v.as_f64()?, text(rule, "op"), rule["value"].as_f64()?));
+        let value = match text(rule, "type") {
+            "custom_flag_check" => check(&json!(custom_flag_value(custom, rule))),
+            "stat_check" => check(&stats[text(rule, "key")]),
+            "flag_check" => {
+                let key = text(rule, "flag");
+                let invert = rule["invert"] == true;
+                match text(rule, "source") {
+                    "mod" => Some(truth(&flags[key]) ^ invert),
+                    "condition" => game_flags.get(key).map(|v| truth(v) ^ invert),
+                    "flag_value" => check(&game_flags[key]),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if value == Some(any) {
+            return value;
+        }
+        if value.is_none() {
+            result = None;
+        }
+    }
+    result
 }
 
 fn compare(value: f64, op: &str, expected: f64) -> bool {
@@ -832,7 +886,14 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             .with_context(|| {
                                 format!("UNSUPPORTED: choice {nid} 没有 actions.choices")
                             })?;
-                        next = n["options"].get(option).context("choice option 越界")?["goto"]
+                        let row = n["options"].get(option).context("choice option 越界")?;
+                        let slot = option + 1;
+                        match choice_unlocked(row, &variables, &variables, &flags, &custom_flags) {
+                            Some(true) => {}
+                            Some(false) => bail!("{sid}/{nid} 第 {slot} 个选项尚未解锁，请检查初值或选择其他选项"),
+                            None => bail!("UNSUPPORTED: {sid}/{nid} 第 {slot} 个选项缺少条件初值或需要游戏存档"),
+                        }
+                        next = row["goto"]
                             .as_str()
                             .context("choice 缺少 goto")?
                             .into();

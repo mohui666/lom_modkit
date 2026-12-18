@@ -788,6 +788,13 @@ fn normalize_gameplay_metadata(data: &Value, meta: &mut Value) -> Result<()> {
 pub fn gameplay_references(node: &Value) -> Vec<(&str, &'static str, &str)> {
     let mut refs = Vec::new();
     match text(node, "type") {
+        "choice" => {
+            for row in crate::analysis::choice_conditions(node) {
+                if matches!(text(row, "type"), "affinity_check" | "item_check" | "talent_check") {
+                    refs.extend(gameplay_references(row));
+                }
+            }
+        }
         "affinity" | "affinity_check" | "character_profile" => {
             refs.push((text(node, "character"), "character", ""))
         }

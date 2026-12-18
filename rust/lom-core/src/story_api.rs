@@ -63,8 +63,8 @@ fn option(row: &Value) -> Result<Value> {
         ensure!(
             row.as_object().is_some_and(|o| o
                 .keys()
-                .all(|key| matches!(key.as_str(), "text" | "goto" | "remember"))),
-            "选项需要 text/goto 二元组或包含 text、goto 和可选 remember 的对象"
+                .all(|key| matches!(key.as_str(), "text" | "goto" | "remember" | "conditions" | "match"))),
+            "选项需要 text/goto 二元组或包含 text、goto 和可选 remember、conditions、match 的对象"
         );
         row.clone()
     };
@@ -296,7 +296,9 @@ pub fn execute(op: &str, params: &Value) -> Result<Value> {
         "add_choice"=>{
             let options=params["options"].as_array().context("options 必须为数组")?;ensure!((2..=4).contains(&options.len()),"需要 2~4 个选项");
             let opts=options.iter().map(option).collect::<Result<Vec<_>>>()?;
-            make(&mut story,"choice",json!({"options":opts,"dialog":"Options"}),after)?
+            let fields = json!({"options":opts,"dialog":"Options"});
+            crate::validate::choice_unlocks(&fields, crate::validate::editor_data())?;
+            make(&mut story,"choice",fields,after)?
         },
         "add_dice"=>{
             let max=params["maximum"].as_i64().context("maximum 必须是整数")?;let bonus=params.get("bonus").map(|v|v.as_i64().context("bonus 必须是整数")).transpose()?.unwrap_or(0);
