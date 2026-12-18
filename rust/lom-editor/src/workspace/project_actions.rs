@@ -633,6 +633,8 @@ impl App {
         self.preview.cancel_layout_drag();
         self.reset_save_project();
         self.clear_recovery();
+        self.preview.reset_routes();
+        self.route_picker_open = false;
         self.project = p;
         self.checkpoint_entries = None;
         self.invalidate_document();

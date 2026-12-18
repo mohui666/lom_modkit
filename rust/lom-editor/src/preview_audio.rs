@@ -126,7 +126,7 @@ fn cues(node: &Value) -> Vec<Cue> {
     }
 }
 
-fn restored(story: &Value, index: usize) -> Vec<Cue> {
+fn restored(story: &Value, index: usize, path: &[String]) -> Vec<Cue> {
     let Some(nodes) = story["nodes"].as_array() else {
         return vec![];
     };
@@ -134,11 +134,7 @@ fn restored(story: &Value, index: usize) -> Vec<Cue> {
         return vec![];
     };
     let mut tracks = BTreeMap::new();
-    for id in crate::preview::route(story, id)
-        .unwrap_or_default()
-        .into_iter()
-        .take_while(|next| next != id)
-    {
+    for id in path.iter().map(String::as_str).take_while(|next| *next != id) {
         if let Some(node) = nodes.iter().find(|node| node["id"] == id) {
             for Scheduled { cue, .. } in scheduled(node) {
                 match cue {
@@ -249,13 +245,24 @@ impl Timeline {
         self.location.as_ref()
     }
     pub fn begin(&mut self, chapter: &str, story: &Value, index: usize) {
-        self.begin_line(chapter, story, index, &story["nodes"][index]);
+        let line = &story["nodes"][index];
+        let path =
+            crate::preview::route(story, line["id"].as_str().unwrap_or("")).unwrap_or_default();
+        self.begin_line(chapter, story, index, line, &path);
     }
-    pub(crate) fn begin_line(&mut self, chapter: &str, story: &Value, index: usize, line: &Value) {
+    pub(crate) fn begin_line(
+        &mut self,
+        chapter: &str,
+        story: &Value,
+        index: usize,
+        line: &Value,
+        path: &[String],
+    ) {
         self.stop();
-        self.apply(restored(story, index));
+        self.apply(restored(story, index, path));
         self.enter(chapter, line);
     }
+
     pub fn enter(&mut self, chapter: &str, node: &Value) {
         self.voices
             .retain(|voice| voice.key.channel != Channel::Dialogue);

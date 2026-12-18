@@ -12,13 +12,15 @@ struct Routes {
     has_nodes: bool,
     nodes: BTreeMap<String, usize>,
     previous: BTreeMap<String, Previous>,
+    forks: BTreeMap<usize, Vec<String>>,
+    incoming: Vec<Vec<usize>>,
 }
 struct Previous {
     node: Option<String>,
     depth: usize,
 }
 impl Routes {
-    fn new(story: &Value) -> Self {
+    fn new(story: &Value, choices: &mut BTreeMap<String, String>) -> Self {
         let Some(nodes) = story["nodes"].as_array() else {
             return Self::default();
         };
@@ -38,35 +40,73 @@ impl Routes {
                 .or_default()
                 .extend(lom_core::analysis::successors(story, index));
         }
+        result.incoming.resize_with(nodes.len(), Vec::new);
+        for (id, targets) in &links {
+            let Some(&index) = result.nodes.get(*id) else {
+                continue;
+            };
+            let mut valid = Vec::new();
+            for target in targets {
+                if let Some(&next) = result.nodes.get(target) {
+                    result.incoming[next].push(index);
+                    if targets.len() > 1 {
+                        valid.push(target.clone());
+                    }
+                }
+            }
+            if valid.len() > 1 {
+                result.forks.insert(index, valid);
+            }
+        }
+        choices.retain(|id, to| {
+            result
+                .nodes
+                .get(id)
+                .and_then(|i| result.forks.get(i))
+                .is_some_and(|targets| targets.contains(to))
+        });
         let Some(start) = story["start"]
             .as_str()
             .or_else(|| nodes.first()?.get("id")?.as_str())
         else {
             return result;
         };
-        result.previous.insert(
-            start.to_owned(),
-            Previous {
-                node: None,
-                depth: 1,
-            },
-        );
-        let mut queue = VecDeque::from([start.to_owned()]);
-        while let Some(id) = queue.pop_front() {
-            let depth = result.previous[&id].depth + 1;
-            for next in links.get(id.as_str()).into_iter().flatten() {
-                if !result.previous.contains_key(next) {
-                    result.previous.insert(
-                        next.clone(),
-                        Previous {
-                            node: Some(id.clone()),
-                            depth,
-                        },
-                    );
-                    queue.push_back(next.clone());
+
+        // Finish every path that respects the selected exits before trying
+        // alternatives. Keep unselected arms reachable for direct editing.
+        // Each vertex gets one parent, even when a choice loops back.
+        let mut queue = VecDeque::from([(start, None, 1usize)]);
+        let mut deferred = VecDeque::new();
+        loop {
+            while let Some((id, parent, depth)) = queue.pop_front() {
+                if result.previous.contains_key(id) {
+                    continue;
+                }
+                result.previous.insert(
+                    id.to_owned(),
+                    Previous {
+                        node: parent.map(str::to_owned),
+                        depth,
+                    },
+                );
+                for next in links.get(id).into_iter().flatten() {
+                    let edge = (next.as_str(), Some(id), depth + 1);
+                    if choices.get(id).is_some_and(|chosen| chosen != next) {
+                        deferred.push_back(edge);
+                    } else {
+                        queue.push_back(edge);
+                    }
                 }
             }
+            if deferred.is_empty() {
+                break;
+            }
+            std::mem::swap(&mut queue, &mut deferred);
         }
+        result
+            .forks
+            .retain(|i, _| result.previous.contains_key(text(&nodes[*i], "id")));
+        choices.retain(|id, _| result.previous.contains_key(id));
         result
     }
 
@@ -154,10 +194,12 @@ struct Checkpoint {
 }
 
 #[derive(Default)]
-pub(super) struct Cache {
+pub(crate) struct Cache {
     story: Option<Value>,
     revision: Option<u64>,
     routes: Routes,
+    choices: BTreeMap<String, String>,
+    chapter: String,
     has_effects: bool,
     managed_effects: bool,
     checkpoints: VecDeque<Checkpoint>,
@@ -165,10 +207,149 @@ pub(super) struct Cache {
     #[cfg(test)]
     last_applied_nodes: usize,
 }
+pub(crate) struct Fork {
+    pub index: usize,
+    pub active: Option<usize>,
+    pub exits: Vec<usize>,
+}
+
 impl Cache {
-    // An explicitly followed link overrides only the destination's
-    // predecessor. Never turn a loop back-edge into a parent pointer cycle.
-    pub(super) fn prefer_incoming(&mut self, from: &str, to: &str) -> bool {
+    pub(crate) fn choices(&self) -> &BTreeMap<String, String> {
+        &self.choices
+    }
+
+    pub(crate) fn playback_exit(&self, from: &str) -> Option<&str> {
+        let next = self.choices.get(from)?;
+        // Replaying a selected loop indefinitely would hide the exit prompt.
+        (self.routes.previous.get(next)?.node.as_deref() == Some(from)).then_some(next)
+    }
+
+    pub(crate) fn has_forks(&self) -> bool {
+        !self.routes.forks.is_empty()
+    }
+
+    fn distances_to(&self, last: usize) -> Vec<usize> {
+        let mut distance = vec![usize::MAX; self.routes.incoming.len()];
+        let mut queue = VecDeque::from([last]);
+        distance[last] = 0;
+        while let Some(i) = queue.pop_front() {
+            for &parent in &self.routes.incoming[i] {
+                if distance[parent] == usize::MAX {
+                    distance[parent] = distance[i] + 1;
+                    queue.push_back(parent);
+                }
+            }
+        }
+        distance
+    }
+
+    pub(crate) fn is_merge(&self, index: usize) -> bool {
+        self.routes
+            .incoming
+            .get(index)
+            .is_some_and(|sources| sources.len() > 1)
+    }
+
+    // Include nested forks skipped by the shortest path. Sort by proximity
+    // to the current step, independently of which arm is being previewed.
+    pub(crate) fn forks_to(&self, target: &str) -> Vec<Fork> {
+        let Some(path) = self.routes.path(target) else {
+            return Vec::new();
+        };
+        let Some(&last) = self.routes.nodes.get(target) else {
+            return Vec::new();
+        };
+        let distance = self.distances_to(last);
+        let mut active = vec![None; distance.len()];
+        for pair in path.windows(2) {
+            if let Some(&i) = self.routes.nodes.get(&pair[0]) {
+                active[i] = self.routes.nodes.get(&pair[1]).copied();
+            }
+        }
+        let mut result = Vec::new();
+        for (&index, exits) in &self.routes.forks {
+            if distance[index] == usize::MAX {
+                continue;
+            }
+            let options: Vec<_> = exits
+                .iter()
+                .filter_map(|to| self.routes.nodes.get(to).copied())
+                .filter(|&to| index == last || distance[to] != usize::MAX)
+                .collect();
+            if options.len() > 1 {
+                result.push(Fork {
+                    index,
+                    active: active[index],
+                    exits: options,
+                });
+            }
+        }
+        result.sort_by_key(|fork| (distance[fork.index], std::cmp::Reverse(fork.index)));
+        result
+    }
+
+    pub(super) fn path(&self, target: &str) -> Option<Vec<String>> {
+        self.routes.path(target)
+    }
+
+    pub(super) fn choose(&mut self, story: &Value, from: &str, to: Option<&str>) -> bool {
+        if let Some(to) = to {
+            let Some(exits) = self
+                .routes
+                .nodes
+                .get(from)
+                .and_then(|i| self.routes.forks.get(i))
+            else {
+                return false;
+            };
+            if !exits.iter().any(|id| id == to) {
+                return false;
+            }
+            // A longer scene in an inner arm must not make an outer shortcut
+            // win. Pin just the upstream forks needed to reach this decision.
+            let Some(path) = self.routes.path(from) else {
+                return false;
+            };
+            let distance = self.distances_to(self.routes.nodes[from]);
+            for pair in path.windows(2) {
+                let Some(&i) = self.routes.nodes.get(&pair[0]) else {
+                    continue;
+                };
+                if let Some(exits) = self.routes.forks.get(&i) {
+                    if exits
+                        .iter()
+                        .any(|id| distance[self.routes.nodes[id]] == usize::MAX)
+                        || self.choices.get(&pair[0]).is_some_and(|id| id != &pair[1])
+                    {
+                        self.choices.insert(pair[0].clone(), pair[1].clone());
+                    }
+                }
+            }
+            self.choices.insert(from.into(), to.into());
+        } else if from.is_empty() {
+            self.choices.clear();
+        } else {
+            self.choices.remove(from);
+        }
+        self.routes = Routes::new(story, &mut self.choices);
+        self.checkpoints.clear();
+        self.checkpoint_bytes = 0;
+        true
+    }
+
+    // Keep an explicit branch choice through later merges. For a linear link,
+    // override only the incoming edge and never install a parent pointer cycle.
+    pub(super) fn prefer_incoming(&mut self, story: &Value, from: &str, to: &str) -> bool {
+        if self
+            .routes
+            .nodes
+            .get(from)
+            .and_then(|i| self.routes.forks.get(i))
+            .is_some()
+        {
+            return !self.choices.get(from).is_some_and(|id| id == to)
+                && self.choose(story, from, Some(to));
+        }
         if self
             .routes
             .previous
@@ -183,9 +364,6 @@ impl Cache {
         if path.iter().any(|id| id == to) {
             return false;
         }
-        let Some(story) = self.story.as_ref() else {
-            return false;
-        };
         let Some(&index) = self.routes.nodes.get(from) else {
             return false;
         };
@@ -288,10 +466,18 @@ impl Cache {
         // rebuild on changes, so copying all the immutable source AST here
         // buys nothing and delays every edit on a large original chapter.
         let remember_story = revision.is_none() || story.get("vanilla_import").is_none();
+        let chapter = text(story, "id").to_owned();
+        let mut choices = if chapter == self.chapter {
+            std::mem::take(&mut self.choices)
+        } else {
+            BTreeMap::new()
+        };
         *self = Self {
             story: remember_story.then(|| story.clone()),
             revision,
-            routes: Routes::new(story),
+            routes: Routes::new(story, &mut choices),
+            choices,
+            chapter,
             has_effects,
             managed_effects,
             ..Self::default()

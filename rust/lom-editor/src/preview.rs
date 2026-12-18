@@ -1874,12 +1874,49 @@ impl Preview {
         }
     }
 
-    pub(crate) fn prefer_incoming(&mut self, story: &Value, revision: u64, from: &str, to: &str) {
-        let fresh = self.simulation_cache.synchronize(story, Some(revision));
-        if self.simulation_cache.prefer_incoming(from, to) || fresh {
+    pub(crate) fn reset_routes(&mut self) {
+        self.simulation_cache = simulation::Cache::default();
+        self.simulation = None;
+    }
+
+    pub(crate) fn preview_path(
+        &mut self,
+        story: &Value,
+        revision: u64,
+        target: &str,
+    ) -> Option<Vec<String>> {
+        self.sync_routes(story, revision);
+        self.simulation_cache.path(target)
+    }
+
+    pub(crate) fn sync_routes(&mut self, story: &Value, revision: u64) -> &simulation::Cache {
+        if self.simulation_cache.synchronize(story, Some(revision)) {
+            self.simulation = None;
+        }
+        &self.simulation_cache
+    }
+
+    pub(crate) fn choose_route(
+        &mut self,
+        story: &Value,
+        revision: u64,
+        from: &str,
+        to: Option<&str>,
+    ) {
+        self.sync_routes(story, revision);
+        if self.simulation_cache.choose(story, from, to) {
+            self.cancel_layout_drag();
             self.simulation = None;
         }
     }
+
+    pub(crate) fn prefer_incoming(&mut self, story: &Value, revision: u64, from: &str, to: &str) {
+        let fresh = self.simulation_cache.synchronize(story, Some(revision));
+        if self.simulation_cache.prefer_incoming(story, from, to) || fresh {
+            self.simulation = None;
+        }
+    }
+
     pub fn state_versioned(&mut self, story: &Value, target: &str, revision: u64) -> &Value {
         self.state_with_revision(story, target, Some(revision))
     }

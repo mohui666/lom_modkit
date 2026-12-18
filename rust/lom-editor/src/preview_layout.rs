@@ -71,15 +71,14 @@ fn observe(action: &Value, target: &Target, location: Source, source: &mut Optio
     }
 }
 
-fn source_on_route(story: &Value, current: &str, target: &Target) -> Result<Source> {
-    let path = crate::preview::route(story, current).context("当前步骤无法从剧情开头到达")?;
+fn source_on_route(story: &Value, path: &[String], target: &Target) -> Result<Source> {
     let nodes = story["nodes"].as_array().context("剧情缺少步骤列表")?;
     let mut source = None;
     for id in path {
         let (index, parent) = nodes
             .iter()
             .enumerate()
-            .find(|(_, node)| node["id"] == id)
+            .find(|(_, node)| node["id"] == id.as_str())
             .context("预览路径中的步骤不存在")?;
         if parent["type"] == "parallel" {
             for (action, node) in lom_core::parallel::actions(parent).iter().enumerate() {
@@ -104,7 +103,12 @@ fn write_offset(node: &mut Value, change: &Change) {
     node["absolute"] = json!(true);
 }
 
-fn apply_inner(story: &mut Value, selected: usize, change: &Change) -> Result<usize> {
+fn apply_inner(
+    story: &mut Value,
+    selected: usize,
+    change: &Change,
+    route: Option<(&[String], &Value)>,
+) -> Result<usize> {
     ensure!(
         change.x.is_finite() && change.y.is_finite(),
         "位置必须是有限数值"
@@ -131,9 +135,19 @@ fn apply_inner(story: &mut Value, selected: usize, change: &Change) -> Result<us
         .filter(|id| !id.is_empty())
         .context("所选步骤缺少 ID")?
         .to_owned();
-    if let Target::Effect { node, action } = &change.target {
-        let path =
+    let default_path;
+    let path = if let Some((path, _)) = route {
+        ensure!(
+            path.last() == Some(&current_id),
+            "预览路线已变化，请重新选择步骤"
+        );
+        path
+    } else {
+        default_path =
             crate::preview::route(story, &current_id).context("当前步骤无法从剧情开头到达")?;
+        &default_path
+    };
+    if let Target::Effect { node, action } = &change.target {
         ensure!(
             path.iter().any(|id| id == node),
             "特效来源不在当前预览路径中"
@@ -175,7 +189,13 @@ fn apply_inner(story: &mut Value, selected: usize, change: &Change) -> Result<us
         source["b"] = json!(b);
         return Ok(selected);
     }
-    let state = crate::preview::simulate(story, &current_id);
+    let default_state;
+    let state = if let Some((_, state)) = route {
+        state
+    } else {
+        default_state = crate::preview::simulate(story, &current_id);
+        &default_state
+    };
     let visible = match &change.target {
         Target::Character(character) => {
             !character.is_empty() && state["actors"][character].is_object()
@@ -192,7 +212,7 @@ fn apply_inner(story: &mut Value, selected: usize, change: &Change) -> Result<us
         Target::Effect { .. } => unreachable!(),
     };
     ensure!(visible, "目标尚未显示或已经隐藏，无法调整布局");
-    let source = source_on_route(story, &current_id, &change.target)?;
+    let source = source_on_route(story, path, &change.target)?;
     ensure!(
         !matches!(source, Source::Raw),
         "当前目标来自高级 Lua 静态预览，请先改为可编辑的演出步骤"
@@ -309,9 +329,28 @@ fn apply_inner(story: &mut Value, selected: usize, change: &Change) -> Result<us
     }
 }
 
+// The editor already owns a transactional working copy. Use the exact
+// rendered path for both visibility and locating the action to edit.
+pub(crate) fn apply_preview(
+    story: &mut Value,
+    selected: usize,
+    change: &Change,
+    preview: &mut crate::preview::Preview,
+    revision: u64,
+) -> Result<usize> {
+    let id = story["nodes"][selected]["id"]
+        .as_str()
+        .context("所选步骤缺少 ID")?;
+    let path = preview
+        .preview_path(story, revision, id)
+        .context("当前步骤无法从剧情开头到达")?;
+    let state = preview.state_versioned(story, id, revision);
+    apply_inner(story, selected, change, Some((&path, state)))
+}
+
 pub fn apply(story: &mut Value, selected: usize, change: &Change) -> Result<usize> {
     let mut next = story.clone();
-    let selected = apply_inner(&mut next, selected, change)?;
+    let selected = apply_inner(&mut next, selected, change, None)?;
     *story = next;
     Ok(selected)
 }
