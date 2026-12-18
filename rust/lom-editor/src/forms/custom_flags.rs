@@ -27,7 +27,7 @@ impl Catalog {
     ) {
         if !matches!(
             node["type"].as_str(),
-            Some("custom_flag" | "custom_flag_check")
+            Some("custom_flag" | "custom_flag_check" | "choice")
         ) {
             return;
         }
@@ -35,6 +35,13 @@ impl Catalog {
             let mut flags = std::collections::BTreeMap::new();
             for story in stories.values() {
                 for n in story["nodes"].as_array().into_iter().flatten() {
+                    for rule in lom_core::analysis::choice_conditions(n) {
+                        if rule["type"] == "custom_flag_check" {
+                            if let Some(key) = rule["key"].as_str().filter(|k| !k.is_empty()) {
+                                flags.entry(key.to_owned()).or_insert((0, 0)).1 += 1;
+                            }
+                        }
+                    }
                     let write = n["type"] == "custom_flag";
                     if write || n["type"] == "custom_flag_check" {
                         if let Some(key) = n["key"].as_str().filter(|key| !key.is_empty()) {

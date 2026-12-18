@@ -152,6 +152,14 @@ pub fn validate_story_localization(story: &Value) -> Result<()> {
                 bail!("localization.translations.{locale} 必须是对象");
             };
             for (path, value) in catalog {
+                if value.as_str().is_some_and(|s| s.starts_with('~')) {
+                    if let Some((id, _)) = path.split_once(".options.") {
+                        ensure!(!story["nodes"].as_array().into_iter().flatten().any(|n|
+                            n["id"] == id && n["type"] == "choice" &&
+                            crate::analysis::choice_conditions(n).next().is_some()),
+                            "{locale} 的 {path} 以 ~ 开头会禁用选项，请去掉此符号并使用解锁条件");
+                    }
+                }
                 ensure!(
                     known.contains_key(path),
                     "localization.translations.{locale} 含不存在或不可翻译的路径 {path}"

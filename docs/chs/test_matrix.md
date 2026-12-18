@@ -1,6 +1,10 @@
 # 测试入口与验证边界
 
-本版变化见 [1.7.10 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.10)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.7.11 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.11)。本页记录测试入口、观察结果和覆盖范围。
+
+## 选项解锁
+
+打开全节点样例第一章，切换 `lin_lover` 的心上人，再查看 `courier_choice`。「替林灯送信」随判定变灰或恢复，「请驿卒转交」始终可选。`cargo test --locked -p lom-core --test choice_unlock` 覆盖条件组合、旧包导出回读和脚本归属。编辑器测试 `choice_unlock_picker` 覆盖添加条件及恢复始终可选。游戏内按钮和存档需另行实测。
 
 ## 预览路线
 

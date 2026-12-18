@@ -60,7 +60,7 @@ fn inspect(project: &Project, revision: u64) -> Result<Report> {
             ) {
                 dynamic.push(loc.clone());
             }
-            if let Some(number) = clipboard_assets::lover_reference(n) {
+            for number in clipboard_assets::lover_references(n) {
                 lover_refs.entry(number).or_default().push(loc.clone());
             }
             let mut node = n.clone();

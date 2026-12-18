@@ -237,7 +237,12 @@
           "id": "courier_choice",
           "type": "choice",
           "options": [
-            {"text": "替林灯送信", "goto": "courier_reply", "remember": "echo_showcase_letter"},
+            {
+              "text": "替林灯送信",
+              "goto": "courier_reply",
+              "remember": "echo_showcase_letter",
+              "conditions": [{"type": "stat_check", "key": "lover", "op": "==", "value": 9}]
+            },
             {"text": "请驿卒转交", "goto": "courier_reply"}
           ],
           "dialog": "Options"

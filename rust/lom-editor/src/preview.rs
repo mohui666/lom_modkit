@@ -698,6 +698,21 @@ fn apply_base(s: &mut Value, n: &Value) {
         text(n, "character")
     };
     match kind {
+        "stat_set" => s["choice_stats"][text(n, "key")] = n["value"].clone(),
+        "stat" => {
+            let key = text(n, "key");
+            if let (Some(old), Some(delta)) = (s["choice_stats"][key].as_i64(), n["delta"].as_i64()) {
+                s["choice_stats"][key] = json!(old.checked_add(delta));
+            }
+        }
+        "flag" => s["choice_flags"][text(n, "flag")] = json!(true),
+        "game_flag" => {
+            let flag = text(n, "flag");
+            let value = n["value"].as_i64();
+            s["choice_game_flags"][flag] = if n["op"] == "add" {
+                json!(s["choice_game_flags"][flag].as_i64().zip(value).and_then(|(a,b)| a.checked_add(b)))
+            } else { json!(value) };
+        }
         "custom_flag" => {
             if let Some(value) = lom_core::analysis::custom_flag_update(&s["custom_flags"], n) {
                 s["custom_flags"][text(n, "key")] = json!(value);
@@ -3943,11 +3958,28 @@ impl Preview {
                         ),
                         Vec2::new(rect.width() * 0.5, 30.0),
                     );
-                    if ui
-                        .put(button, egui::Button::new(text(item, "text")))
-                        .clicked()
-                    {
+                    let unlocked = lom_core::analysis::choice_unlocked(
+                        item, &state["choice_stats"], &state["choice_game_flags"],
+                        &state["choice_flags"], &state["custom_flags"],
+                    );
+                    let caption = text(item, "text").strip_prefix('~').unwrap_or(text(item, "text"));
+                    let title = match unlocked {
+                        Some(true) => caption.to_owned(),
+                        Some(false) => format!("{} · {caption}", crate::i18n::key("unlock.locked")),
+                        None => format!("{} · {caption}", crate::i18n::key("unlock.unknown")),
+                    };
+                    let response = ui.scope(|ui| {
+                        if unlocked == Some(false) {
+                            ui.visuals_mut().disabled_alpha = 0.77;
+                            ui.disable();
+                        }
+                        ui.put(button, egui::Button::new(title).truncate())
+                    }).inner;
+                    if unlocked != Some(false) && response.clicked() {
                         choice = Some(text(item, "goto").to_owned());
+                    }
+                    if unlocked.is_none() {
+                        response.on_hover_text(crate::i18n::key("unlock.unknown_hint"));
                     }
                 }
             }

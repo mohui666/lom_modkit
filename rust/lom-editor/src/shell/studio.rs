@@ -95,6 +95,11 @@ pub fn primary_button(ctx: &Context, label: String) -> Button<'static> {
         .min_size(vec2(108., if theme(ctx).compact() { 26. } else { 32. }))
 }
 
+pub fn character_icon(kind: &str) -> bool {
+    matches!(kind, "show" | "hide" | "move" | "portrait" | "character" | "face" | "offset"
+        | "shock" | "intro" | "character_profile")
+}
+
 pub fn icon(p: &Painter, center: Pos2, kind: &str, c: Color32) {
     let s = Stroke::new(1.45_f32, c);
     let pt = |x, y| center + vec2(x, y);
@@ -153,7 +158,7 @@ pub fn icon(p: &Painter, center: Pos2, kind: &str, c: Color32) {
             path(&[(0., 2.), (0., -7.)]);
             path(&[(-4., -3.), (0., -7.), (4., -3.)]);
         }
-        "show" | "hide" | "move" | "portrait" | "character" => {
+        kind if character_icon(kind) => {
             p.circle_stroke(pt(0., -4.), 3., s);
             path(&[
                 (-6., 7.),
@@ -338,7 +343,7 @@ pub fn step(
         "scene" | "background" | "cg" => rgb(80, 145, 191),
         "choice" | "branch" => rgb(200, 139, 75),
         "say" | "message" => accent,
-        "show" | "hide" | "move" => rgb(163, 110, 150),
+        kind if character_icon(kind) => rgb(163, 110, 150),
         _ => v.weak_text_color(),
     };
     let (selected_fill, marker) = match theme {

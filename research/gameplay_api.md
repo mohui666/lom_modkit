@@ -665,3 +665,7 @@ Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSl
 定向核对安装版 `Fungus.SayDialog.SetCharacter(Character)`，非空角色会调用 `SetCharacterName(string, Color)` 刷新名字和颜色，空角色清空名字。`Mortal.Core.CharacterSayDialog.SetCharacterName(string, Color)` 同时刷新称号。画外音保留旧 Lua 的收尾回调，不在淡出时写回 narrative 的名字。下一句通过原有 setcharacter 路径接管。
 
 `Mortal.Combat.CombatStateEffectParameter.Source/Target` 对应持有者和对手。`CombatActionController.Stat` 返回 `CombatStatController`，其 `CurrentHealthPct` 已是 0～100 标度。援助在原有触发时机读取该值及 `CombatManager.CurrentRounds`，按触发前快照判断，状态使用同一 `AddStateEffect(string,int)` 入口。
+
+## 2026-12-19 普通选项的条件解锁
+
+核对安装版 `Mortal.Story.LuaManager.GetStatData(string,int)`，使用 `lover` 和正号 1 读取当前心系编号。普通菜单沿用 Fungus 的 `choose` 和 `choosetimer`。菜单文字以 ASCII `~` 开头时，原版去掉该前缀并调用 `Fungus.MenuDialog.AddOption(string,bool,LuaEnvironment,Closure)`，将第二个参数设为 false。按钮保留原序号，选中其他项仍返回其原始序号。只在生成的普通选项文字上按判定结果加前缀，议题面板、原版资源和存档数据均不改动。

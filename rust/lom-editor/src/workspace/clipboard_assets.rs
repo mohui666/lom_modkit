@@ -53,7 +53,11 @@ pub(super) fn visit(v: &mut Value, map: &mut impl FnMut(&mut String)) {
 }
 
 // Setting or testing a specific lover uses a game number, not a user: string.
-pub(super) fn lover_reference(node: &Value) -> Option<i64> {
+pub(super) fn lover_references(node: &Value) -> impl Iterator<Item = i64> + '_ {
+    std::iter::once(node).chain(lom_core::analysis::choice_conditions(node)).filter_map(lover_reference)
+}
+
+fn lover_reference(node: &Value) -> Option<i64> {
     if node["key"] != "lover"
         || !(node["type"] == "stat_set" || node["type"] == "stat_check" && node["op"] == "==")
     {
@@ -113,7 +117,7 @@ pub(super) fn encode(nodes: &[Value], assets: &Assets) -> Result<String> {
     for n in nodes {
         collect(n, &mut selected);
     }
-    let lovers: BTreeSet<_> = nodes.iter().filter_map(lover_reference).collect();
+    let lovers: BTreeSet<_> = nodes.iter().flat_map(lover_references).collect();
     if !selected.is_empty() || !lovers.is_empty() {
         for (path, b) in assets.iter().filter(|(k, _)| {
             k.starts_with("assets/user/character/") && k.ends_with("/content.json")

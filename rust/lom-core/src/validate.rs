@@ -553,6 +553,67 @@ fn fields_in_context(node: &Value, parallel_action: bool) -> Result<&str> {
     }
     Ok(ntype)
 }
+/// Option predicates share the check nodes' input schema, never their control flow.
+pub const CHOICE_CHECKS: &[&str] = &[
+    "stat_check", "affinity_check", "custom_flag_check", "flag_check",
+    "item_check", "talent_check", "persistent_check", "quest_check",
+];
+
+pub(crate) fn choice_unlocks(node: &Value, catalog: &Value) -> Result<()> {
+    let options = array(&node["options"]);
+    if !options.iter().any(|row| has(row, "conditions") || has(row, "match")) {
+        return Ok(());
+    }
+    ensure!(!crate::activity_menu::is_activity(node),
+        "解锁条件适用于普通选项。请切回普通选项或移除条件，再使用休憩议题面板");
+    let mut fallback = false;
+    for (i, row) in options.iter().enumerate() {
+        let slot = i + 1;
+        ensure!(nonblank(&row["text"]) && !s(row, "text").starts_with('~'),
+            "第 {slot} 个选项请填写文字，开头不要用原版禁用符号 ~");
+        if !has(row, "conditions") {
+            ensure!(!has(row, "match"), "第 {slot} 个选项缺少解锁条件，请删除 match 或添加条件");
+            fallback = true;
+            continue;
+        }
+        let rows = array(&row["conditions"]);
+        ensure!((1..=16).contains(&rows.len()), "第 {slot} 个选项请设置 1～16 条解锁条件，或移除 conditions");
+        ensure!(row.get("match").is_none_or(|m| m == "all" || m == "any"),
+            "第 {slot} 个选项的 match 请选择 all（全部满足）或 any（满足任一）");
+        for (index, rule) in rows.iter().enumerate() {
+            let label = format!("第 {slot} 个选项 · 解锁条件 {}", index + 1);
+            let kind = s(rule, "type");
+            ensure!(CHOICE_CHECKS.contains(&kind), "{label} 不支持 {kind}，请重新选择判定类型");
+            let spec = &node_schema()["nodes"][kind];
+            let keys = ["required", "optional"].iter()
+                .flat_map(|field| spec[*field].as_object().unwrap().keys())
+                .map(String::as_str)
+                .filter(|k| !matches!(*k, "success" | "failure"))
+                .chain(["type"]).collect::<Vec<_>>();
+            allowed(rule, &keys, &label)?;
+            for field in &keys {
+                let required = spec["required"].get(*field);
+                if let Some(tag) = required.or_else(|| spec["optional"].get(*field)) {
+                    ensure!((required.is_none() && !has(rule, field))
+                        || type_valid(string(tag), &rule[*field]),
+                        "{label} 请填写有效的 {field}（{}）", node_schema()["type_names"][string(tag)]);
+                }
+            }
+            if kind == "stat_check" {
+                ensure!(array(&catalog["stats"]).iter().any(|entry| entry["id"] == rule["key"]),
+                    "{label} 找不到属性 {}，请从属性列表重新选择", rule["key"]);
+            }
+            if kind == "stat_check" && rule["key"] == "lover" {
+                ensure!(rule["op"] == "==" && int_range(&rule["value"], 0, 99),
+                    "{label} 请从心上人列表选择人物，使用 == 和 0～99 的心系编号");
+            }
+            extra(rule, kind, catalog, true).with_context(|| label)?;
+        }
+    }
+    ensure!(fallback, "所有选项都有解锁条件，可能无人能选。请至少留一项始终可选（例如「离开」）");
+    Ok(())
+}
+
 fn options(
     node: &Value,
     min: usize,
@@ -1654,7 +1715,8 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             } else {
                 (2, 4)
             };
-            options(n, min, max, &["text", "goto"], &["kind", "action", "contribution","remember"])?;
+            options(n, min, max, &["text", "goto"], &["kind", "action", "contribution", "remember", "conditions", "match"])?;
+            choice_unlocks(n, catalog)?;
             for (i,option) in array(&n["options"]).iter().enumerate(){
                 if let Some(value)=option.get("remember"){
                     ensure!(value.as_str().is_some_and(|v|v.starts_with("echo_")&&v.len()>5&&SCRIPT_ID.is_match(v)),
