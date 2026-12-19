@@ -9,6 +9,7 @@
       },
       "optional": {
         "op": "music_op",
+        "crossfade": "num",
         "seconds": "num",
         "wait_after": "num"
       }
@@ -101,6 +102,9 @@
         "to": "str"
       },
       "optional": {
+        "curve": "str",
+        "arc_x": "num",
+        "arc_y": "num",
         "duration": "num",
         "wait_after": "num"
       }
@@ -158,6 +162,9 @@
       "optional": {
         "wait_after": "num",
         "absolute": "bool",
+        "curve": "str",
+        "arc_x": "num",
+        "arc_y": "num",
         "scale": "num"
       }
     },

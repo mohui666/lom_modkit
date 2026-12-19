@@ -718,6 +718,9 @@ pub(super) fn show(catalog: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
                         action_changed |= field_changed;
                     }
                 }
+                let path_changed = super::performance::controls(ui, action);
+                changed |= path_changed;
+                action_changed |= path_changed;
                 super::set_preview_action(ui.ctx(), None);
                 for key in ["id", "goto"] {
                     if action.get(key).is_some() {

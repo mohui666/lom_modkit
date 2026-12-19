@@ -1,6 +1,5 @@
 using System;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Fungus;
 using HarmonyLib;
 using MoonSharp.Interpreter;
@@ -13,18 +12,13 @@ namespace MortalModHost
     /// <summary>The read-only ext API exported by Binarizer ModSupport's LuaExt.</summary>
     internal static class LegacyLuaSupport
     {
-        private sealed class Session
-        {
-            internal ModPackage Package;
-        }
-        private static readonly ConditionalWeakTable<Script, Session> Sessions = new ConditionalWeakTable<Script, Session>();
+        private static readonly LegacyLuaSessions<Script> Sessions = new LegacyLuaSessions<Script>();
 
         internal static void Register(Script script, ModPackage package)
         {
             if (script == null || package == null) throw new ArgumentNullException("MOD Lua session");
             LegacyDataTableRuntime.EnsurePackage(package);
-            Sessions.Remove(script);
-            Sessions.Add(script, new Session { Package = package });
+            Sessions.Register(script, package);
             var ext = new Table(script);
             foreach (string method in new[] { "GetPlayerStat", "GetEnemyTeamStat", "GetRelationship",
                 "GetSkillLevel", "GetBookLevel", "GetDeveloped", "GetDevelopd", "GetDevelopLevel",
@@ -118,10 +112,10 @@ namespace MortalModHost
             var manager = LuaManager.Instance;
             if (manager == null) return false;
             var environment = Traverse.Create(manager).Field("_luaEnvironment").GetValue<LuaEnvironment>();
-            Session session;
-            if (environment == null || environment.Interpreter == null || !Sessions.TryGetValue(environment.Interpreter, out session)
-                || !ModPlayModeSession.Allows(session.Package)) return false;
-            var config = session.Package.LegacyExtensions;
+            if (environment == null || environment.Interpreter == null) return false;
+            var package = Sessions.Find(environment.Interpreter);
+            if (!ModPlayModeSession.Allows(package)) return false;
+            var config = package.LegacyExtensions;
             System.Collections.Generic.Dictionary<string, string> files;
             string source;
             if (config == null || !config.Equivalents.TryGetValue(kind, out files) || !files.TryGetValue(name, out source)) return false;

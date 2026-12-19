@@ -15,7 +15,7 @@ impl App {
         }
         egui::SidePanel::left("step-palette")
             .frame(surface(ctx, true))
-            .show_separator_line(!modern)
+            .show_separator_line(true)
             .default_width(if modern {
                 (ctx.content_rect().width() * 0.132).clamp(183., 230.)
             } else {
@@ -176,7 +176,7 @@ impl App {
         let modern = shell::studio::active(ctx);
         let panel = egui::SidePanel::left("chapters")
             .frame(surface(ctx, true))
-            .show_separator_line(!modern)
+            .show_separator_line(true)
             .default_width(self.usability.widths[0])
             .min_width(180.0)
             .max_width((ctx.available_rect().width() - 620.0).max(180.0))
@@ -826,12 +826,7 @@ impl App {
                         } else if let Some(character) =
                             node["character"].as_str().filter(|v| !v.is_empty())
                         {
-                            let name = self.catalog.data["characters"]
-                                .as_array()
-                                .and_then(|a| a.iter().find(|v| v["id"] == character))
-                                .and_then(|v| v["name"].as_str())
-                                .unwrap_or(character);
-                            let name = crate::i18n::term("characters", character, name);
+                            let name = preview::character_display_name(&self.project, character);
                             let position = node["position"]
                                 .as_str()
                                 .or_else(|| node["to"].as_str())
@@ -883,15 +878,19 @@ impl App {
                                     if expand.on_hover_text(label).clicked() {
                                         self.reading.toggle(&self.current, &node);
                                     }
-                                }else if node["type"]=="say"{
-                                    if let Some(cid)=node["character"].as_str().filter(|s|!s.is_empty()&&node["mode"]!="offscreen"){
-                                        let (r,_)=ui.allocate_exact_size(Vec2::splat(30.),egui::Sense::hover());
-                                        crate::forms::gallery::thumbnail(ui,r,cid,Some(node["portrait"].as_str().unwrap_or("normal")),true);
-                                    }
-                                } else if modern && shell::studio::character_icon(node["type"].as_str().unwrap_or("")) {
-                                    let (r, _) = ui.allocate_exact_size(Vec2::splat(17.), egui::Sense::hover());
-                                    shell::studio::icon(ui.painter(), r.center(), "character", ui.visuals().hyperlink_color);
-                                } else if !scene && !modern {
+                                }
+                                let avatar = crate::forms::gallery::step_avatar(
+                                    ui,
+                                    &node,
+                                    egui::vec2(30., row_height),
+                                    egui::Sense::click_and_drag(),
+                                );
+                                if avatar.is_none()
+                                    && !scene
+                                    && !modern
+                                    && branches.is_none()
+                                    && node["type"] != "parallel"
+                                {
                                     ui.add_space(10.);
                                 }
                                 let selected =
@@ -951,25 +950,27 @@ impl App {
                                     label.append(&short(&preview, 26), 23.0, secondary);
                                 }
                                 let label = ui.fonts_mut(|fonts| fonts.layout_job(label));
-                                if modern {
-                                    return shell::studio::step(
+                                let mut response = if modern {
+                                    shell::studio::step(
                                         ui,
                                         label,
                                         row_height,
                                         selected,
                                         node["type"].as_str().unwrap_or(""),
-                                    );
+                                    )
+                                } else {
+                                    ui.add_sized(
+                                        [ui.available_width(), row_height],
+                                        egui::Button::new(label)
+                                            .right_text("")
+                                            .selected(selected)
+                                            .sense(egui::Sense::click_and_drag()),
+                                    )
+                                };
+                                if let Some(avatar) = avatar {
+                                    response |= avatar;
                                 }
-                                ui.add_sized(
-                                    [ui.available_width(), row_height],
-                                    egui::Button::new(label)
-                                        .right_text("")
-                                        .selected(
-                                            self.selected == index
-                                                || self.multiselect.contains(&index),
-                                        )
-                                        .sense(egui::Sense::click_and_drag()),
-                                )
+                                response
                             })
                             .inner
                             .on_hover_text(format!(

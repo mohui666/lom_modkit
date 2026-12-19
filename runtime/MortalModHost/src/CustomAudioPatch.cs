@@ -100,6 +100,7 @@ namespace MortalModHost
         {
             try
             {
+                CustomAudioPlayer.CancelBlend();
                 if (CustomAudioPlayer.IsCustomMusicPlaying())
                     CustomAudioPlayer.FadeOutMusic(second);
             }

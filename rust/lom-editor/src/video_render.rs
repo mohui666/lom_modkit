@@ -3,7 +3,9 @@ use anyhow::{ensure, Context, Result};
 use lom_core::{game_tools, project::Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+mod files;
 mod splice;
+pub(crate) mod stream;
 pub(crate) mod timeline;
 use std::{
     collections::BTreeMap,
@@ -62,6 +64,7 @@ pub(crate) struct Prepared {
     script: String,
     node: String,
     settings: Settings,
+    conditional_choices: Vec<String>,
     terminals: Vec<String>,
     terminal_cards: Vec<String>,
 }
@@ -237,6 +240,7 @@ pub(crate) fn prepare(
     } else {
         ensure!(settings.end_node.is_none(), "end_node 仅用于 segment 范围");
     }
+    let mut conditional_choices = Vec::new();
     for (location, index) in &settings.choices {
         let (chapter, node) = location.split_once('/').context("预设选项位置无效")?;
         let node = project
@@ -252,6 +256,12 @@ pub(crate) fn prepare(
                     .is_some_and(|options| *index < options.len()),
             "预设选项无效：{location}"
         );
+        if node["options"][*index]["conditions"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+        {
+            conditional_choices.push(location.clone());
+        }
     }
     let mut terminals = Vec::new();
     let mut terminal_cards = Vec::new();
@@ -296,6 +306,7 @@ pub(crate) fn prepare(
         script: script.into(),
         node: node.into(),
         settings,
+        conditional_choices,
         terminals,
         terminal_cards,
     })
@@ -315,6 +326,9 @@ fn specification(prepared: &Prepared, encoder: &Path) -> Value {
         "max_seconds":3600,"choices":settings.choices,"terminal_nodes":prepared.terminals,
         "terminal_cards":prepared.terminal_cards,
         "entry_story":prepared.script,"entry_node":prepared.node});
+    if !prepared.conditional_choices.is_empty() {
+        request["conditional_choices"] = json!(prepared.conditional_choices);
+    }
     if let Some(end) = &settings.end_node {
         request["format"] = json!(2);
         request["end_node"] = json!(end);
@@ -446,6 +460,10 @@ pub(crate) fn render(
         "输出文件需要使用 .mp4 扩展名"
     );
     validate_output(output, overwrite)?;
+    #[cfg(windows)]
+    if overwrite && prepared.reuse_from.is_none() {
+        files::check_replacement(output)?;
+    }
     let encoder = encoder()?;
     let root = job_root();
     fs::create_dir_all(&root)?;
@@ -598,9 +616,10 @@ fn capture(
             cancelled = true;
             progress(json!({"message":crate::i18n::key("video.progress.cancelling")}));
         }
-        let status_path = directory.join("status.json");
-        if status_path.is_file() {
-            let status = lom_core::load_json(&status_path)?;
+        // Check liveness first. If the worker exits between polls, read its
+        // terminal status before deciding that it exited prematurely.
+        let exited = worker.as_mut().map(|w| w.poll()).transpose()?.flatten();
+        if let Some(status) = files::status(&directory, exited.is_some())? {
             received = true;
             if status != observed {
                 progress(status.clone());
@@ -633,13 +652,11 @@ fn capture(
                 _ => anyhow::bail!("游戏返回了未知的视频生成状态"),
             }
         }
-        if let Some(worker) = worker.as_mut() {
-            if let Some(code) = worker.poll()? {
-                anyhow::bail!(
-                    "后台渲染进程提前退出（代码 {code}），未写入输出文件；日志：{}",
-                    worker.paths().player_log.display()
-                );
-            }
+        if let (Some(worker), Some(code)) = (&worker, exited) {
+            anyhow::bail!(
+                "后台渲染进程提前退出（代码 {code}），未写入输出文件；日志：{}",
+                worker.paths().player_log.display()
+            );
         }
         ensure!(
             received || started.elapsed() < Duration::from_secs(120),
@@ -668,15 +685,10 @@ fn publish(source: &Path, output: &Path, overwrite: bool) -> Result<()> {
         .filter(|path| !path.as_os_str().is_empty())
         .context("请选择视频输出目录")?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    std::io::copy(&mut fs::File::open(source)?, &mut temporary)?;
+    std::io::copy(&mut files::open(source)?, &mut temporary)
+        .with_context(|| format!("无法复制已生成的视频：{}", source.display()))?;
     temporary.as_file_mut().sync_all()?;
-    let result = if overwrite {
-        temporary.persist(output)
-    } else {
-        temporary.persist_noclobber(output)
-    };
-    result
-        .map_err(|error| error.error)
+    files::persist(temporary, output, overwrite)
         .with_context(|| format!("无法写入视频：{}", output.display()))?;
     Ok(())
 }

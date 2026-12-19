@@ -229,6 +229,7 @@ namespace MortalModHost
                 TestRuntimeCompatibility();
                 TestRuntimeTrace();
                 TestRuntimeEnvironmentLease();
+                TestLegacyLuaSessions();
                 TestStructuredRuntimeError();
                 TestArchiveLimits();
                 TestArchivePathValidation();
@@ -335,6 +336,40 @@ namespace MortalModHost
             Assert(!RuntimeTrace.Active && !RuntimeDebugControl.Active && RuntimeTrace.Snapshot().Count == retained,
                 "普通 Mod 默认不得记录 trace 或改变执行路径");
             RuntimeTrace.Reset();
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static WeakReference BindOldScript(LegacyLuaSessions<object> sessions, ModPackage package)
+        {
+            var script = new object();
+            sessions.Register(script, package);
+            return new WeakReference(script);
+        }
+
+        private static void TestLegacyLuaSessions()
+        {
+            var sessions = new LegacyLuaSessions<object>();
+            var ext = new LegacyExtensionsConfig();
+            ext.Equivalents["Condition"] = new Dictionary<string, string> { { "allow", "return true" } };
+            var a = new ModPackage { Id = "a", LegacyExtensions = ext };
+            var b = new ModPackage { Id = "b", LegacyExtensions = ext };
+            object first = new string('a', 2), second = new string('a', 2);
+            sessions.Register(first, a);
+            sessions.Register(second, b);
+            Assert(sessions.Find(first) == a && sessions.Find(second) == b,
+                "相等但不同的解释器必须分别查到各自的旧 MOD");
+            sessions.Register(first, b);
+            Assert(sessions.Find(first) == b, "同一解释器换包必须替换旧映射");
+            sessions.Register(first, new ModPackage());
+            Assert(sessions.Find(first) == null, "普通包不可沿用之前的 LuaEquivalent");
+            var oldScript = BindOldScript(sessions, a);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert(!oldScript.IsAlive && sessions.Find(second) == b,
+                "退出的脚本可回收，仍在演出的脚本必须保留原映射");
+            GC.KeepAlive(a);
+            GC.KeepAlive(b);
         }
 
         private sealed class FakeRuntimeEnvironment

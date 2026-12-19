@@ -202,7 +202,10 @@ pub fn parse(story: &Value) -> Result<Option<Patch>> {
             "同一处原文不能重复修改"
         );
     }
-    ensure!(patch.edits.len() + patch.menus.len() <= 4096, "单章补丁最多包含 4096 处修改");
+    ensure!(
+        patch.edits.len() + patch.menus.len() <= 4096,
+        "单章补丁最多包含 4096 处修改"
+    );
     for menu in &patch.menus {
         menu.validate()?;
         ensure!(
@@ -230,9 +233,13 @@ pub fn texts(story: &Value, mod_id: &str) -> Result<BTreeMap<String, String>> {
             }
         }
         for (index, menu) in patch.menus.iter().enumerate() {
-            let prefix = crate::activity_menu::text_prefix(mod_id, id, &format!("original_{index}"));
+            let prefix =
+                crate::activity_menu::text_prefix(mod_id, id, &format!("original_{index}"));
             if !menu.title.trim().is_empty() {
-                texts.insert(crate::activity_menu::title_key(&prefix, &menu.title), menu.title.clone());
+                texts.insert(
+                    crate::activity_menu::title_key(&prefix, &menu.title),
+                    menu.title.clone(),
+                );
             }
             for (row_index, row) in &menu.rows {
                 if !row.text.is_empty() {
@@ -308,16 +315,22 @@ pub struct TextSite {
 }
 
 #[derive(Clone)]
-pub(crate) struct Token {
+pub(crate) struct Token<V = String> {
     pub start: usize,
     pub end: usize,
-    pub value: String,
+    pub value: V,
     pub string: bool,
 }
 
 /// Lex strings/comments first: text inside Lua comments and quoted code is never
 /// offered as an executable dialogue. Branches and local scopes are left intact.
 pub(crate) fn tokens(source: &str) -> Vec<Token> {
+    tokenize(source)
+}
+
+/// The installation-wide scanner can borrow unchanged tokens. Callers that
+/// retain or transform parsed tokens still receive ordinary owned strings.
+pub(crate) fn tokenize<'a, V: From<&'a str> + From<String>>(source: &'a str) -> Vec<Token<V>> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();
     let mut at = 0;
@@ -373,7 +386,17 @@ pub(crate) fn tokens(source: &str) -> Vec<Token> {
             at += source[at..].chars().next().unwrap().len_utf8();
         }
         let raw = &source[start..at];
-        let literal = crate::lua_import::lua_string(raw);
+        let literal = match bytes[start] {
+            b'\'' | b'"'
+                if raw.len() >= 2
+                    && bytes[at - 1] == bytes[start]
+                    && !raw.as_bytes().contains(&b'\\') =>
+            {
+                Some(V::from(&raw[1..raw.len() - 1]))
+            }
+            b'\'' | b'"' | b'[' => crate::lua_import::lua_string(raw).map(V::from),
+            _ => None,
+        };
         tokens.push(Token {
             start,
             end: at,
@@ -384,34 +407,71 @@ pub(crate) fn tokens(source: &str) -> Vec<Token> {
     tokens
 }
 
+#[cfg(test)]
+#[test]
+fn borrowed_lua_literals_match_the_reference_decoder() {
+    use std::borrow::Cow;
+    for source in [
+        r#"say("台词，🌧️。") -- say("skipped")"#,
+        r#"say('') .. "1" .. 'abc' .. [==[多行]==]"#,
+        r#"say("a\"b\\c\n\123") --[=[ 'skip' ]=] say('it\'s')"#,
+        "say([[\r\n甲\n乙]])",
+        "say('unterminated",
+        "say(\"unterminated\\",
+        "say(\"",
+    ] {
+        let tokens: Vec<Token<Cow<'_, str>>> = tokenize(source);
+        for token in tokens {
+            let raw = &source[token.start..token.end];
+            let decoded = crate::lua_import::lua_string(raw);
+            assert_eq!(token.string, decoded.is_some(), "{raw}");
+            assert_eq!(token.value, decoded.as_deref().unwrap_or(raw));
+        }
+    }
+}
+
+pub(crate) fn say_literal<V: AsRef<str>>(
+    tokens: &[Token<V>],
+    i: usize,
+) -> Option<(usize, usize, bool)> {
+    let token = tokens.get(i)?;
+    // say("text") and say(luamanager.GetStoryText("key")), the
+    // confirmed forms in the current vanilla scripts.
+    if token.value.as_ref() == "say"
+        && !token.string
+        && tokens.get(i + 1).is_some_and(|t| t.value.as_ref() == "(")
+        && (i == 0 || !matches!(tokens[i - 1].value.as_ref(), "." | ":" | "function"))
+    {
+        return if tokens.get(i + 2).is_some_and(|t| t.string)
+            && tokens.get(i + 3).is_some_and(|t| t.value.as_ref() == ")")
+        {
+            Some((i + 2, i + 3, false))
+        } else if tokens
+            .get(i + 2)
+            .is_some_and(|t| t.value.as_ref() == "luamanager")
+            && tokens.get(i + 3).is_some_and(|t| t.value.as_ref() == ".")
+            && tokens
+                .get(i + 4)
+                .is_some_and(|t| t.value.as_ref() == "GetStoryText")
+            && tokens.get(i + 5).is_some_and(|t| t.value.as_ref() == "(")
+            && tokens.get(i + 6).is_some_and(|t| t.string)
+            && tokens.get(i + 7).is_some_and(|t| t.value.as_ref() == ")")
+            && tokens.get(i + 8).is_some_and(|t| t.value.as_ref() == ")")
+        {
+            Some((i + 6, i + 8, true))
+        } else {
+            None
+        };
+    }
+    None
+}
+
 pub fn text_sites(source: &str) -> Vec<TextSite> {
     let tokens = tokens(source);
     let mut sites = Vec::new();
     for i in 0..tokens.len() {
         let token = &tokens[i];
-        // say("text") and say(luamanager.GetStoryText("key")), the
-        // confirmed forms in the current vanilla scripts.
-        if token.value == "say"
-            && !token.string
-            && tokens.get(i + 1).is_some_and(|t| t.value == "(")
-            && (i == 0 || !matches!(tokens[i - 1].value.as_str(), "." | ":" | "function"))
-        {
-            let (literal, end, key) = if tokens.get(i + 2).is_some_and(|t| t.string)
-                && tokens.get(i + 3).is_some_and(|t| t.value == ")")
-            {
-                (i + 2, i + 3, false)
-            } else if tokens.get(i + 2).is_some_and(|t| t.value == "luamanager")
-                && tokens.get(i + 3).is_some_and(|t| t.value == ".")
-                && tokens.get(i + 4).is_some_and(|t| t.value == "GetStoryText")
-                && tokens.get(i + 5).is_some_and(|t| t.value == "(")
-                && tokens.get(i + 6).is_some_and(|t| t.string)
-                && tokens.get(i + 7).is_some_and(|t| t.value == ")")
-                && tokens.get(i + 8).is_some_and(|t| t.value == ")")
-            {
-                (i + 6, i + 8, true)
-            } else {
-                continue;
-            };
+        if let Some((literal, end, key)) = say_literal(&tokens, i) {
             let find = source[token.start..tokens[end].end].to_owned();
             let original = tokens[literal].value.clone();
             sites.push(TextSite {

@@ -10,19 +10,23 @@ namespace MortalModHost
     internal static class GifImageRuntime
     {
         [StructLayout(LayoutKind.Sequential)]
-        private struct Info { internal int Width, Height, Count, Loops; }
+        private struct Info
+        {
+            internal int Width, Height, Count, Loops;
+            internal IntPtr DelaysCentiseconds;
+        }
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private unsafe delegate IntPtr OpenGif(byte* bytes, int length, out Info info);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-        private delegate IntPtr GetFrame(IntPtr handle, int index, out float seconds);
+        private delegate IntPtr GetFrame(IntPtr handle, int index);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         private delegate void DropGif(IntPtr handle);
 
         private static class Decoder
         {
-            internal static readonly OpenGif Open = NativeHostKernel.Bind<OpenGif>("lom_gif_open_v1");
-            internal static readonly GetFrame Frame = NativeHostKernel.Bind<GetFrame>("lom_gif_frame_v1");
-            internal static readonly DropGif Drop = NativeHostKernel.Bind<DropGif>("lom_gif_drop_v1");
+            internal static readonly OpenGif Open = NativeHostKernel.Bind<OpenGif>("lom_gif_open_v2");
+            internal static readonly GetFrame Frame = NativeHostKernel.Bind<GetFrame>("lom_gif_frame_v2");
+            internal static readonly DropGif Drop = NativeHostKernel.Bind<DropGif>("lom_gif_drop_v2");
         }
 
         private static readonly List<Animation> Active = new List<Animation>();
@@ -40,7 +44,7 @@ namespace MortalModHost
             {
                 if (!texture.Resize(info.Width, info.Height, TextureFormat.RGBA32, false)) return false;
                 var animation = new Animation(texture, handle, info);
-                animation.Upload(0, info.Count == 1 && markNonReadable);
+                if (!animation.Upload(0, info.Count == 1 && markNonReadable)) return false;
                 if (info.Count > 1)
                 {
                     Active.Add(animation);
@@ -87,26 +91,33 @@ namespace MortalModHost
             private double _elapsed;
             private int _displayed;
 
-            internal Animation(Texture2D texture, IntPtr handle, Info info)
+            internal unsafe Animation(Texture2D texture, IntPtr handle, Info info)
             {
                 _texture = texture;
                 Handle = handle;
                 _bytes = checked(info.Width * info.Height * 4);
                 _loops = info.Loops;
                 _frameEnds = new double[info.Count];
-                double end = 0;
+                // Timing is independent of pixels. Opening a long CG no longer
+                // materializes every frame just to get its duration.
+                ushort* delays = (ushort*)info.DelaysCentiseconds;
+                long end = 0;
                 for (int index = 0; index < info.Count; index++)
-                {
-                    Decoder.Frame(Handle, index, out float seconds);
-                    _frameEnds[index] = end += seconds;
-                }
+                    _frameEnds[index] = (end += delays[index]) / 100.0;
             }
 
-            internal void Upload(int index, bool markNonReadable = false)
+            internal bool Upload(int index, bool markNonReadable = false)
             {
-                _texture.LoadRawTextureData(Decoder.Frame(Handle, index, out _), _bytes);
+                IntPtr pixels = Decoder.Frame(Handle, index);
+                if (pixels == IntPtr.Zero)
+                {
+                    Debug.LogWarning("GIF 第 " + (index + 1) + " 帧无法解码，停止播放这张动图");
+                    return false;
+                }
+                _texture.LoadRawTextureData(pixels, _bytes);
                 _texture.Apply(false, markNonReadable);
                 _displayed = index;
+                return true;
             }
 
             internal bool Advance(float seconds)
@@ -122,8 +133,7 @@ namespace MortalModHost
                 }
                 int index = Array.BinarySearch(_frameEnds, _elapsed % duration);
                 index = index < 0 ? ~index : index + 1;
-                if (index != _displayed) Upload(index);
-                return true;
+                return index == _displayed || Upload(index);
             }
         }
     }

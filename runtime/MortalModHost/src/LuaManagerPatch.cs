@@ -802,10 +802,15 @@ namespace MortalModHost
                         return DynValue.Nil;
                     }, "restore_dialogue_mood");
                 }, "mod_dialogue_mood");
+                script.Globals["mod_music_crossfade"] = new CallbackFunction((ctx, args) =>
+                {
+                    CustomAudioPlayer.Crossfade(ArgString(args, 0), ArgFloat(args, 1, 0f));
+                    return DynValue.Nil;
+                }, "mod_music_crossfade");
                 script.Globals["mod_character_layout"] = new CallbackFunction((ctx, args) =>
                 {
                     CharacterLayoutRuntime.Set(ArgString(args, 0), ArgFloat(args, 1, 0f), ArgFloat(args, 2, 0f),
-                        ArgFloat(args, 3, -1f), ArgBool(args, 4, false), ArgFloat(args, 5, 0f));
+                        ArgFloat(args, 3, -1f), ArgBool(args, 4, false), ArgFloat(args, 5, 0f), ReadPath(args, 6));
                     return DynValue.Nil;
                 }, "mod_character_layout");
                 script.Globals["mod_character_scale"] = new CallbackFunction((ctx, args) =>
@@ -815,7 +820,7 @@ namespace MortalModHost
                 }, "mod_character_scale");
                 script.Globals["mod_character_move_preserve"] = new CallbackFunction((ctx, args) =>
                 {
-                    CharacterLayoutRuntime.MovePreserving(ArgString(args, 0), ArgString(args, 1), ArgString(args, 2), ArgFloat(args, 3, 1f));
+                    CharacterLayoutRuntime.MovePreserving(ArgString(args, 0), ArgString(args, 1), ArgString(args, 2), ArgFloat(args, 3, 1f), ReadPath(args, 4));
                     return DynValue.Nil;
                 }, "mod_character_move_preserve");
                 script.Globals["mod_character_face_preserve"] = new CallbackFunction((ctx, args) =>
@@ -1356,6 +1361,11 @@ namespace MortalModHost
                 catch (Exception ex) { Log.LogWarning("mod_char_set_speaker 失败：" + ex.Message); }
                 return DynValue.Nil;
             }, "mod_char_set_speaker");
+        }
+
+        private static MotionPath ReadPath(MoonSharp.Interpreter.CallbackArguments args, int at)
+        {
+            return new MotionPath(ArgString(args, at, "linear"), ArgFloat(args, at + 1, 0f), ArgFloat(args, at + 2, 0f));
         }
 
         private static string ArgString(MoonSharp.Interpreter.CallbackArguments args, int index, string fallback = "")

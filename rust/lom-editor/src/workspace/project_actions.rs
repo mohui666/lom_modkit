@@ -682,6 +682,7 @@ impl App {
         self.multiselect.clear();
         self.undo.clear();
         self.revision_tools = Default::default();
+        self.desk = None;
         self.review = Default::default();
         self.link_draft = None;
         self.split = None;

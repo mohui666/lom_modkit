@@ -184,13 +184,7 @@ namespace MortalModHost
 
         internal static void Status(string directory, string state, int frames, double seconds, string message)
         {
-            string path = Path.Combine(directory, "status.json"), temporary = path + ".tmp";
-            File.WriteAllText(temporary, ScenarioState.ToJson(new Dictionary<string, object>
-            {
-                {"state",state}, {"frames",frames}, {"seconds",seconds}, {"message",message}
-            }), new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(temporary, path, null);
-            else File.Move(temporary, path);
+            VideoRenderStatus.Write(directory, state, frames, seconds, message);
         }
 
         private sealed class Session
@@ -379,17 +373,13 @@ namespace MortalModHost
                 if (_choiceLocation != location) { _choiceLocation = location; _choiceElapsed = 0; }
                 _choiceElapsed += Time.deltaTime;
                 if (_choiceElapsed < Request.ChoiceHold) return;
-                int selected;
-                Button button = null;
-                if (Request.Choices.TryGetValue(location, out selected))
-                {
-                    if (selected < menu.CachedButtons.Length) button = menu.CachedButtons[selected];
-                    if (!Available(button)) throw new InvalidOperationException("预设选项在当前路线不可选：" + location + "，选项 " + (selected + 1));
-                }
-                else
-                    foreach (Button candidate in menu.CachedButtons) if (Available(candidate)) { button = candidate; break; }
-                if (button == null) throw new InvalidOperationException("剧情没有可用选项：" + location);
-                button.onClick.Invoke();
+                Button[] buttons = menu.CachedButtons;
+                int selected = Request.ResolveChoice(location, buttons.Length, i => Available(buttons[i]));
+                // onClick can enter the next node synchronously. Record the original
+                // slot before invoking it, even when the same choice occurs twice.
+                var visit = (Dictionary<string, object>)_visits[_visits.Count - 1];
+                if ((string)visit["kind"] == "choice") visit["selected_option"] = selected;
+                buttons[selected].onClick.Invoke();
                 _choiceLocation = null;
             }
 

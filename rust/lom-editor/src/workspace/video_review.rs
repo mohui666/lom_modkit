@@ -1,4 +1,4 @@
-//! Local MP4 review. Decode only the most recent requested frame for each pane.
+//! Local MP4 review. Seeking requests a still frame. Playback uses two bounded decoders.
 //! Notes stay with an execution occurrence even if a retake changes its time.
 use super::*;
 use crate::{
@@ -40,10 +40,33 @@ fn parse_clock(value: &str, fps: u32, frames: u32) -> Option<u32> {
 }
 #[derive(Default)]
 struct Pane {
+    stream: Option<video::stream::Frames>,
     job: Option<(u32, Receiver<Result<egui::ColorImage, String>>)>,
     image: Option<(u32, Result<egui::TextureHandle, String>)>,
 }
 impl Pane {
+    fn ready(&mut self, doc: &Document, frame: u32) -> anyhow::Result<bool> {
+        if matches!(&self.image,Some((f,Ok(_))) if frame==*f) {
+            return Ok(true);
+        }
+        self.job = None;
+        video::stream::Frames::prepare(&mut self.stream, &doc.path, frame, doc.index.settings.fps)
+    }
+    fn commit(&mut self, ctx: &egui::Context, frame: u32) {
+        if matches!(&self.image,Some((f,Ok(_))) if frame==*f) {
+            return;
+        }
+        if let Some((id, image)) = self.stream.as_mut().and_then(|s| s.take()) {
+            debug_assert_eq!(frame, id);
+            let options = egui::TextureOptions::LINEAR;
+            if let Some((at, Ok(texture))) = self.image.as_mut() {
+                texture.set(image, options);
+                *at = id;
+            } else {
+                self.image = Some((id, Ok(ctx.load_texture("movie frame", image, options))));
+            }
+        }
+    }
     fn render(
         &mut self,
         ui: &mut egui::Ui,
@@ -97,7 +120,7 @@ impl Pane {
                 Err(err) => ui.add_sized(size, egui::Label::new(err)),
             };
         }
-        if self.job.is_none() {
+        if self.job.is_none() && self.stream.is_none() {
             let (tx, rx) = mpsc::channel();
             let path = document.path.clone();
             let fps = document.index.settings.fps;
@@ -131,6 +154,11 @@ pub(super) struct Review {
     error: Option<String>,
     selected_visit: Option<usize>,
     follow: bool,
+    playback: Option<Playback>,
+}
+struct Playback {
+    next: Instant,
+    frame: u32,
 }
 fn fetch(ctx: &egui::Context, path: PathBuf) -> Receiver<Result<Document, String>> {
     let (tx, rx) = mpsc::channel();
@@ -142,6 +170,69 @@ fn fetch(ctx: &egui::Context, path: PathBuf) -> Receiver<Result<Document, String
     rx
 }
 impl Review {
+    pub(super) fn showing(&self) -> bool {
+        self.open
+    }
+    pub(super) fn dismiss(&mut self) {
+        self.open = false;
+        self.pause_movie();
+        self.loading = None;
+        self.loading_previous = None;
+    }
+    fn pause_movie(&mut self) {
+        self.playback = None;
+        self.now.stream = None;
+        self.then.stream = None;
+    }
+    fn play_movie(&mut self, ctx: &egui::Context) -> anyhow::Result<()> {
+        let Some(clock) = self.playback.as_mut() else {
+            return Ok(());
+        };
+        let Some(doc) = self.current.as_ref() else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        if now < clock.next {
+            ctx.request_repaint_after(clock.next - now);
+            return Ok(());
+        }
+        let wanted = clock.frame;
+        let paired = self
+            .previous
+            .as_ref()
+            .filter(|_| self.compare)
+            .and_then(|old| {
+                doc.index
+                    .matching_frame(&old.index, wanted, None)
+                    .map(|f| (old, f))
+            });
+        let mut ready = self.now.ready(doc, wanted)?;
+        if let Some((old, f)) = paired {
+            ready &= self.then.ready(old, f)?;
+        } else {
+            self.then.stream = None;
+        }
+        if !ready {
+            ctx.request_repaint_after(Duration::from_millis(5));
+            return Ok(());
+        }
+        self.now.commit(ctx, wanted);
+        if let Some((_, f)) = paired {
+            self.then.commit(ctx, f);
+        }
+        self.frame = wanted;
+        self.selected_visit = None;
+        self.follow = true;
+        let period = Duration::from_secs_f64(1. / doc.index.settings.fps.max(1) as f64);
+        clock.frame += 1;
+        if clock.frame >= doc.index.frames {
+            self.pause_movie();
+        } else {
+            clock.next = (clock.next + period).max(now);
+            ctx.request_repaint_after(clock.next.saturating_duration_since(now));
+        }
+        Ok(())
+    }
     pub(super) fn waiting_for_preview(&self) -> bool {
         self.open
             && (self.loading.is_some()
@@ -150,6 +241,7 @@ impl Review {
                 || self.then.job.is_some() && self.compare)
     }
     pub(super) fn load(&mut self, ctx: &egui::Context, path: PathBuf) {
+        self.pause_movie();
         self.open = true;
         self.loading = Some(fetch(ctx, path));
         self.error = None;
@@ -200,6 +292,7 @@ impl Review {
         }
     }
     fn choose_step(&mut self, script: &str, node: &str) {
+        self.pause_movie();
         let Some(doc) = &self.current else { return };
         let idx = &doc.index;
         let here = self
@@ -226,6 +319,8 @@ impl Review {
 
 impl App {
     pub(super) fn open_movie(&mut self, ctx: &egui::Context) {
+        self.leave_desk();
+        self.stop_preview();
         self.movie.open = true;
         if self.movie.current.is_some() {
             let node = self.story()["nodes"][self.selected]["id"]
@@ -275,7 +370,8 @@ impl App {
             Ok((job, output)) => {
                 self.tools_panel.refresh_installation();
                 if !self.tools_panel.ready_to_play() {
-                    self.movie.open = false;
+                    self.movie.pause_movie();
+                    self.movie.dismiss();
                     self.open_tool_page(ToolPage::Game);
                     self.status = key("video.setup_required");
                     return;
@@ -289,12 +385,16 @@ impl App {
         }
     }
 
+    pub(super) fn poll_movie(&mut self, ctx: &egui::Context) {
+        if !self.tools_panel.dialog_open() && !self.clean_screening() {
+            if let Some(path) = self.tools_panel.take_movie() {
+                self.movie.load(ctx, path);
+            }
+        }
+    }
     pub(super) fn video_review(&mut self, ctx: &egui::Context) {
         if self.error.is_some() || self.tools_panel.dialog_open() || self.video_dialog.is_some() {
-            return;
-        }
-        if let Some(path) = self.tools_panel.take_movie() {
-            self.movie.load(ctx, path);
+            self.movie.pause_movie();
         }
         self.movie.poll(ctx, &self.project);
         if self.screenshot.is_some() && !self.movie.compare && self.movie.error.is_none() {
@@ -309,7 +409,12 @@ impl App {
             }
         }
         if !self.movie.open {
+            self.movie.pause_movie();
             return;
+        }
+        if let Err(e) = self.movie.play_movie(ctx) {
+            self.movie.error = Some(crate::error_ui::capture(e));
+            self.movie.pause_movie();
         }
         let mut opened = true;
         let mut choose = false;
@@ -318,70 +423,120 @@ impl App {
         let mut jump = None;
         let review = &mut self.movie;
         let size = ctx.content_rect().size();
-        let w = (size.x - 88.0).clamp(310.0, 900.0);
-        egui::Window::new(label("title"))
-            .id(egui::Id::new("movie-review"))
-            .default_width(w)
-            .default_height((size.y - 105.).clamp(300., 820.))
-            .max_width(w)
-            .open(&mut opened)
-            .default_pos(egui::pos2(((size.x - w) / 2.0).max(0.0), 22.0))
-            .resizable(true)
-            .show(ctx, |ui| {
-                ui.set_min_width((w * 0.76).min(650.0));
-                if review.current.is_some() {
-                    ui.set_min_height((size.y - 110.).clamp(270., 665.));
+        let frame = egui::Frame::NONE
+            .fill(ctx.style().visuals.window_fill)
+            .inner_margin(egui::Margin::symmetric(24, 15));
+        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+            desk::tool_controls(ui);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(format!("← {}", crate::i18n::key("desk.back")))
+                    .on_hover_text("Esc")
+                    .clicked()
+                {
+                    opened = false;
                 }
-                ui.horizontal_wrapped(|ui| {
-                    choose = ui.button(label("open")).clicked();
-                    if let Some(doc) = &review.current {
-                        selected = ui
-                            .button(label("match"))
-                            .on_hover_text(label("jump_hint"))
-                            .clicked();
-                        retake = ui
-                            .add_enabled(
-                                review.loading.is_none(),
-                                egui::Button::new(label("retake")),
-                            )
-                            .on_hover_text(label("hint"))
-                            .clicked();
-                        if let Some(name) = &doc.index.previous {
-                            if ui.checkbox(&mut review.compare, label("compare")).changed()
-                                && review.compare
-                                && review.previous.is_none()
-                                && review.loading_previous.is_none()
-                            {
-                                review.loading_previous =
-                                    Some(fetch(ctx, doc.path.with_file_name(name)));
-                            }
+                ui.separator();
+                ui.strong(label("title"));
+                ui.weak(crate::i18n::key("desk.by_visit"));
+            });
+            ui.separator();
+            if !egui::Popup::is_any_open(ctx)
+                && !ctx.wants_keyboard_input()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                opened = false;
+            }
+            ui.horizontal_wrapped(|ui| {
+                choose = ui.button(label("open")).clicked();
+                if let Some(doc) = &review.current {
+                    selected = ui
+                        .button(label("match"))
+                        .on_hover_text(label("jump_hint"))
+                        .clicked();
+                    retake = ui
+                        .add_enabled(review.loading.is_none(), egui::Button::new(label("retake")))
+                        .on_hover_text(label("hint"))
+                        .clicked();
+                    if ui.button(crate::i18n::key("desk.pick_video")).clicked() {
+                        if let Some(path) = crate::file_dialog::at(doc.path.parent())
+                            .add_filter("MP4", &["mp4"])
+                            .pick_file()
+                        {
+                            review.compare = true;
+                            review.loading_previous = Some(fetch(ctx, path));
+                            review.previous = None;
+                            review.then = Pane::default();
+                            review.error = None;
                         }
                     }
-                });
-                if review.loading.is_some() || review.loading_previous.is_some() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(label("loading"));
-                    });
+                    if let Some(name) = &doc.index.previous {
+                        if ui.checkbox(&mut review.compare, label("compare")).changed()
+                            && review.compare
+                            && review.previous.is_none()
+                            && review.loading_previous.is_none()
+                        {
+                            review.loading_previous =
+                                Some(fetch(ctx, doc.path.with_file_name(name)));
+                        }
+                    } else if review.previous.is_some() {
+                        ui.checkbox(&mut review.compare, label("compare"));
+                    }
+                    if ui
+                        .add_enabled(
+                            review.loading_previous.is_none(),
+                            shell::studio::play_button(
+                                ctx,
+                                crate::i18n::key(if review.playback.is_some() {
+                                    "desk.pause"
+                                } else {
+                                    "desk.play_video"
+                                }),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        if review.playback.is_some() {
+                            review.pause_movie();
+                        } else {
+                            let frame = if review.frame + 1 >= doc.index.frames {
+                                0
+                            } else {
+                                review.frame
+                            };
+                            review.playback = Some(Playback {
+                                next: Instant::now(),
+                                frame,
+                            });
+                            ctx.request_repaint();
+                        }
+                    }
                 }
-                if let Some(e) = &review.error {
-                    crate::error_ui::show(ui, e);
-                }
-                if review.current.is_none() {
-                    ui.label(label("sidecar"));
-                    return;
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("movie-content")
-                    .max_height((size.y - 145.0).max(180.0))
-                    .show(ui, |ui| {
-                        jump = review.content(ui, size.y, &self.catalog);
-                    });
             });
+            if review.loading.is_some() || review.loading_previous.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(label("loading"));
+                });
+            }
+            if let Some(e) = &review.error {
+                crate::error_ui::show(ui, e);
+            }
+            if review.current.is_none() {
+                ui.label(label("sidecar"));
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("movie-content")
+                .max_height(ui.available_height().max(160.0))
+                .show(ui, |ui| {
+                    jump = review.content(ui, size.y, &self.catalog);
+                });
+        });
+        desk::tool_cursor(ctx);
         self.movie.open = opened;
         if !opened {
-            self.movie.loading = None;
-            self.movie.loading_previous = None;
+            self.movie.dismiss();
         }
         if choose {
             self.choose_movie(ctx);
@@ -409,7 +564,7 @@ impl App {
                     crate::error_location::Destination::Story(s.clone(), Some(n.clone())),
                 );
                 if self.current == s && self.story()["nodes"][self.selected]["id"] == n {
-                    self.movie.open = false;
+                    self.movie.dismiss();
                 }
             } else {
                 self.movie.error = Some(label("gone"));
@@ -451,27 +606,34 @@ impl Review {
                     (idx.frames - kept) as f64 / fps as f64
                 ));
             }
+            match idx.reason.as_str() {
+                "duration" | "stage" => {
+                    ui.small(label(&format!("reason.{}", idx.reason)));
+                }
+                "context" | "route" | "replay" | "structure" => {
+                    ui.small(label("reason.full"));
+                }
+                _ => {}
+            }
         });
-        match idx.reason.as_str() {
-            "duration" | "stage" => {
-                ui.small(label(&format!("reason.{}", idx.reason)));
-            }
-            "context" | "route" | "replay" | "structure" => {
-                ui.small(label("reason.full"));
-            }
-            _ => {}
-        }
         let available = ui.available_width();
         let paired = self.compare && self.previous.is_some();
         let width = if paired {
-            (available - ui.spacing().item_spacing.x - 2.0) * 0.5
+            let half = (available - ui.spacing().item_spacing.x - 2.0) * 0.5;
+            // Leave the timeline and the seek controls visible on laptop screens.
+            half.min((h * 0.32).max(148.) * 16. / 9.)
         } else {
-            available.min((h * 0.39).clamp(140.0, 360.0) * 16.0 / 9.0)
+            available.min((h * 0.355).clamp(140.0, 360.0) * 16.0 / 9.0)
         };
         let mut hit = false;
         ui.horizontal(|ui| {
-            if !paired {
-                ui.add_space(((available - width) * 0.5 - ui.spacing().item_spacing.x).max(0.0));
+            let used = if paired {
+                width * 2. + ui.spacing().item_spacing.x
+            } else {
+                width
+            };
+            if available > used + 2. {
+                ui.add_space((available - used) * 0.5);
             }
             ui.vertical(|ui| {
                 ui.set_width(width);
@@ -507,6 +669,9 @@ impl Review {
             )
             .changed()
         {
+            self.playback = None;
+            self.now.stream = None;
+            self.then.stream = None;
             self.selected_visit = None;
             self.follow = true;
         }
@@ -516,19 +681,11 @@ impl Review {
                 clock(self.frame, fps),
                 clock(idx.frames, fps)
             ));
-            if ui
-                .small_button("−1")
-                .on_hover_text(label("frame"))
-                .clicked()
-            {
+            if ui.button("−1").on_hover_text(label("frame")).clicked() {
                 seek = Some((self.frame.saturating_sub(1), None));
             }
             ui.label(format!("{} {}", label("frame"), self.frame));
-            if ui
-                .small_button("+1")
-                .on_hover_text(label("frame"))
-                .clicked()
-            {
+            if ui.button("+1").on_hover_text(label("frame")).clicked() {
                 seek = Some(((self.frame + 1).min(idx.frames - 1), None));
             }
             let field = ui.add(
@@ -604,18 +761,19 @@ impl Review {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(
+            shell::studio::tool_tab(
+                ui,
                 &mut self.steps,
                 false,
                 format!("{} ({})", label("notes"), idx.notes.len()),
             );
-            if ui
-                .selectable_value(
-                    &mut self.steps,
-                    true,
-                    format!("{} ({})", label("steps"), idx.visits.len()),
-                )
-                .clicked()
+            if shell::studio::tool_tab(
+                ui,
+                &mut self.steps,
+                true,
+                format!("{} ({})", label("steps"), idx.visits.len()),
+            )
+            .clicked()
             {
                 self.follow = true;
             }
@@ -626,7 +784,7 @@ impl Review {
             .max_height(154.)
             .auto_shrink([false, true]);
         if self.steps {
-            let row_height = ui.spacing().interact_size.y.max(24.0);
+            let row_height = ui.spacing().interact_size.y.max(30.0);
             if self.follow {
                 area = area.vertical_scroll_offset(
                     (active as f32 * (row_height + ui.spacing().item_spacing.y) - 52.).max(0.),
@@ -644,10 +802,8 @@ impl Review {
                         v.occurrence,
                         catalog.label(&v.kind)
                     );
-                    let row = ui.add_sized(
-                        [ui.available_width(), row_height],
-                        egui::Button::selectable(active == i, caption).truncate(),
-                    );
+                    let size = Vec2::new(ui.available_width(), row_height);
+                    let row = desk::list_row(ui, size, active == i, caption);
                     if row.clicked() {
                         seek = Some((v.frame, Some(i)));
                     }
@@ -657,7 +813,7 @@ impl Review {
                 }
             });
         } else {
-            let row_height = ui.spacing().interact_size.y.max(24.);
+            let row_height = ui.spacing().interact_size.y.max(30.);
             area.show_rows(ui, row_height, idx.notes.len(), |ui, rows| {
                 for i in rows {
                     let n = &idx.notes[i];
@@ -670,20 +826,19 @@ impl Review {
                             "{time}   {}/{} ×{}   {}",
                             n.story, n.node, n.occurrence, n.text
                         );
-                        let row = ui
-                            .add_sized(
-                                [(ui.available_width() - 150.).max(80.), row_height],
-                                egui::Button::selectable(frame == Some(self.frame), caption)
-                                    .truncate(),
-                            )
-                            .on_hover_text(&n.text);
+                        let size = Vec2::new((ui.available_width() - 150.).max(80.), row_height);
                         if let Some(f) = frame {
+                            let row = desk::list_row(ui, size, f == self.frame, caption)
+                                .on_hover_text(&n.text);
                             if row.clicked() {
                                 seek = Some((f, idx.visit_index(&n.story, &n.node, n.occurrence)));
                             }
                             if row.double_clicked() {
                                 jump = Some((n.story.clone(), n.node.clone()));
                             }
+                        } else {
+                            ui.add_sized(size, egui::Label::new(caption).truncate())
+                                .on_hover_text(&n.text);
                         }
                         if ui.small_button(label("edit")).clicked() {
                             self.edit = Some(i);
@@ -700,6 +855,9 @@ impl Review {
             });
         }
         if let Some((f, i)) = seek {
+            self.playback = None;
+            self.now.stream = None;
+            self.then.stream = None;
             self.frame = f;
             self.selected_visit = i;
             self.follow = i.is_none();
@@ -724,6 +882,50 @@ impl Review {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "set LOM_EDITOR_COMPONENTS and LOM_LIVE_QA to the Windows render fixtures"]
+    fn paired_native_movies_commit_the_same_visit_from_both_decoders() {
+        let folder = PathBuf::from(std::env::var_os("LOM_LIVE_QA").unwrap());
+        let current = Document::open(&folder.join("after.mp4")).unwrap();
+        let previous = Document::open(&folder.join("before.mp4")).unwrap();
+        let mut review = Review {
+            open: true,
+            current: Some(current),
+            previous: Some(previous),
+            compare: true,
+            playback: Some(Playback {
+                next: Instant::now(),
+                frame: 0,
+            }),
+            ..Review::default()
+        };
+        let ctx = egui::Context::default();
+        let mut shown = 0;
+        let mut shifted = false;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while let Some(clock) = &mut review.playback {
+            assert!(Instant::now() < deadline, "playback stuck at {shown}");
+            clock.next = Instant::now();
+            review.play_movie(&ctx).unwrap();
+            if review.now.image.is_none() || review.frame < shown {
+                std::thread::sleep(Duration::from_millis(3));
+                continue;
+            }
+            let now = &review.current.as_ref().unwrap().index;
+            let then = &review.previous.as_ref().unwrap().index;
+            let paired = now.matching_frame(then, shown, None).unwrap();
+            assert_eq!(review.frame, shown);
+            assert!(matches!(&review.now.image,Some((at, Ok(_))) if *at == shown));
+            assert!(matches!(&review.then.image,Some((at, Ok(_))) if *at == paired));
+            shifted |= shown != paired;
+            shown += 1;
+        }
+        assert!(shifted, "use a retake with a different duration");
+        assert_eq!(shown, review.current.as_ref().unwrap().index.frames);
+        assert!(review.now.stream.is_none() && review.then.stream.is_none());
+    }
+
     #[test]
     fn reviewing_at_83_seconds_can_save_a_note_and_double_click_back_to_the_line() {
         use crate::video_render::timeline::tests::{first, fixture};

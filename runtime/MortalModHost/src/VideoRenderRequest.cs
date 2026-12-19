@@ -15,6 +15,9 @@ namespace MortalModHost
         internal int SkipVisits, ReturnVisit, ReturnLength;
         internal string ReturnLocation;
         internal readonly Dictionary<string, int> Choices = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Only presets with an authored unlock condition may fall back.
+        // Old requests, stale indices and gameplay menus keep their strict routing.
+        internal readonly HashSet<string> ConditionalChoices = new HashSet<string>(StringComparer.Ordinal);
         internal readonly HashSet<string> Terminals = new HashSet<string>(StringComparer.Ordinal);
         internal readonly HashSet<string> Cards = new HashSet<string>(StringComparer.Ordinal);
 
@@ -77,9 +80,30 @@ namespace MortalModHost
                     throw new FormatException("视频预设选项序号无效：" + choice.Key);
                 result.Choices.Add(choice.Key, (int)(double)choice.Value);
             }
+            if (root.ContainsKey("conditional_choices"))
+            {
+                ReadSet(root, "conditional_choices", result.ConditionalChoices);
+                foreach (string location in result.ConditionalChoices)
+                    if (!result.Choices.ContainsKey(location))
+                        throw new FormatException("视频解锁条件缺少对应预设：" + location);
+            }
             ReadSet(root, "terminal_nodes", result.Terminals);
             ReadSet(root, "terminal_cards", result.Cards);
             return result;
+        }
+
+        internal int ResolveChoice(string location, int count, Func<int, bool> available)
+        {
+            int selected;
+            if (Choices.TryGetValue(location, out selected))
+            {
+                if (selected < count && available(selected)) return selected;
+                if (selected >= count || !ConditionalChoices.Contains(location))
+                    throw new InvalidOperationException("预设选项在当前路线不可选：" + location + "，选项 " + (selected + 1));
+            }
+            for (int i = 0; i < count; i++)
+                if (available(i)) return i;
+            throw new InvalidOperationException("剧情没有可用选项：" + location + "。请保留一个没有解锁条件的选项。");
         }
 
         private static string Text(Dictionary<string, object> root, string key)

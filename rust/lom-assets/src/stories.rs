@@ -6,21 +6,16 @@ use serde_json::{json, Value};
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 pub fn read(game: &Path, target: Option<&str>) -> Result<Value> {
-    let stories = Stories::open(game, target.is_some())?;
     if let Some(target) = target {
         ensure!(
             Regex::new(r"^[A-Za-z0-9_-]{1,64}$")?.is_match(target) && !target.starts_with("MOD_"),
             "原版章节编号无效"
         );
-        let source = stories
-            .sources
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(target))
-            .map(|(_, s)| s)
+        let source = lom_core::game_story::chapter_source(game, target)?
             .with_context(|| format!("当前游戏中没有原版章节：{target}"))?;
-        Ok(json!({"target":target,"source":source,"translations":translations(game,source)?}))
+        Ok(json!({"target":target,"source":source,"translations":translations(game,&source)?}))
     } else {
-        Ok(json!({"chapters":stories.sources.keys().collect::<Vec<_>>()}))
+        Ok(json!({"chapters":lom_core::game_story::chapter_names(game)?}))
     }
 }
 pub fn positions(game: &Path, stories: &Stories) -> Result<BTreeMap<String, Vec<String>>> {

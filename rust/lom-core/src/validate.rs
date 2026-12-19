@@ -1374,7 +1374,38 @@ fn mod_death_id(key: &str) -> bool {
     let n = key.trim_start_matches('0');
     n.len() > 6 || (n.len() == 6 && n >= "900000")
 }
+pub const PERFORMANCE_HOST: &str = "1.8.0";
+
+pub fn motion_path(n: &Value) -> bool {
+    matches!(s(n, "type"), "move" | "offset")
+        && ["curve", "arc_x", "arc_y"].iter().any(|key| has(n, key))
+}
+pub fn needs_performance_host(story: &Value) -> bool {
+    crate::parallel::story_actions(story).any(|(_, n)| {
+        motion_path(n) || n["type"] == "music" && n["crossfade"].as_f64().is_some_and(|x| x > 0.)
+    })
+}
+
 fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> Result<()> {
+    if motion_path(n) {
+        ensure!(
+            matches!(
+                text(n, "curve", "linear"),
+                "linear" | "ease_in" | "ease_out" | "smooth" | "brake"
+            ),
+            "curve 请选择 linear、ease_in、ease_out、smooth 或 brake"
+        );
+        range(n, "arc_x", -3840., 3840.)?;
+        range(n, "arc_y", -2160., 2160.)?;
+        range(n, "duration", 0., 3600.)?;
+    }
+    if ntype == "music" && has(n, "crossfade") {
+        ensure!(
+            text(n, "op", "play") == "play" && nonblank(&n["name"]),
+            "交叉淡化需要选择下一首播放的音乐"
+        );
+        range(n, "crossfade", 0., 60.)?;
+    }
     if ntype == "render_priority" {
         crate::render_priority::validate(n)?;
     }

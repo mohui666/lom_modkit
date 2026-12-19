@@ -17,6 +17,7 @@ namespace MortalModHost
 
         internal static void Run(bool requireNative)
         {
+            VerifyStreamGain();
             _cases = 0;
             _samples = 0;
             _native = NativePcmConvert.IsAvailable;
@@ -70,6 +71,25 @@ namespace MortalModHost
                 + " samples; actual native=" + _native
                 + "; original Unity Mono differential=" + (_native && _mono)
                 + "; native oracle=Unity Mono double intermediate");
+        }
+
+        private static void VerifyStreamGain()
+        {
+            short[] source = { 1000, -1000, 1000, -1000, 1000, -1000, short.MinValue, short.MaxValue, 1234 };
+            var incoming = new byte[source.Length * 2];
+            Buffer.BlockCopy(source, 0, incoming, 0, incoming.Length);
+            var outgoing = (byte[])incoming.Clone();
+            NativePcmPlayer.Ramp(incoming, 16, 2, 0f, 1f);
+            NativePcmPlayer.Ramp(outgoing, 16, 2, 1f, 0f);
+            for (int i = 0; i < 8; i++)
+            {
+                short sample = BitConverter.ToInt16(incoming, i * 2);
+                if (sample != source[i] * (i / 2 + 1) / 4 ||
+                    sample + BitConverter.ToInt16(outgoing, i * 2) != source[i])
+                    throw new Exception("Stereo gain or fade balance changed at " + i);
+            }
+            if (BitConverter.ToInt16(incoming, 16) != 1234 || BitConverter.ToInt16(outgoing, 16) != 1234)
+                throw new Exception("Gain exceeded valid PCM span");
         }
 
         private static float FromBits(uint bits) { return BitConverter.ToSingle(BitConverter.GetBytes(bits), 0); }

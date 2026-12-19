@@ -531,10 +531,13 @@ fn help_menu_and_f1_open_help_and_feedback_without_changing_the_project() {
         vec![key_event(egui::Key::F1, egui::Modifiers::NONE)],
     );
     assert!(app.tools_panel.dialog_open());
-    let output = draw(
+    draw(
         &mut app,
         vec![key_event(egui::Key::Escape, egui::Modifiers::NONE)],
     );
+    assert!(!app.tools_panel.dialog_open());
+    // Process modal teardown before clicking through the toolbar again.
+    let output = draw(&mut app, vec![]);
     let help = click_named_option(&output, &crate::i18n::key("menu.help_item"));
     let output = draw(&mut app, vec![help]);
     let report = click_named_option(&output, &crate::i18n::key("feedback.title"));

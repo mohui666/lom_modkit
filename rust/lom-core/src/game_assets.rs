@@ -53,9 +53,12 @@ impl<'a> Reader<'a> {
         })
     }
     pub fn string(&mut self) -> Result<String> {
+        self.str_ref().map(str::to_owned)
+    }
+    pub(crate) fn str_ref(&mut self) -> Result<&'a str> {
         let n = self.i32()?;
         ensure!(n >= 0, "资源字符串长度无效");
-        let value = String::from_utf8(self.bytes(n as usize)?.to_vec())?;
+        let value = std::str::from_utf8(self.bytes(n as usize)?)?;
         self.at = (self.at + 3) & !3;
         ensure!(self.at <= self.data.len(), "资源字符串不完整");
         Ok(value)

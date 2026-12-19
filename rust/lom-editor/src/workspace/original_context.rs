@@ -23,7 +23,7 @@ fn find(s: &Value, name: &str) -> Option<usize> {
 fn meta(n: &Value) -> &Value {
     &n["_editor"]["segment"]
 }
-fn entry(s: &Value, at: usize) -> Option<usize> {
+pub(super) fn entry(s: &Value, at: usize) -> Option<usize> {
     let all = s["nodes"].as_array()?;
     let selected = id(all.get(at)?);
     all[..=at].iter().rposition(|n| {
@@ -103,7 +103,7 @@ pub(super) fn redirect_all(
     }
     Ok(())
 }
-fn bounds(s: &Value, start: usize) -> Result<(usize, String)> {
+pub(super) fn bounds(s: &Value, start: usize) -> Result<(usize, String)> {
     let nodes = ns(s)?;
     let m = meta(nodes.get(start).context(key("context.missing"))?);
     let back = m["return_to"]
@@ -200,7 +200,7 @@ pub(super) fn toggle(s: &Value, start: usize) -> Result<Value> {
     lom_core::validate::validate_story(&output)?;
     Ok(output)
 }
-fn stage_before(s: &Value, point: usize) -> Result<Value> {
+pub(super) fn stage_before(s: &Value, point: usize) -> Result<Value> {
     let all = ns(s)?;
     let goal = id(all.get(point).context(key("context.missing"))?);
     let route = preview::route(s, goal).context(key("context.missing"))?;

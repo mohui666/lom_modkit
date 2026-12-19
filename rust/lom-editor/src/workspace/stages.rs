@@ -220,7 +220,7 @@ fn paths(story: &Value, at: usize) -> (Vec<PathState>, bool) {
     }
     (result, partial)
 }
-fn comparable(s: &Value) -> BTreeMap<String, Value> {
+pub(super) fn comparable(s: &Value) -> BTreeMap<String, Value> {
     let mut result = BTreeMap::new();
     result.insert("blackout".into(), s["blackout"]["amount"].clone());
     result.insert("music".into(), s["music"]["name"].clone());

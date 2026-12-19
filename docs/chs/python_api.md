@@ -1,6 +1,6 @@
 # Python API 接口参考
 
-本文对应 1.7.11 配套 SDK；完整教程见 [对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.11/docs/chs/ai_cli.md)，SDK 中对应本地 `README.md`，命令参数见 [CLI 参数](cli_parameters.md)。Python 3.10+，只用标准库。SDK 必须从使用中的 exe 导出，不能复用已退役的旧 Python 编辑器模块。Windows 正式发布只提供该内置组件 exe，不另发 SDK 安装包。
+本文对应 1.8.0 配套 SDK；完整教程见 [对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.0/docs/chs/ai_cli.md)，SDK 中对应本地 `README.md`，命令参数见 [CLI 参数](cli_parameters.md)。Python 3.10+，只用标准库。SDK 必须从使用中的 exe 导出，不能复用已退役的旧 Python 编辑器模块。Windows 正式发布只提供该内置组件 exe，不另发 SDK 安装包。
 
 ```powershell
 .\lom-editor.exe --cli sdk -o .\authoring --json
@@ -36,7 +36,7 @@ chapter = Chapter(id="main", title="开场", nodes=[
 
 `Combat(character="user:demo.lamp", win="won", lose="lost", enemy_width=125, enemy_height=115, enemy_scale=95, background_width=110, background_height=110)` 把对手放入拓宽的区域，背景宽高各放大 10%。目标步骤和人物素材须已在工程中定义。构造函数核对字段和类型，跨节点引用与数值范围由 Rust 在构建和导出时检查。
 
-完整送信示例见[对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.11/docs/chs/ai_cli.md#从一个选择写到下一句称呼)，导出 SDK 后也能在本地 `README.md` 中找到。
+完整送信示例见[对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.0/docs/chs/ai_cli.md#从一个选择写到下一句称呼)，导出 SDK 后也能在本地 `README.md` 中找到。
 
 ## 可选演出助手
 
@@ -106,7 +106,7 @@ entry 默认首章；mode=story/addon/sandbox/vanilla_patch，最后一种需要
 
 `playtest` 用 `cli.operation("playtest", project=..., script=..., game=...)`，返回 request_id 后再按需调用一次 `playtest_status`。sent／game_started 不表示目标脚本已进入；chapter_entered／node_entered 来自实际 Host Lua／节点证据，restart_required 需退出游戏后重发。`playtest_event` 对 story_entry 默认实际播放原版前置章，沿真实调度确认所测事件 ID、event_entered 和 event_node_entered；准备章不算成功，event_not_triggered 表示已到原版目标却未进入所测事件。SDK 不自动轮询，所有状态都不代替连续画面验收。
 
-`render_video` 默认游戏自动播放速度，选项预设从0编号，未指定默认首个可用项；后台 Worker 用任务独立的 Host、临时包与存档，结束后退出。它取游戏原生合成帧和音轨，普通试玩与视频均关闭可见、隐藏水印；包身份和存档归属仍校验。CPU／GPU 与音轨生成会实际执行，SDK 方法等到成片落盘才返回，实时进度需直接读取 CLI stderr。
+`render_video` 默认游戏自动播放速度，选项预设从 0 编号。未指定或预设项因条件未解锁时，选首个可用项。每次经过的实际选择见[成片索引](cli_parameters.md#游戏原生视频)中的 `visits[].selected_option`。后台 Worker 用任务独立的 Host、临时包与存档，结束后退出。它取游戏原生合成帧和音轨，普通试玩与视频均关闭可见、隐藏水印；包身份和存档归属仍校验。CPU／GPU 与音轨生成会实际执行，SDK 方法等到成片落盘才返回，实时进度需直接读取 CLI stderr。
 
 ### 指定战斗结果与回看视频
 
@@ -150,7 +150,7 @@ cli.operation("video-note", video="雨夜.mp4", seconds=83, text="核对停顿")
 | `ChoiceStep` | node、option（0 基下标） |
 | `RouteTest` | name、story，choices=()、reaches_node=()、reaches_ending=True、flags/variables/initial_flags/initial_variables |
 
-素材对象的 `.ref` 是 user:namespace.name，供节点引用；`Project(assets=[...])` 自动生成内嵌 content.json 与资源路径映射。高级 metadata 及嵌套玩法字段沿用 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.7.11/docs/chs/user_content.md)，Rust 负责语义校验。翻译路径用 `cli.run("texts", chapter_path)` 查询；默认语言不重复放入 translations。
+素材对象的 `.ref` 是 user:namespace.name，供节点引用；`Project(assets=[...])` 自动生成内嵌 content.json 与资源路径映射。高级 metadata 及嵌套玩法字段沿用 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.8.0/docs/chs/user_content.md)，Rust 负责语义校验。翻译路径用 `cli.run("texts", chapter_path)` 查询；默认语言不重复放入 translations。
 
 ```python
 chapter = Chapter(..., _editor={"tests":[
@@ -177,6 +177,6 @@ except CLIError as error:
 
 构造参数问题抛 TypeError/ValueError，文件缺失抛 FileNotFoundError；Rust 命令失败抛 CLIError，含 result 和 returncode。不要捕获后仍声称成功。build 不自动执行游戏；open_editor 会开窗口，playtest/playtest_event/render_video/capture-effects 会执行明确的游戏操作。
 
-复杂可运行示例和一键重跑方法见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.11/docs/chs/ai_cli.md#复杂样例与重跑)，SDK 根目录也提供 `complex_story.py` 和本地 `README.md`。
+复杂可运行示例和一键重跑方法见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.0/docs/chs/ai_cli.md#复杂样例与重跑)，SDK 根目录也提供 `complex_story.py` 和本地 `README.md`。
 
 画外音使用 `Say(id="voice", mode="offscreen", text="救命！", speaker_name="？？？")`，不需要人物或立绘。临时高亮使用 `Dim(character="player", dimmed=False, mode="until_dialogue")`；解除持续亮暗使用 `Dim(character="player", dimmed=False, mode="auto")`。这些选项需要 Host 1.5.1，SDK 应由配套编辑器重新导出。

@@ -406,7 +406,7 @@ impl App {
         let mut lua_export = None;
         let panel = egui::SidePanel::right("preview")
             .frame(surface(ctx, true))
-            .show_separator_line(!modern)
+            .show_separator_line(true)
             .default_width(self.usability.widths[1])
             .min_width(320.0)
             .max_width((ctx.available_rect().width() - 300.0).max(320.0))

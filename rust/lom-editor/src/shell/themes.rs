@@ -615,17 +615,7 @@ pub fn surface_for(ctx: &egui::Context, content: bool) -> egui::Frame {
             .corner_radius(0);
     }
     if content && super::studio::active(ctx) {
-        return super::surface(true)
-            .fill(visuals.window_fill)
-            .outer_margin(egui::Margin::symmetric(5, 9))
-            .corner_radius(12)
-            .stroke(visuals.window_stroke)
-            .shadow(egui::epaint::Shadow {
-                offset: [0, 2],
-                blur: 5,
-                spread: 0,
-                color: Color32::from_black_alpha(8),
-            });
+        return super::surface(true).fill(visuals.window_fill);
     }
     if visuals.panel_fill == Color32::TRANSPARENT {
         return super::surface(content);

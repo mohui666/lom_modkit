@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.7.11 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。[GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.11)
+1.8.0 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -39,7 +39,9 @@ assets/                # 可选，自定义资源
 - 与本机原版匹配的整章结构化导入可以导出为原版差量。清单的 `vanilla_deltas` 列出章节 ID，`story/<id>.json` 的 `vanilla_delta` 记录格式版本、目标章节、原版 Lua 的 SHA-256 和节点改动。该章节的 Lua 文件只保存对应的差量引用。原版代码、未改节点和原版台词从本机游戏还原，Lua 和已读文本也在本地生成。Host 1.6.24 起支持。
 - 差量清单的 `vanilla_delta_text_order=1` 让默认台词表和各语言台词表沿用完整包的章节顺序。同一个文本键出现多次时，按章节 ID 排序后位置靠后的章节提供最终文本。运行时从差量重建文本，并以 ZIP 中保留的文本为准。初始差量包可以直接打开并重新导出。
 - 原版差量包必含有效的 `texts.json`。含本地化的差量包还必须提供 `localization.json`、每章四种语言的 Lua 和对应台词表。各语言台词表的键应与包内 `texts.json` 一致。缺失或损坏时整包拒绝加载，提示出错的条目。
-- 运行时执行 `lua/`，同时读取清单、文本、可选本地化与素材，并校验 Story／Lua 配对完整性记录。Story 也用于原版来源分类缓存。编辑器回读、再编辑时由 Rust 复编译检查源码与 Lua 的一致性。GIF 解码后所有 RGBA 帧合计最多 256 MiB，包中保留 GIF 原文件并要求 Host 1.6.11。玩家机器需要相应版本的《活侠传》和 Host。
+- 运行时执行 `lua/`，同时读取清单、文本、可选本地化与素材，并校验 Story／Lua 配对完整性记录。Story 也用于原版来源分类缓存。编辑器回读、再编辑时由 Rust 复编译检查源码与 Lua 的一致性。玩家机器需要相应版本的《活侠传》和 Host。
+- 包中保留 GIF 原文件。按 `画布宽 × 画布高 × 4 × 帧数` 估算完整 RGBA 帧序列字节数。单张 GIF 的估算值超过 256 MiB 时，导出会把最低 Host 版本提高到 1.8.0，较小的 GIF 仍可使用 1.6.11。其他功能对 Host 有更高要求时取较高版本。
+- 导出会逐帧验证像素数据，长动画按需解码。单个画布及解码器分配限制各为 256 MiB，按完整画布计算的总解码量最多 32 GiB，帧数最多 1,000,000。总解码量用于限制处理工作量，不代表播放时常驻的内存。
 - texts.json 由打包时自动生成：收集每个 story 的全部 **say** 节点文本，key 与 lua 里 `GetStoryText` 的 key 一一对应；运行时注册进 LeanLocalization（见 §4/§6）。**death 文本不进 texts.json**：由 codegen 发射 `mod_set_death_text(<标题>, <文本>)` 两参 lua_str 字面量（见 §3.1/§6）。
 - 运行时从读取包的同一个文件句柄计算 `.lommod` **全部原始字节**的 SHA-256。重新压缩或修改字节会改变包指纹，改文件名或逐字节复制会保留包指纹。
 - 编辑器和 Host 按 ZIP 声明长度逐块读取并校验条目。工程、作品包和素材可使用机器内存、磁盘及文件格式容纳的大小。
@@ -404,6 +406,20 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - 可翻译 `步骤.address.fallback`、`步骤.address.rules.序号.text`、`步骤.cues.序号.word` 及 `步骤.modifiers.序号.name/status`。译文中的演出词必须能唯一定位，可增加相邻字消除歧义。未翻译的原句保留精确位置，支持重复词。
 - `cg` 的 `kind="march"` 使用 `action="show"`，`key` 和 `key2` 为[有向路线](../../data/ref/march_routes.json)的起点及终点。例如 `Home` 至 `A1`。到达后等待一秒并自动收图。该演出单独使用时复用原有地图接口。
 
+### 3.6 人物曲线与音乐过渡（Host ≥1.8.0）
+
+单步和 `parallel.actions` 中使用相同的可选字段。包格式、剧情格式、内容格式仍为 3、2、1。写入任意移动曲线字段或正数 `crossfade` 时，导出会将最低 Host 版本提高到至少 1.8.0。省略这些字段的旧工程沿用原有编译路径。
+
+| 步骤 | 字段 | 含义 |
+| --- | --- | --- |
+| `move`、`offset` | `curve` | `linear` 匀速（默认）、`ease_in` 加速、`ease_out` 减速、`smooth` 两端缓动、`brake` 前 84% 时间到位并保持 |
+| `move`、`offset` | `arc_x`、`arc_y` | 相对直线路径中点的位移。1920×1080 舞台单位，右上为正。X 范围 −3840 至 3840，Y 范围 −2160 至 2160，缺省为 0 |
+| `music` | `crossfade` | 0 至 60 秒，仅适用于播放所选曲目。0 表示普通切歌，正数表示在后续剧情进行时完成过渡 |
+
+移动进度经过曲线映射后记为 `p`，额外位移等于 `4p(1−p) × (arc_x, arc_y)`。起点、终点和总时长保持不变。时长为 0 时立即到位。原版音乐之间共用音量，前半段淡出、后半段淡入。含自定义曲目的过渡允许两个独立声源重叠。
+
+`_editor.dialogue_takes` 保存备用台词和可选的配音引用。导出时保留候选引用的工程音频。正式对白仍由步骤的 `text`、`voice` 等字段决定。收藏保存在编辑器本机目录，插入后使用普通演出步骤。操作见[剧情修订、排演与校对](story_editing.md)。
+
 ## 4. story.json → Lua 编译约定（lomc 实现）
 
 - 每个节点编译为一个 Lua 函数；文件头前向声明 `local node_n1, node_n2, ...`，然后 `node_nX = function() ... end`；流转尾调用 `return node_<goto>()`；顶层 `return node_<start>()`。
@@ -653,6 +669,8 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 `playtest-status` 一次读取与该 request_id 对应的原子状态文件。sent／game_started 只说明发布、进程或收件，chapter_entered／node_entered 来自实际 Lua／节点执行；restart_required、failed 保留处理原因。事件另有 predecessor_entered、original_target_entered、event_not_triggered，布尔字段 event_selected／event_entered／event_node_entered 分别表示所测事件 ID 获选、其 Lua 开始和目标节点执行；临时准备章或另一个同脚本事件不能冒充成功。游戏退出后仍可读取历史观察，所有字段均不代表画面人工验收。
 
 原生视频是单独的可取消任务：从固定临时包沿预设选项和自动播放时长推进，抓取游戏最终合成帧以及 Wwise／自定义作品音轨，输出 H.264／AAC MP4。默认后台 Worker 使用独立桌面、临时 Host 和专用 profile，四类 SaveSystem 路径均隔离；结束后退出并移除该 Worker 的临时组件，不重写作者工程或常规存档。GPU 回读与编码写入均有界、按序复用缓冲；慢编码限制上游，不丢帧。战斗、商店和当前需要人工处理的面板会明确中止，不伪造完成。完整入口、输出和阶段含义见 [CLI 参数](cli_parameters.md)。
+
+Windows F5 联调沿用 `playtest-status` 下的试玩请求 ID。编辑器写入 `<id>.live.json`，Host 通过 `<id>.live-result.json` 回报。双方核对请求、访问序号、章节和步骤，编辑器用每次发送的 `nonce` 区分回执。只接受已经写完并等待输入的当前对白。切换步骤、关闭或超时会恢复临时显示。该通道不写包、不改存档。视频后台进程不接收联调命令。
 
 ## 7. Rust authoring API
 

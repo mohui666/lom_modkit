@@ -33,7 +33,7 @@ impl Pace {
                 (Self::Standard, "timing.standard"),
                 (Self::Fast, "timing.fast"),
             ] {
-                ui.selectable_value(self, mode, crate::i18n::key(name));
+                crate::shell::studio::tool_tab(ui, self, mode, crate::i18n::key(name));
             }
         }
     }
@@ -44,15 +44,17 @@ impl Pace {
         reveal_time(node) + self.dwell(node)
     }
     pub(crate) fn dwell(self, node: &Value) -> f64 {
-        let body = visible(text(node, "text"));
         let wait = number(node, "auto_wait_seconds", 0.);
         if wait > 0. {
             return wait;
         }
-        let chars = body
+        let chars = visible(text(node, "text"))
             .graphemes(true)
             .filter(|c| !c.trim().is_empty())
             .count();
+        self.reading_pause(chars)
+    }
+    fn reading_pause(self, chars: usize) -> f64 {
         (chars as f64 / 8.).max(1.2)
             * match self {
                 Self::Slow => 1.35,
@@ -62,14 +64,61 @@ impl Pace {
     }
 }
 
+/// Cached route estimates. All four speeds share the same visible text,
+/// punctuation, explicit waits and performance cues.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Durations([f64; 4]);
+impl Durations {
+    pub(crate) fn at(self, pace: Pace) -> f64 {
+        self.0[pace as usize]
+    }
+    pub(crate) fn add(&mut self, other: Self) {
+        for (sum, value) in self.0.iter_mut().zip(other.0) {
+            *sum += value.max(0.);
+        }
+    }
+    pub(crate) fn measure(node: &Value) -> (usize, Self) {
+        if node["type"] != "say" {
+            return (0, Self([playback_duration(node); 4]));
+        }
+        let body = visible(text(node, "text"));
+        let (mut chars, mut words) = (0, 0);
+        for g in body.graphemes(true) {
+            chars += 1;
+            words += usize::from(!g.trim().is_empty());
+        }
+        if node["auto_continue"] == true {
+            return (words, Self([playback_duration(node); 4]));
+        }
+        let reveal = reveal_for_count(node, chars);
+        let wait = number(node, "auto_wait_seconds", 0.);
+        let mut times = Self::default();
+        // The editor clock counts raw scalar values on unmarked lines.
+        times.0[Pace::Editor as usize] = if node.get("cues").is_some() {
+            reveal + if wait > 0. { wait } else { 1.8 }
+        } else {
+            playback_duration(node)
+        };
+        for pace in [Pace::Slow, Pace::Standard, Pace::Fast] {
+            times.0[pace as usize] = reveal
+                + if wait > 0. {
+                    wait
+                } else {
+                    pace.reading_pause(words)
+                };
+        }
+        (words, times)
+    }
+}
+
 // Only known markup is ignored. A literal comparison such as "x < y" or
 // author text inside quotes is never removed by a broad wildcard.
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"(?i)(?:</?(?:b|i|size|color|material|quad|sprite|font|alpha|u|s|mark|link|align|voffset|space|cspace|mspace|nobr)(?:[=\s][^<>]*)?>|\{/?(?:b|i|size|color|c|s|w|wi|wc|wp|p|sfx|speed|wait|clear|hide|show|n|slow|fast)(?:[=\s][^{}]*)?\})"
 ).expect("dialogue markup")
 });
-fn visible(body: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     TAG.replace_all(body, "")
 }
 
@@ -183,7 +232,9 @@ pub(crate) fn typing_time(n: &Value, elapsed: f64) -> f64 {
     result.max(0.)
 }
 pub(crate) fn reveal_time(n: &Value) -> f64 {
-    let chars = visible(text(n, "text")).graphemes(true).count();
+    reveal_for_count(n, visible(text(n, "text")).graphemes(true).count())
+}
+fn reveal_for_count(n: &Value, chars: usize) -> f64 {
     let pauses: f64 = timeline(n)
         .into_iter()
         .filter(|(_, r)| r["type"] == "pause")

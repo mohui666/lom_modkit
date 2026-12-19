@@ -11,7 +11,7 @@ namespace MortalModHost
     /// 从所属 MOD 包播放自定义音频。剧情使用当前演出包，战斗由 Host 提供会话所属包。
     /// 流式解码后走 winmm waveOut，不经过 Unity 混音器（Wwise 工程里 AudioSource 经常无声）。
     /// </summary>
-    internal static class CustomAudioPlayer
+    internal static partial class CustomAudioPlayer
     {
         internal static ManualLogSource Log;
 
@@ -54,6 +54,7 @@ namespace MortalModHost
         {
             try
             {
+                CancelBlend();
                 StopCoroutine(ref _musicFade);
                 StopCoroutine(ref _envFade);
                 StopCoroutine(ref _soundCleanup);
@@ -159,8 +160,10 @@ namespace MortalModHost
 
         public static void StopMusicImmediate()
         {
+            if (_switchingBus) return;
             try
             {
+                CancelBlend();
                 StopCoroutine(ref _musicFade);
                 if (_music != null) _music.Stop();
                 _currentMusic = "";
@@ -221,7 +224,7 @@ namespace MortalModHost
         }
 
         private static bool PlayKeyed(string name, NativePcmPlayer player, ModPackage package,
-            bool loop, bool isMusic)
+            bool loop, bool isMusic, bool blend = false)
         {
             ContentRef parsed;
             string error;
@@ -248,19 +251,19 @@ namespace MortalModHost
                 return false;
             }
 
-            if (isMusic)
+            if (isMusic && !blend)
                 StopOfficialMusic();
 
             try
             {
-                if (isMusic)
+                if (isMusic && !blend)
                     StopCoroutine(ref _musicFade);
                 else if (player == _env)
                     StopCoroutine(ref _envFade);
                 string ext = System.IO.Path.GetExtension(content.MainFile ?? "");
+                player.SetVolume(blend ? 0f : GameVolume(isMusic || player == _env));
                 player.Play(content.Bytes, ext, loop);
-                player.SetVolume(GameVolume(isMusic || player == _env));
-                if (isMusic) _currentMusic = parsed.Raw;
+                if (isMusic && !blend) _currentMusic = parsed.Raw;
                 else if (player == _voice) _currentVoice = parsed.Raw;
                 if (Log != null)
                     Log.LogInfo("自定义音频开始播放：" + parsed.Raw + "（waveOut 流式 " + ext + "）");
@@ -282,7 +285,7 @@ namespace MortalModHost
                     ? SystemSettings.MusicVolume / 100f
                     : SystemSettings.SoundVolume / 100f;
                 float v = master * bus;
-                if (v < 0.05f) v = 0.05f;
+                if (v < 0f) v = 0f;
                 if (v > 1f) v = 1f;
                 return v;
             }

@@ -3,7 +3,7 @@ use crate::i18n::key;
 use lom_core::cues::{prefix, MAX};
 use unicode_segmentation::UnicodeSegmentation;
 
-fn anchor(n: &Value, range: std::ops::Range<usize>) -> Option<Value> {
+pub(super) fn anchor(n: &Value, range: std::ops::Range<usize>) -> Option<Value> {
     let body = n["text"].as_str()?;
     let word = body.get(range.clone())?;
     if word.chars().count() > 80
@@ -16,7 +16,7 @@ fn anchor(n: &Value, range: std::ops::Range<usize>) -> Option<Value> {
     let r = json!({"at":body.get(..range.start)?.chars().count(),"word":word});
     prefix(n, &r).map(|_| r)
 }
-fn add(n: &mut Value, where_: &Value, kind: &str) -> bool {
+pub(super) fn add(n: &mut Value, where_: &Value, kind: &str) -> bool {
     if prefix(n, where_).is_none() {
         return false;
     }
@@ -44,7 +44,7 @@ fn add(n: &mut Value, where_: &Value, kind: &str) -> bool {
     rows.push(cue);
     true
 }
-fn details(ui: &mut egui::Ui, c: &crate::forms::Catalog, r: &mut Value) -> bool {
+pub(super) fn details(ui: &mut egui::Ui, c: &crate::forms::Catalog, r: &mut Value) -> bool {
     let mut changed = false;
     if matches!(r["type"].as_str(), Some("portrait" | "shock")) {
         let options = c.options("character", r, &[], &[]);

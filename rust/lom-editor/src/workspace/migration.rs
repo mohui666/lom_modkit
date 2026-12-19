@@ -644,11 +644,7 @@ impl Plan {
 }
 fn read_current(game: &Path, story: &Value) -> Result<Plan> {
     let target = original::target(story).context("请选择原版补丁或整章导入")?;
-    let data = lom_core::game_story::Stories::open(game, true)?;
-    let source = data
-        .sources
-        .into_iter()
-        .find_map(|(k, v)| k.eq_ignore_ascii_case(target).then_some(v))
+    let source = lom_core::game_story::chapter_source(game, target)?
         .with_context(|| format!("当前游戏已没有章节 {target}"))?;
     let translations = lom_core::game_story::translations(game, &source)?;
     Plan::from_source(story, source, &translations)

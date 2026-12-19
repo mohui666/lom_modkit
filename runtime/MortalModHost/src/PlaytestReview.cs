@@ -10,7 +10,7 @@ using UnityEngine;
 namespace MortalModHost
 {
     /// <summary>Optional local observations. Never send logs, variables or saves to the editor.</summary>
-    internal static class PlaytestReview
+    internal static partial class PlaytestReview
     {
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
         private static readonly StringBuilder Pending = new StringBuilder();
@@ -30,10 +30,13 @@ namespace MortalModHost
             _route = Path.Combine(Root, "playtest-status", _request + ".route");
             _sequence = 0;
             _flushAt = 0f;
+            _livePath = Path.ChangeExtension(_route, ".live.json");
+            _nextLive = _busyUntil = 0f;
         }
 
         internal static void End(string reason)
         {
+            ClearLive();
             if (_request != null)
             {
                 Record(reason);
@@ -47,6 +50,7 @@ namespace MortalModHost
 
         internal static void Node()
         {
+            ClearLive();
             if (_request != null && RuntimeTrace.Active) Record("enter");
         }
 
@@ -85,6 +89,7 @@ namespace MortalModHost
         internal static void Tick()
         {
             float now = Time.realtimeSinceStartup;
+            if (_request != null || _live != null) TickLive(now);
             if (now >= _flushAt)
             {
                 _flushAt = now + 0.2f;
@@ -177,6 +182,7 @@ namespace MortalModHost
             if ((key != KeyCode.F6 && key != KeyCode.F10) || _report != null
                 || string.IsNullOrEmpty(RuntimeTrace.CurrentNode) || string.IsNullOrEmpty(RuntimeTrace.CurrentMod)) return false;
             if (_chordFrame == Time.frameCount) return true;
+            if (key == KeyCode.F6 && _live != null) return true;
             if (key == KeyCode.F6 && _request != null && RuntimeTrace.Active && Pause())
             {
                 Record("mark");

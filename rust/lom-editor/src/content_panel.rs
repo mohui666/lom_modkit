@@ -668,25 +668,32 @@ impl ContentPanel {
                 if let Some(bytes) = self.files.get(name).or_else(|| project.assets.get(&asset)) {
                     let cache = format!("{asset}:{}", bytes.revision());
                     if self.preview.as_ref().is_none_or(|(k, _, _)| *k != cache) {
-                        self.preview = bytes.read().ok().and_then(|bytes| if lom_core::gif_image::is_gif(&bytes) {
-                            lom_core::gif_image::decode(&bytes, Some(512)).ok().map(|decoded| {
-                                let gif = crate::gif_preview::Player::new(decoded);
-                                let texture = ui.ctx().load_texture(&cache, egui::ImageData::Color(gif.first()), egui::TextureOptions::LINEAR);
-                                (cache, texture, Some(gif))
-                            })
-                        } else {
-                            image::load_from_memory(&bytes).ok().map(|image| {
-                                let pixels = image.thumbnail(1024, 1024).to_rgba8();
-                                let texture = ui.ctx().load_texture(
-                                    &cache,
-                                    egui::ColorImage::from_rgba_unmultiplied(
-                                        [pixels.width() as usize, pixels.height() as usize],
-                                        pixels.as_raw(),
-                                    ),
-                                    egui::TextureOptions::LINEAR,
-                                );
-                                (cache, texture, None)
-                            })
+                        self.preview = bytes.read().ok().and_then(|bytes| {
+                            if lom_core::gif_image::is_gif(&bytes) {
+                                crate::gif_preview::Player::load(&bytes, 512).ok().map(
+                                    |(gif, _)| {
+                                        let texture = ui.ctx().load_texture(
+                                            &cache,
+                                            egui::ImageData::Color(gif.first()),
+                                            egui::TextureOptions::LINEAR,
+                                        );
+                                        (cache, texture, Some(gif))
+                                    },
+                                )
+                            } else {
+                                image::load_from_memory(&bytes).ok().map(|image| {
+                                    let pixels = image.thumbnail(1024, 1024).to_rgba8();
+                                    let texture = ui.ctx().load_texture(
+                                        &cache,
+                                        egui::ColorImage::from_rgba_unmultiplied(
+                                            [pixels.width() as usize, pixels.height() as usize],
+                                            pixels.as_raw(),
+                                        ),
+                                        egui::TextureOptions::LINEAR,
+                                    );
+                                    (cache, texture, None)
+                                })
+                            }
                         });
                     }
                     if let Some((_, texture, gif)) = &mut self.preview {

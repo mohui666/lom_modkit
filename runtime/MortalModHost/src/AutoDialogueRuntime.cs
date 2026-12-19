@@ -29,6 +29,7 @@ namespace MortalModHost
             Clear();
             _writer = writer;
             _dialog = dialog;
+            PlaytestReview.BindLine(writer, dialog);
             _hadVoice = VoicePlaying();
         }
 

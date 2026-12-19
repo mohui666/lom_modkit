@@ -1,6 +1,6 @@
 # CLI 命令与参数
 
-本文对应 1.7.11。主入口 `lom-editor.exe --cli COMMAND ... --json`，不需要 Python；Windows 正式附件只有内置组件的 exe。独立 `lomc` 提供下表的核心命令；操作类命令由编辑器提供。Python 调用方法见 [接口参考](python_api.md)。SDK 根目录的 `README.md` 对应仓库创作指南，两份参考文件与它同目录。
+本文对应 1.8.0。主入口 `lom-editor.exe --cli COMMAND ... --json`，不需要 Python；Windows 正式附件只有内置组件的 exe。独立 `lomc` 提供下表的核心命令；操作类命令由编辑器提供。Python 调用方法见 [接口参考](python_api.md)。SDK 根目录的 `README.md` 对应仓库创作指南，两份参考文件与它同目录。
 
 所有 JSON 输出为 UTF-8，退出码：0 成功；1 参数／校验／执行失败；水印未检出为 2。命令失败输出 `{ok:false,errors:[...]}` 或 `{ok:false,issues:[...]}`。issues 带 severity/code/story_id/node_id/message。--json 可放命令前后。自动化不要解析默认中文文本输出。
 
@@ -37,7 +37,7 @@
 | `detect-watermark IMAGE` | 无 | 图片来源水印检测 |
 | `detect-watermark-video VIDEO` | --ffmpeg 路径、--interval 秒默认2、--max-frames 默认12 | 视频检测，需可用 FFmpeg |
 
-工程请求字段：source（可选旧工程）、mode（新建模式）、target（原版补丁目标）、manifest（顶层合并）、stories（完整替换章节集合）、scenario（完整替换，null移除）、assets（路径或内嵌JSON）、remove_assets（明确移除路径）。完整示例见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.7.11/docs/chs/ai_cli.md#工程请求字段)，SDK 中为本地 `README.md`。相对 source/资源路径相对请求文件；-o 相对命令工作目录。
+工程请求字段：source（可选旧工程）、mode（新建模式）、target（原版补丁目标）、manifest（顶层合并）、stories（完整替换章节集合）、scenario（完整替换，null移除）、assets（路径或内嵌JSON）、remove_assets（明确移除路径）。完整示例见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.0/docs/chs/ai_cli.md#工程请求字段)，SDK 中为本地 `README.md`。相对 source/资源路径相对请求文件；-o 相对命令工作目录。
 
 `schema catalog --filter 关键词` 不区分大小写，匹配条目的 ID、名称和其他文本／数字，以及映射目录的条目键；不按目录分类名称筛选。命中时保留整条记录和 schema 编号，无匹配的分类保留空数组／对象。省略 --filter 仍返回完整目录。
 
@@ -109,9 +109,11 @@ output 省略时直接打开原输入，不自动保存。打开目标不存在�
 
 参数和编辑器「生成视频」共用后端。默认 scope=chapter，script 为作品入口章节；scope=project 从作品入口播放并沿章节连线继续，不能另填 script/node。scope=step 必须指定 script 和 node，从该步骤开始并继续沿连线播放；node 不用于 chapter 范围。默认 1920×1080、30 FPS；width/height 须同时指定，只支持 1280×720 或 1920×1080，fps 为30或60。auto_speed 为 game/slow/standard/fast，game 沿用游戏自动播放速度。choices 为 `章节ID/选项步骤ID → 从0开始的选项序号`，未指定的选项默认选首个可用项；choice_hold 为选项停留秒数，范围0～30、默认1.5。
 
+每次经过普通选项时按当前条件判断。若预设项有解锁条件且尚未解锁，改选原列表中首个可用项，保留原预设。完成结果的 `message` 用从 1 开始的项号提示改选。索引 `.lomvideo.json` 中的 `settings.choices` 保存预设，`visits[].selected_option` 保存本次实际选择，两者均按原列表从 0 编号。旧索引可能没有实际项号。例如预设为 0、第一次锁定而第二次解锁时，同一步骤两次的 `selected_option` 可以分别为 1 和 0。无可用项、预设越界或片段终点未到达时仍报错。
+
 `scope=segment` 需要当前章节的 `script`、起点 `node` 和终点 `end_node`。例如将请求中的范围设为 `"scope":"segment","script":"main","node":"greeting","end_node":"farewell"`。起止两步均录入成片，路径按实际剧情连线执行；提前结束或离开章节时返回错误。成功结果额外包含 `end_node`。
 
-output 为 `.mp4`，父目录须已存在；默认拒绝覆盖，明确填 overwrite=true 才允许成片完成后原子替换。失败不改写已有文件。路径相对请求 JSON 所在目录，runtime 省略时用内置 Host。
+output 为 `.mp4`，父目录须已存在。默认拒绝覆盖，明确填 `overwrite=true` 才允许替换。Windows 会在录制前和落盘前检查已有 MP4 与配套索引是否允许替换。文件持续被占用时会指出具体路径，可以改用新文件名。重录对比须在旧片所在目录另存。路径相对请求 JSON 所在目录，runtime 省略时用内置 Host。
 
 background 默认 true：在独立桌面中启动游戏原生渲染进程，不弹出窗口、不切换当前游戏，任务结束后自动退出；使用任务内的临时 Host、演出包和独立存档目录。后台模式只接受当前编辑器配套 Host，复用游戏文件与 BepInEx 核心，不复制整套游戏。仍消耗 CPU、GPU 与编码资源，运行时保持命令行进程即可。显式 background=false 使用原有前台游戏流程，需保持游戏运行，请勿最小化或调整游戏窗口。
 
@@ -178,4 +180,4 @@ Windows 正式 exe 内置专用于原生导出的精简 FFmpeg，保留 H.264、
 
 可选 `developer_mode=true` 必须同时设置 `include_official_events=true`。它为本次隔离事件测试授权游戏内的开发者跳转入口；进入养成后按默认 F8，勾选开发测试，可改日期或从原版章节开头开始。`developer_mode` 不写回作者工程，也不重建更早的历史或改变事件的条件、概率、优先级。此功能的实时请求使用 `format=3`，并要求完整的跟踪事件字段；旧 Host 会明确拒绝它，常规事件请求仍保持 `format=2`。离线 `prepare-event-playtest` 只准备包，不表示已经授权运行中的游戏。
 
-1.6.0 顶层 `lom-editor --help`／`--version` 直接输出文字，不准备组件、不打开窗口。查询不支持该顶层入口的旧版时使用 `lom-editor --cli --version`，避免误开窗口。版本变化以对应 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.7.11) 为准，仓库不保留版本 notes。
+1.6.0 顶层 `lom-editor --help`／`--version` 直接输出文字，不准备组件、不打开窗口。查询不支持该顶层入口的旧版时使用 `lom-editor --cli --version`，避免误开窗口。版本变化以对应 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.0) 为准，仓库不保留版本 notes。

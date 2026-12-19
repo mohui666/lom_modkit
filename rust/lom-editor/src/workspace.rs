@@ -9,6 +9,7 @@ mod checkpoints;
 mod clipboard;
 mod clipboard_assets;
 mod cues;
+mod desk;
 mod dialogs;
 mod dialogue_tools;
 mod echo;
@@ -245,6 +246,8 @@ struct App {
     transfer_error: Option<String>,
     inventory: inventory::Panel,
     revision_tools: revision::Tools,
+    desk: Option<desk::Window>,
+    references: desk::References,
     review: review::History,
     link_draft: Option<flow_edit::Draft>,
     split: Option<chapter_split::Plan>,
@@ -496,11 +499,26 @@ pub fn run() -> eframe::Result {
             "--screenshot-panel" => {
                 i += 1;
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
-                if !matches!(
-                    panel,
-                    "preview-route" | "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
-                        | "native-library" | "native-entry" | "scene-picker" | "text-mod" | "text-mod-novel"
-                ) {
+                if !desk::known(panel)
+                    && !matches!(
+                        panel,
+                        "preview-route"
+                            | "settings"
+                            | "defaults"
+                            | "content"
+                            | "commands"
+                            | "problems"
+                            | "tabs"
+                            | "video"
+                            | "support"
+                            | "game"
+                            | "native-library"
+                            | "native-entry"
+                            | "scene-picker"
+                            | "text-mod"
+                            | "text-mod-novel"
+                    )
+                {
                     eprintln!(
                         "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker/text-mod/text-mod-novel"
                     );
@@ -586,6 +604,7 @@ pub fn run() -> eframe::Result {
                     app.movie.load(&cc.egui_ctx, path);
                 }
                 match screenshot_panel.as_deref() {
+                    Some(page) if desk::known(page) => app.open_desk(page),
                     Some("preview-route") => app.route_picker_open = true,
                     Some("settings") => app.settings_open = true,
                     Some("text-mod") => app.text_mod.example(),
@@ -812,6 +831,8 @@ impl App {
             transfer_error: None,
             inventory: Default::default(),
             revision_tools: Default::default(),
+            desk: None,
+            references: Default::default(),
             review: Default::default(),
             link_draft: None,
             split: None,
@@ -1056,47 +1077,56 @@ impl eframe::App for App {
             self.sync_trial(ctx);
             self.tick_preview_audio();
         }
-        if !self.managed_tab {
+        let clean = self.clean_screening();
+        if !self.managed_tab && !clean {
             self.toolbar(ctx);
         }
-        egui::TopBottomPanel::bottom("status")
-            .frame(surface(ctx, false))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if shell::studio::active(ctx) {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
-                        let c = if self.dirty() {
-                            Color32::from_rgb(191, 128, 44)
-                        } else {
-                            shell::accent_for(ctx)
-                        };
-                        ui.painter().circle_filled(r.center(), 4., c);
-                    }
-                    self.save_indicator(ui);
-                    self.review_button(ui);
-                    if !self.status.is_empty() {
-                        ui.separator();
-                        ui.add(egui::Label::new(RichText::new(&self.status).small()).truncate())
+        if !clean {
+            egui::TopBottomPanel::bottom("status")
+                .frame(surface(ctx, false))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if shell::studio::active(ctx) {
+                            let (r, _) =
+                                ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
+                            let c = if self.dirty() {
+                                Color32::from_rgb(191, 128, 44)
+                            } else {
+                                shell::accent_for(ctx)
+                            };
+                            ui.painter().circle_filled(r.center(), 4., c);
+                        }
+                        self.save_indicator(ui);
+                        self.review_button(ui);
+                        if !self.status.is_empty() {
+                            ui.separator();
+                            ui.add(
+                                egui::Label::new(RichText::new(&self.status).small()).truncate(),
+                            )
                             .on_hover_text(&self.status);
-                    }
-                    self.tools_panel.status_ui(ui);
-                    ui.separator();
-                    if ui
-                        .selectable_label(
-                            self.problems_open,
-                            crate::i18n::message(
-                                "usability.problems.title",
-                                &[("count", self.diagnostics.len().to_string())],
-                            ),
-                        )
-                        .clicked()
-                    {
-                        self.problems_open = !self.problems_open;
-                    }
+                        }
+                        self.tools_panel.status_ui(ui);
+                        ui.separator();
+                        if ui
+                            .selectable_label(
+                                self.problems_open,
+                                crate::i18n::message(
+                                    "usability.problems.title",
+                                    &[("count", self.diagnostics.len().to_string())],
+                                ),
+                            )
+                            .clicked()
+                        {
+                            self.problems_open = !self.problems_open;
+                        }
+                    });
                 });
-            });
-        self.problems_panel(ctx);
-        if self.story_panels_visible() {
+            self.problems_panel(ctx);
+        }
+        self.poll_movie(ctx);
+        let movie_open = self.movie.showing();
+        let desk_open = self.desk.is_some();
+        if !movie_open && !desk_open && self.story_panels_visible() {
             self.sidebar(ctx);
             self.step_palette(ctx);
             self.track();
@@ -1108,7 +1138,13 @@ impl eframe::App for App {
             );
             self.right(ctx);
         }
-        self.center(ctx);
+        if movie_open {
+            self.video_review(ctx);
+        } else if desk_open {
+            self.desk_body(ctx);
+        } else {
+            self.center(ctx);
+        }
         if let Some((chapter, step)) = echo::take_link(ctx) {
             self.go_to_problem(
                 ctx,
@@ -1141,7 +1177,6 @@ impl eframe::App for App {
         self.compose_dialog(ctx);
         self.guided_export(ctx);
         self.video_export_dialog(ctx);
-        self.video_review(ctx);
         self.font_conversion(ctx);
         self.dialogs(ctx);
         self.poll_background_save(ctx);
@@ -1171,7 +1206,8 @@ impl eframe::App for App {
             ),
         );
         if self.frame == 12 && self.screenshot.is_some() {
-            if self.movie.waiting_for_preview() {
+            if self.movie.waiting_for_preview() || self.references.pending() || self.desk_pending()
+            {
                 self.frame -= 1;
                 ctx.request_repaint_after(Duration::from_millis(35));
             } else {

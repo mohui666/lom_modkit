@@ -226,6 +226,9 @@ pub fn summary(value: &Value) -> String {
     if let Some(error) = value["error"].as_str() {
         return crate::error_ui::text(error);
     }
+    if let Some((message, _)) = completed_video(value) {
+        return message.to_owned();
+    }
     if value.is_null() {
         return crate::i18n::tr("操作完成");
     }
@@ -325,7 +328,50 @@ fn finding(code: &str) -> &str {
     }
 }
 
+// The native renderer's "background" means a background worker. The
+// generic field name also exists on story nodes, where it means artwork.
+fn completed_video(value: &Value) -> Option<(&str, &str)> {
+    if value["renderer"] != "native-game" || value["ok"] != true || !value["error"].is_null() {
+        return None;
+    }
+    Some((value["message"].as_str()?, value["output"].as_str()?))
+}
+
+fn show_video(ui: &mut egui::Ui, value: &Value, output: &str) {
+    if let (Some(seconds), Some(frames)) = (value["seconds"].as_f64(), value["frames"].as_u64()) {
+        let mut stats = crate::i18n::message(
+            "video.progress.frames",
+            &[
+                ("seconds", format!("{seconds:.2}")),
+                ("frames", frames.to_string()),
+            ],
+        );
+        if let (Some(w), Some(h), Some(fps)) = (
+            value["width"].as_u64(),
+            value["height"].as_u64(),
+            value["fps"].as_u64(),
+        ) {
+            stats.push_str(&format!("  ·  {w} × {h}  ·  {fps} fps"));
+        }
+        ui.add(egui::Label::new(stats).wrap());
+    }
+    ui.add_space(6.0);
+    ui.strong(label("output"));
+    ui.add(egui::Label::new(output).wrap().selectable(true));
+    for key in ["cleanup_warning", "worker_cleanup_warning"] {
+        if let Some(warning) = value[key].as_str() {
+            ui.add(egui::Label::new(warning).wrap().selectable(true));
+        }
+    }
+}
+
 pub fn show(ui: &mut egui::Ui, value: &Value, depth: usize) {
+    if depth == 0 {
+        if let Some((_, output)) = completed_video(value) {
+            show_video(ui, value, output);
+            return;
+        }
+    }
     if show_fields(ui, value, depth, false) {
         ui.label(crate::i18n::key("common.report.more_diagnostics"));
     }
@@ -509,19 +555,9 @@ mod tests {
             crate::i18n::tr("操作完成，结果如下")
         );
     }
-    #[test]
-    fn readable_report_keeps_user_names_and_errors_but_hides_unmapped_internal_labels() {
-        assert_eq!(scalar("author", &json!("pass")), "pass");
-        assert_eq!(scalar("name", &json!("事件")), "事件");
+    fn report_text(report: &Value) -> String {
         let context = egui::Context::default();
         context.enable_accesskit();
-        let success = "完整游玩包已导出；将 ZIP 发给玩家，解压后双击“安装MOD.cmd”。";
-        let report = json!({"healthy":false,"content_type":"audio", "message":success,
-            "variables":{"myCounter":17},
-            "future_internal_field":{"error":"素材无法读取"},
-            "warnings":[{"severity":"warning", "message":"角色 special825 没有表情 tired"}],
-            "package_format":3});
-        let original = report.clone();
         let output = context.run(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -532,12 +568,12 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.strong(summary(&report));
-                    show(ui, &report, 0);
+                    ui.strong(summary(report));
+                    show(ui, report, 0);
                 });
             },
         );
-        let text = output
+        output
             .platform_output
             .accesskit_update
             .unwrap()
@@ -545,7 +581,51 @@ mod tests {
             .iter()
             .filter_map(|(_, node)| node.label().or_else(|| node.value()))
             .collect::<Vec<_>>()
-            .join("\n");
+            .join("\n")
+    }
+
+    #[test]
+    fn video_results_show_the_saved_file_and_route_without_exposing_worker_flags() {
+        let result = json!({
+            "renderer":"native-game", "ok":true, "output":r"C:\借剑.mp4",
+            "message":"视频已导出。\n选项 1 未解锁，已改选第 2 项。",
+            "reason":"first", "node":"entrance", "background":true,
+            "frames":563, "seconds":563.0/30.0, "width":1920, "height":1080, "fps":30,
+            "worker_cleanup_warning":"临时资源待清理"
+        });
+        let text = report_text(&result);
+        for word in [
+            "借剑.mp4",
+            "已改选第 2 项",
+            "18.77",
+            "563",
+            "1920 × 1080",
+            "临时资源待清理",
+        ] {
+            assert!(text.contains(word), "{text}");
+        }
+        for hidden in ["自定义背景", "first", "entrance", "18.76666"] {
+            assert!(!text.contains(hidden), "{text}");
+        }
+        assert_eq!(result["seconds"], 563.0 / 30.0);
+        assert!(completed_video(
+            &json!({"renderer":"native-game","ok":false, "message":"失败", "output":"old.mp4"})
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn readable_report_keeps_user_names_and_errors_but_hides_unmapped_internal_labels() {
+        assert_eq!(scalar("author", &json!("pass")), "pass");
+        assert_eq!(scalar("name", &json!("事件")), "事件");
+        let success = "完整游玩包已导出；将 ZIP 发给玩家，解压后双击“安装MOD.cmd”。";
+        let report = json!({"healthy":false,"content_type":"audio", "message":success,
+            "variables":{"myCounter":17},
+            "future_internal_field":{"error":"素材无法读取"},
+            "warnings":[{"severity":"warning", "message":"角色 special825 没有表情 tired"}],
+            "package_format":3});
+        let original = report.clone();
+        let text = report_text(&report);
         assert!(text.contains("素材无法读取"), "{text}");
         assert!(text.contains("myCounter"), "{text}");
         assert!(text.contains("音频"), "{text}");

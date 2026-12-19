@@ -1,3 +1,6 @@
+#[path = "support/released_parallel.rs"]
+mod released_parallel;
+
 use lom_core::{codegen, package, parallel, project::Project, release, validate};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -374,9 +377,9 @@ fn released_package_edit_roundtrip(name: &str) {
     let directory = tempfile::tempdir().unwrap();
     let unchanged = directory.path().join("unchanged.lommod");
     project.export(&unchanged).unwrap();
-    assert_eq!(
-        package::read_package(&unchanged).unwrap()["lua/main.lua"],
-        original_entries["lua/main.lua"]
+    released_parallel::assert_reexport(
+        &package::read_package(&unchanged).unwrap()["lua/main.lua"],
+        &original_entries["lua/main.lua"],
     );
     assert_eq!(Project::open(&unchanged).unwrap().stories, project.stories);
     assert_substituted_lua_is_rejected(&fixture, &directory.path().join("old-substituted.lommod"));
@@ -443,9 +446,9 @@ fn released_1514_package_can_add_portraits_with_independent_dimming_and_reopen()
     let directory = tempfile::tempdir().unwrap();
     let unchanged = directory.path().join("unchanged.lommod");
     project.export(&unchanged).unwrap();
-    assert_eq!(
-        package::read_package(&unchanged).unwrap()["lua/main.lua"],
-        original_entries["lua/main.lua"]
+    released_parallel::assert_reexport(
+        &package::read_package(&unchanged).unwrap()["lua/main.lua"],
+        &original_entries["lua/main.lua"],
     );
     let chapter = project.stories.get_mut("main").unwrap();
     chapter["nodes"].as_array_mut().unwrap().splice(0..0, [
@@ -487,9 +490,9 @@ fn released_1514_package_can_add_beautified_parallel_arrival_save_export_and_reo
     let directory = tempfile::tempdir().unwrap();
     let unchanged = directory.path().join("unchanged.lommod");
     project.export(&unchanged).unwrap();
-    assert_eq!(
-        package::read_package(&unchanged).unwrap()["lua/main.lua"],
-        original_entries["lua/main.lua"]
+    released_parallel::assert_reexport(
+        &package::read_package(&unchanged).unwrap()["lua/main.lua"],
+        &original_entries["lua/main.lua"],
     );
     assert_substituted_lua_is_rejected(&fixture, &directory.path().join("old-substituted.lommod"));
 

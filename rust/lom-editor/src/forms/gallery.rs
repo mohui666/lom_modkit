@@ -38,6 +38,48 @@ fn enabled_id() -> egui::Id {
 pub(super) fn enabled(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(enabled_id()).unwrap_or(false))
 }
+// Only rows referring to one specific actor have a portrait. Avoid carrying
+// stale character fields from a narration or a global action into the list.
+fn step_face(n: &Value) -> Option<(&str, &str)> {
+    let id = n["character"].as_str()?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let kind = n["type"].as_str()?;
+    let actor = match kind {
+        "say" if matches!(n["mode"].as_str(), Some("character" | "think") | None) => id,
+        "show" if id == "player" && n["appearance"] == "beautified" => "player_beautified",
+        "intro" if n["intro_source"] != "custom" => id,
+        "dim" if n["all"] != true => id,
+        "render_priority" if n["target"] == "character" => id,
+        "show" | "move" | "portrait" | "hide" | "face" | "rotate" | "offset" | "shock"
+        | "focus" | "mood" | "character_title" | "character_profile" | "affinity"
+        | "affinity_check" | "combat" => id,
+        _ => return None,
+    };
+    let face = n["portrait"]
+        .as_str()
+        .filter(|p| !p.is_empty())
+        .unwrap_or("normal");
+    Some((actor, face))
+}
+
+pub(crate) fn step_avatar(
+    ui: &mut Ui,
+    n: &Value,
+    size: egui::Vec2,
+    sense: egui::Sense,
+) -> Option<egui::Response> {
+    let (id, face) = step_face(n)?;
+    let (slot, mut response) = ui.allocate_exact_size(size, sense);
+    let rect = egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(size.min_elem()));
+    thumbnail(ui, rect, id, Some(face), true);
+    if sense.senses_click() {
+        response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
+    Some(response)
+}
+
 pub(crate) fn thumbnail(ui: &Ui, rect: egui::Rect, id: &str, portrait: Option<&str>, icon: bool) {
     if !ui.is_rect_visible(rect) || id.is_empty() {
         return;
@@ -126,6 +168,17 @@ impl Gallery {
         for image in events.images {
             let Some((tex, mut uv)) = preview.thumbnail(ctx, p, &image.id, image.face.as_deref())
             else {
+                if image.icon && image.face.is_some() {
+                    let painter = ctx
+                        .layer_painter(image.layer)
+                        .with_clip_rect(image.clip.intersect(image.rect));
+                    crate::shell::studio::icon(
+                        &painter,
+                        image.rect.center(),
+                        "character",
+                        ctx.style().visuals.weak_text_color(),
+                    );
+                }
                 continue;
             };
             let px = tex.size_vec2();
@@ -232,6 +285,57 @@ pub(super) fn place(id: &str, label: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn character_steps_share_dialogue_portraits_and_respect_the_selected_face() {
+        for kind in [
+            "show",
+            "say",
+            "move",
+            "face",
+            "offset",
+            "rotate",
+            "hide",
+            "focus",
+            "shock",
+            "mood",
+            "dim",
+            "character_title",
+            "character_profile",
+            "intro",
+            "affinity",
+            "affinity_check",
+            "combat",
+        ] {
+            let node = json!({"type":kind,"character":"user:lin"});
+            assert_eq!(step_face(&node), Some(("user:lin", "normal")), "{kind}");
+        }
+        let player =
+            json!({"type":"show","character":"player","appearance":"beautified","portrait":"shy"});
+        assert_eq!(step_face(&player), Some(("player_beautified", "shy")));
+        let change = json!({"type":"portrait","character":"player","portrait":"angry1"});
+        assert_eq!(step_face(&change), Some(("player", "angry1")));
+        let priority = json!({"type":"render_priority","target":"character","character":"player"});
+        assert_eq!(step_face(&priority), Some(("player", "normal")));
+    }
+
+    #[test]
+    fn global_and_anonymous_steps_never_borrow_a_stale_avatar() {
+        for node in [
+            json!({"type":"say","mode":"offscreen","character":"player"}),
+            json!({"type":"say","mode":"narrative","character":"player"}),
+            json!({"type":"say","mode":"center2","character":"player"}),
+            json!({"type":"dim","all":true,"character":"player"}),
+            json!({"type":"hide_all","character":"player"}),
+            json!({"type":"intro","intro_source":"custom","character":"player"}),
+            json!({"type":"render_priority","target":"effect","character":"player"}),
+            json!({"type":"show","character":"  "}),
+            json!({"type":"shock"}),
+            json!({"type":"music","character":"player"}),
+        ] {
+            assert_eq!(step_face(&node), None, "{node}");
+        }
+    }
+
     #[test]
     fn weather_group_requires_an_explicit_label_and_unknown_views_are_still_available() {
         for id in ["temple_day", "temple_night", "temple_night_rainy"] {
