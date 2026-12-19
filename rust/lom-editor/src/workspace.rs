@@ -499,11 +499,26 @@ pub fn run() -> eframe::Result {
             "--screenshot-panel" => {
                 i += 1;
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
-                if !desk::known(panel) && !matches!(
-                    panel,
-                    "preview-route" | "settings" | "defaults" | "content" | "commands" | "problems" | "tabs" | "video" | "support" | "game"
-                        | "native-library" | "native-entry" | "scene-picker" | "text-mod" | "text-mod-novel"
-                ) {
+                if !desk::known(panel)
+                    && !matches!(
+                        panel,
+                        "preview-route"
+                            | "settings"
+                            | "defaults"
+                            | "content"
+                            | "commands"
+                            | "problems"
+                            | "tabs"
+                            | "video"
+                            | "support"
+                            | "game"
+                            | "native-library"
+                            | "native-entry"
+                            | "scene-picker"
+                            | "text-mod"
+                            | "text-mod-novel"
+                    )
+                {
                     eprintln!(
                         "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker/text-mod/text-mod-novel"
                     );
@@ -1191,7 +1206,8 @@ impl eframe::App for App {
             ),
         );
         if self.frame == 12 && self.screenshot.is_some() {
-            if self.movie.waiting_for_preview() || self.references.pending() || self.desk_pending() {
+            if self.movie.waiting_for_preview() || self.references.pending() || self.desk_pending()
+            {
                 self.frame -= 1;
                 ctx.request_repaint_after(Duration::from_millis(35));
             } else {

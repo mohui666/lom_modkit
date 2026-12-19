@@ -627,7 +627,11 @@ impl Review {
         };
         let mut hit = false;
         ui.horizontal(|ui| {
-            let used = if paired { width * 2. + ui.spacing().item_spacing.x } else { width };
+            let used = if paired {
+                width * 2. + ui.spacing().item_spacing.x
+            } else {
+                width
+            };
             if available > used + 2. {
                 ui.add_space((available - used) * 0.5);
             }
@@ -758,16 +762,18 @@ impl Review {
         });
         ui.horizontal_wrapped(|ui| {
             shell::studio::tool_tab(
-                ui, &mut self.steps,
+                ui,
+                &mut self.steps,
                 false,
                 format!("{} ({})", label("notes"), idx.notes.len()),
             );
             if shell::studio::tool_tab(
-                    ui, &mut self.steps,
-                    true,
-                    format!("{} ({})", label("steps"), idx.visits.len()),
-                )
-                .clicked()
+                ui,
+                &mut self.steps,
+                true,
+                format!("{} ({})", label("steps"), idx.visits.len()),
+            )
+            .clicked()
             {
                 self.follow = true;
             }
@@ -822,7 +828,8 @@ impl Review {
                         );
                         let size = Vec2::new((ui.available_width() - 150.).max(80.), row_height);
                         if let Some(f) = frame {
-                            let row = desk::list_row(ui, size, f == self.frame, caption).on_hover_text(&n.text);
+                            let row = desk::list_row(ui, size, f == self.frame, caption)
+                                .on_hover_text(&n.text);
                             if row.clicked() {
                                 seek = Some((f, idx.visit_index(&n.story, &n.node, n.occurrence)));
                             }
@@ -830,7 +837,8 @@ impl Review {
                                 jump = Some((n.story.clone(), n.node.clone()));
                             }
                         } else {
-                            ui.add_sized(size, egui::Label::new(caption).truncate()).on_hover_text(&n.text);
+                            ui.add_sized(size, egui::Label::new(caption).truncate())
+                                .on_hover_text(&n.text);
                         }
                         if ui.small_button(label("edit")).clicked() {
                             self.edit = Some(i);

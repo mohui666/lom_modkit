@@ -185,7 +185,7 @@ pub fn reference_games() -> Result<Vec<PathBuf>> {
     installed_games()
 }
 
-#[cfg(not(any(windows,target_os="macos")))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn installed_games() -> Result<Vec<PathBuf>> {
     anyhow::bail!("请在 Windows 版编辑器中定位游戏目录")
 }

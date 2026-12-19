@@ -48,7 +48,7 @@ impl Pace {
         if wait > 0. {
             return wait;
         }
-        let chars = visible(text(node,"text"))
+        let chars = visible(text(node, "text"))
             .graphemes(true)
             .filter(|c| !c.trim().is_empty())
             .count();
@@ -100,7 +100,12 @@ impl Durations {
             playback_duration(node)
         };
         for pace in [Pace::Slow, Pace::Standard, Pace::Fast] {
-            times.0[pace as usize] = reveal + if wait > 0. { wait } else { pace.reading_pause(words) };
+            times.0[pace as usize] = reveal
+                + if wait > 0. {
+                    wait
+                } else {
+                    pace.reading_pause(words)
+                };
         }
         (words, times)
     }

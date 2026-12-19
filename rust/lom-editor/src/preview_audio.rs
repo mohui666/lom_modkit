@@ -116,10 +116,13 @@ fn cues(node: &Value) -> Vec<Cue> {
             .as_str()
             .filter(|name| !name.is_empty())
             .map(|name| {
-                let key=Key{channel,name:name.into()};
-                match node["crossfade"].as_f64(){
-                    Some(t) if t>0. && channel==Channel::Music=>Cue::Blend(key,t),
-                    _=>Cue::Play(key),
+                let key = Key {
+                    channel,
+                    name: name.into(),
+                };
+                match node["crossfade"].as_f64() {
+                    Some(t) if t > 0. && channel == Channel::Music => Cue::Blend(key, t),
+                    _ => Cue::Play(key),
                 }
             })
             .into_iter()
@@ -241,7 +244,10 @@ impl Timeline {
                 .any(|asset| asset.player.is_none() && asset.error.is_none())
             || (self.advancing
                 && (!self.scheduled.is_empty()
-                    || self.voices.iter().any(|voice| voice.fade.is_some() || voice.rise.is_some())))
+                    || self
+                        .voices
+                        .iter()
+                        .any(|voice| voice.fade.is_some() || voice.rise.is_some())))
     }
     pub(crate) fn waiting_for_voice(&self) -> bool {
         self.voice_until.is_some_and(|until| self.elapsed < until)
@@ -318,8 +324,13 @@ impl Timeline {
                     }
                 }
                 Cue::Blend(key, seconds) => {
-                    self.pending.retain(|item|item.key.channel!=Channel::Music);
-                    self.pending.push(Pending{key,fade:None,blend:Some(seconds)});
+                    self.pending
+                        .retain(|item| item.key.channel != Channel::Music);
+                    self.pending.push(Pending {
+                        key,
+                        fade: None,
+                        blend: Some(seconds),
+                    });
                 }
                 Cue::Play(key) => {
                     if key.channel != Channel::Sound {
@@ -339,7 +350,11 @@ impl Timeline {
                         self.pending
                             .retain(|pending| pending.key.channel != key.channel);
                     }
-                    self.pending.push(Pending { key, fade: None, blend: None });
+                    self.pending.push(Pending {
+                        key,
+                        fade: None,
+                        blend: None,
+                    });
                 }
             }
         }
@@ -512,24 +527,32 @@ impl Timeline {
                         let message = format!("{}：{error:#}", pending.key.name);
                         self.cache.get_mut(&pending.key).unwrap().error = Some(message.clone());
                         self.warnings.push(message);
-                    } else if let Some(seconds)=pending.blend {
+                    } else if let Some(seconds) = pending.blend {
                         // Start both ramps only after the incoming track decodes.
                         // Retain at most two music tracks during rapid cuts.
-                        let mut incoming=self.voices.pop().expect("started voice");
-                        let mut keep=true;
+                        let mut incoming = self.voices.pop().expect("started voice");
+                        let mut keep = true;
                         self.voices.reverse();
-                        self.voices.retain(|v|v.key.channel!=Channel::Music||std::mem::take(&mut keep));
+                        self.voices.retain(|v| {
+                            v.key.channel != Channel::Music || std::mem::take(&mut keep)
+                        });
                         self.voices.reverse();
-                        let mut delay=0.;
-                        if let Some(old)=self.voices.iter_mut().find(|v|v.key.channel==Channel::Music){
-                            if !old.key.name.starts_with("user:")&&!incoming.key.name.starts_with("user:"){
-                                delay=seconds/2.;
+                        let mut delay = 0.;
+                        if let Some(old) = self
+                            .voices
+                            .iter_mut()
+                            .find(|v| v.key.channel == Channel::Music)
+                        {
+                            if !old.key.name.starts_with("user:")
+                                && !incoming.key.name.starts_with("user:")
+                            {
+                                delay = seconds / 2.;
                             }
-                            old.rise=None;
-                            old.fade=Some((0.,seconds-delay,old.gain));
+                            old.rise = None;
+                            old.fade = Some((0., seconds - delay, old.gain));
                         }
-                        incoming.gain=0.;
-                        incoming.rise=Some((-delay,seconds-delay));
+                        incoming.gain = 0.;
+                        incoming.rise = Some((-delay, seconds - delay));
                         self.voices.push(incoming);
                     }
                 }
@@ -550,10 +573,12 @@ impl Timeline {
         }
         for voice in &mut self.voices {
             if advancing {
-                if let Some((elapsed,total))=&mut voice.rise {
-                    *elapsed+=delta;
-                    voice.gain=(*elapsed / *total).clamp(0.,1.)as f32;
-                    if *elapsed>=*total{voice.rise=None;}
+                if let Some((elapsed, total)) = &mut voice.rise {
+                    *elapsed += delta;
+                    voice.gain = (*elapsed / *total).clamp(0., 1.) as f32;
+                    if *elapsed >= *total {
+                        voice.rise = None;
+                    }
                 }
                 if let Some((elapsed, total, start)) = &mut voice.fade {
                     *elapsed += delta;
@@ -567,7 +592,7 @@ impl Timeline {
             #[cfg(windows)]
             {
                 voice.sink.set_volume(voice.gain);
-                if advancing && !voice.rise.is_some_and(|(t,_)|t<0.) {
+                if advancing && !voice.rise.is_some_and(|(t, _)| t < 0.) {
                     voice.sink.play();
                 } else {
                     voice.sink.pause();
@@ -602,7 +627,10 @@ fn audio_restoration_follows_selected_visual_path_and_skips_transient_sounds() {
         let path = routes.node_path("end");
         let tracks: Vec<_> = restored(&story, &path)
             .into_iter()
-            .map(|cue| match cue { Cue::Play(key) => key.name, _ => panic!("unexpected cue") })
+            .map(|cue| match cue {
+                Cue::Play(key) => key.name,
+                _ => panic!("unexpected cue"),
+            })
             .collect();
         assert_eq!(tracks, expected);
         assert!(restored(&story, &routes.node_path("unreachable")).is_empty());

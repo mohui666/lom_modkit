@@ -880,9 +880,17 @@ impl App {
                                     }
                                 }
                                 let avatar = crate::forms::gallery::step_avatar(
-                                    ui, &node, egui::vec2(30., row_height), egui::Sense::click_and_drag(),
+                                    ui,
+                                    &node,
+                                    egui::vec2(30., row_height),
+                                    egui::Sense::click_and_drag(),
                                 );
-                                if avatar.is_none() && !scene && !modern && branches.is_none() && node["type"] != "parallel" {
+                                if avatar.is_none()
+                                    && !scene
+                                    && !modern
+                                    && branches.is_none()
+                                    && node["type"] != "parallel"
+                                {
                                     ui.add_space(10.);
                                 }
                                 let selected =

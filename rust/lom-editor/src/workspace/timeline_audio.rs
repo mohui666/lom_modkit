@@ -34,7 +34,12 @@ impl App {
                 let routes = self.preview.sync_routes(story, self.document_revision);
                 if location.is_none() {
                     self.audio.stop();
-                    self.preview_audio.begin_line(&self.current, story, line, &routes.node_path(id));
+                    self.preview_audio.begin_line(
+                        &self.current,
+                        story,
+                        line,
+                        &routes.node_path(id),
+                    );
                 } else {
                     self.preview_audio.enter(&self.current, line);
                 }

@@ -889,17 +889,24 @@ fn large_cg_import_keeps_both_original_files_and_reopens() {
     let temp = tempfile::tempdir().unwrap();
     let mut editor = app();
     editor.recovery_dir = temp.path().join("recovery");
-    editor.import_assets(vec![gif.clone()], "test.motion", "动画", 0).unwrap();
-    editor.import_assets(vec![png.clone()], "test.cover", "封面", 0).unwrap();
-    editor.project.stories.insert("main".into(), json!({
-        "id":"main","story_schema":2,"title":"动图与静图","start":"play","nodes":[
-            {"id":"play","type":"custom_cg","action":"show","image":"user:test.motion"},
-            {"id":"hold","type":"wait","seconds":7.2},
-            {"id":"cover","type":"custom_cg","action":"show","image":"user:test.cover"},
-            {"id":"hide","type":"custom_cg","action":"hide"},
-            {"id":"done","type":"end"}
-        ]
-    }));
+    editor
+        .import_assets(vec![gif.clone()], "test.motion", "动画", 0)
+        .unwrap();
+    editor
+        .import_assets(vec![png.clone()], "test.cover", "封面", 0)
+        .unwrap();
+    editor.project.stories.insert(
+        "main".into(),
+        json!({
+            "id":"main","story_schema":2,"title":"动图与静图","start":"play","nodes":[
+                {"id":"play","type":"custom_cg","action":"show","image":"user:test.motion"},
+                {"id":"hold","type":"wait","seconds":7.2},
+                {"id":"cover","type":"custom_cg","action":"show","image":"user:test.cover"},
+                {"id":"hide","type":"custom_cg","action":"hide"},
+                {"id":"done","type":"end"}
+            ]
+        }),
+    );
     let project_dir = temp.path().join("source");
     editor.project.save_to(&project_dir).unwrap();
     let saved = open_project(&project_dir).unwrap();
@@ -909,16 +916,27 @@ fn large_cg_import_keeps_both_original_files_and_reopens() {
     assert_eq!(reopened.manifest["min_host_version"], "1.8.0");
     assert_eq!(reopened.stories, saved.stories);
     for (id, path) in [("test.motion", gif), ("test.cover", png)] {
-        let key = format!("assets/user/image/{id}/{}", path.file_name().unwrap().to_str().unwrap());
+        let key = format!(
+            "assets/user/image/{id}/{}",
+            path.file_name().unwrap().to_str().unwrap()
+        );
         let bytes = std::fs::read(&path).unwrap();
         if id == "test.motion" {
             let timing = lom_core::gif_image::timing(&bytes).unwrap();
             assert!(timing.needs_new_host());
-            println!("{}x{}, {} frames", timing.width, timing.height, timing.delays_cs.len());
+            println!(
+                "{}x{}, {} frames",
+                timing.width,
+                timing.height,
+                timing.delays_cs.len()
+            );
         } else {
             assert!(bytes.len() > 8 * 1024 * 1024);
         }
-        assert_eq!(reopened.assets[&key].read().unwrap().as_ref(), bytes.as_slice());
+        assert_eq!(
+            reopened.assets[&key].read().unwrap().as_ref(),
+            bytes.as_slice()
+        );
         println!("{id} preserved {} bytes", bytes.len());
     }
 }

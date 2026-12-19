@@ -1536,12 +1536,13 @@ fn animate_action(
                 )
             };
             let to = position(positions, text(action, "to"));
-            let (p,dx,dy) = path_progress(action,progress(number(action, "duration", 1.0)));
+            let (p, dx, dy) = path_progress(action, progress(number(action, "duration", 1.0)));
             if cid.starts_with("user:") && p < 1.0 {
                 state["actors"][cid]["holder_slot"] = actor_slot(old).into();
             }
-            state["actors"][cid]["preview_x"] = (from.0 + (to.0 - from.0) * p + dx/1920.).into();
-            state["actors"][cid]["preview_feet"] = (from.1 + (to.1 - from.1) * p - dy/1080.).into();
+            state["actors"][cid]["preview_x"] = (from.0 + (to.0 - from.0) * p + dx / 1920.).into();
+            state["actors"][cid]["preview_feet"] =
+                (from.1 + (to.1 - from.1) * p - dy / 1080.).into();
         }
         "shock" if old.is_object() => {
             let duration = number(action, "duration", 0.5);
@@ -1558,7 +1559,11 @@ fn animate_action(
         }
         "offset" | "rotate" if old.is_object() => {
             let raw = progress(number(action, "duration", 0.0));
-            let (p,dx,dy) = if action["type"]=="offset" {path_progress(action,raw)}else{(raw,0.,0.)};
+            let (p, dx, dy) = if action["type"] == "offset" {
+                path_progress(action, raw)
+            } else {
+                (raw, 0., 0.)
+            };
             let fields: &[&str] = if action["type"] == "rotate" {
                 &["rotation"]
             } else {
@@ -1567,7 +1572,11 @@ fn animate_action(
             for field in fields {
                 let start = number(old, field, 0.0);
                 let end = number(&state["actors"][cid], field, start);
-                let arc=match *field {"offset_x"=>dx,"offset_y"=>dy,_=>0.};
+                let arc = match *field {
+                    "offset_x" => dx,
+                    "offset_y" => dy,
+                    _ => 0.,
+                };
                 state["actors"][cid][*field] = (start + (end - start) * p + arc).into();
             }
         }

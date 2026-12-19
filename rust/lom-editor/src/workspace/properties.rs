@@ -403,12 +403,22 @@ impl App {
                                     });
                                     ui.small(crate::i18n::key("editor.audio.preview_hint"));
                                 }
-                                if node["type"]=="say"{
-                                    super::file_drop::zone(ui,ui.clip_rect(),self.selected,false);
+                                if node["type"] == "say" {
+                                    super::file_drop::zone(
+                                        ui,
+                                        ui.clip_rect(),
+                                        self.selected,
+                                        false,
+                                    );
                                     self.dialogue_reference(ui, &node);
-                                    if recordings::stale(&node){
-                                        ui.colored_label(ui.visuals().warn_fg_color,crate::i18n::key("record.pending"));
-                                        if ui.button(crate::i18n::key("record.open")).clicked(){self.begin_recordings(vec![]);}
+                                    if recordings::stale(&node) {
+                                        ui.colored_label(
+                                            ui.visuals().warn_fg_color,
+                                            crate::i18n::key("record.pending"),
+                                        );
+                                        if ui.button(crate::i18n::key("record.open")).clicked() {
+                                            self.begin_recordings(vec![]);
+                                        }
                                     }
                                 }
                                 let mut translated_row = response.translated_row;
