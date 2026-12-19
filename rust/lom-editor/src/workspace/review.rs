@@ -11,7 +11,7 @@ use std::sync::{mpsc, Arc};
 pub(super) struct Visit {
     pub script: String,
     pub node: String,
-    digest: String,
+    pub(super) digest: String,
     marked: bool,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -36,6 +36,7 @@ pub(super) struct Run {
 #[derive(Default)]
 pub(super) struct History {
     observer: Option<Observer>,
+    pub(super) live: Option<Value>,
     source: Option<Snapshot>,
     runs: Vec<Arc<Run>>,
     loading: Option<mpsc::Receiver<Vec<Arc<Run>>>>,
@@ -54,7 +55,7 @@ pub(super) struct History {
     computing: Option<(CoverageKey, mpsc::Receiver<CoverageReport>)>,
     failed: Option<CoverageKey>,
 }
-fn digest(node: &Value) -> String {
+pub(super) fn digest(node: &Value) -> String {
     let mut copy = node.clone();
     if let Some(fields) = copy.as_object_mut() {
         fields.remove("_editor");
@@ -216,6 +217,11 @@ impl History {
     pub(super) fn has_mark(&self) -> bool {
         self.pending.is_some()
     }
+    pub(super) fn planning(&mut self, p: &Project, ctx: &egui::Context) -> Option<&[Arc<Run>]> {
+        self.load(p);
+        self.poll_load(ctx);
+        self.loading.is_none().then_some(&self.runs)
+    }
     fn load(&mut self, p: &Project) {
         if self.folder.is_some() {
             return;
@@ -334,6 +340,7 @@ impl History {
             rev: Some(rev),
             ..Default::default()
         }));
+        self.live = None;
         self.observer = Some(observer);
         self.source = Some(source.clone());
         self.pending = None;
@@ -422,6 +429,9 @@ impl App {
             loop {
                 match observer.events.try_recv() {
                     Ok(event) => {
+                        if let Some(kind) = event["kind"].as_str() {
+                            review.live = matches!(kind, "enter" | "mark").then(|| event.clone());
+                        }
                         if let Some(mark) = Arc::make_mut(run).push(&event, source) {
                             review.pending = Some(mark);
                         }
@@ -440,6 +450,7 @@ impl App {
                     Arc::make_mut(run).state = "disconnected".into();
                 }
                 review.observer = None;
+                review.live = None;
                 review.source = None;
             }
             ctx.request_repaint_after(Duration::from_millis(if run.timing["enter_ms"].is_null() {

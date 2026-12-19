@@ -1,6 +1,31 @@
 //! Commands, shortcuts and navigation between editor pages.
 use super::*;
 
+// Keep the story menu below its launcher, including at high display scaling.
+// Scrollbar clicks must leave the menu open. Commands close it explicitly.
+fn story_tools_menu(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    let button = ui.button(tr("剧情工具"));
+    let margin = egui::Frame::popup(ui.style()).total_margin().sum().y;
+    let height = ui.ctx().content_rect().bottom() - button.rect.bottom() - margin - 8.;
+    egui::Popup::menu(&button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .style(|style: &mut egui::Style| {
+            desk::tool_scrollbars(style);
+            style.wrap_mode = Some(egui::TextWrapMode::Extend);
+            style.spacing.button_padding = egui::vec2(8., 3.);
+            style.spacing.interact_size.y = 24.;
+            style.spacing.item_spacing.y = 4.;
+        })
+        .show(|ui| {
+            ui.set_max_height(height.max(64.));
+            let mut list = egui::ScrollArea::vertical().id_salt("story-tools-menu");
+            if button.clicked() {
+                list = list.vertical_scroll_offset(0.);
+            }
+            list.show(ui, contents);
+        });
+}
+
 impl App {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let node_paste_requested = std::mem::take(&mut self.node_paste_requested);
@@ -37,7 +62,9 @@ impl App {
                 }
                 requested
             });
-        if self.chapter_dialog.is_some()
+        if self.desk.is_some()
+            || self.movie.showing()
+            || self.chapter_dialog.is_some()
             || self.project_choice.is_some()
             || self.delete_chapter_dialog.is_some()
             || self.step_delete_dialog.is_some()
@@ -311,6 +338,7 @@ impl App {
                         }
                         ui.separator();
                         ui.menu_button(crate::i18n::key("editor.workspace.original_tools"), |ui| {
+                            self.reference_menu(ui);
                             if ui.button(crate::i18n::key("editor.workspace.import_original")).clicked() {
                                 ui.close();
                                 self.open_original_content(ctx);
@@ -437,9 +465,11 @@ impl App {
                             }
                         });
                     });
-                    ui.menu_button(tr("剧情工具"), |ui| {
-                        if modern { ui.set_style(ctx.style()); }
+                    story_tools_menu(ui, |ui| {
                         let editable = matches!(self.center, Center::Node | Center::Chapter) && !self.is_vanilla_patch();
+                        if editable {
+                            self.desk_menu(ui);
+                        }
                         if ui.add_enabled(editable,egui::Button::new(crate::i18n::key("editor.shortcuts.add_dialogue"))
                             .shortcut_text(shortcut(egui::Modifiers::COMMAND,egui::Key::Enter))).clicked(){self.add_node("say");ui.close();}
                         if ui.add_enabled(editable,egui::Button::new(crate::i18n::key("usability.dialogue.button"))
@@ -638,6 +668,7 @@ impl App {
         if !self.apply_pending_drafts() {
             return;
         }
+        self.leave_desk();
         self.flush();
         self.auto = false;
         self.audio.stop();
@@ -706,6 +737,7 @@ impl App {
         if !self.apply_pending_drafts() {
             return false;
         }
+        self.leave_desk();
         self.flush();
         self.center = center;
         if matches!(
@@ -724,6 +756,7 @@ impl App {
         if !self.apply_pending_drafts() {
             return;
         }
+        self.leave_desk();
         self.flush();
         self.preview.cancel_layout_drag();
         match section {

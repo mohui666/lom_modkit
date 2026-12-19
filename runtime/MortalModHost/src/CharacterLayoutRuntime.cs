@@ -62,13 +62,13 @@ namespace MortalModHost
             MoodControl.RefreshCharacter(character);
         }
 
-        internal static void MovePreserving(string id, string from, string to, float duration)
+        internal static void MovePreserving(string id, string from, string to, float duration, MotionPath path = default(MotionPath))
         {
             if (float.IsNaN(duration) || float.IsInfinity(duration) || duration < 0f)
                 throw new ArgumentOutOfRangeException("duration");
             if (ContentRef.IsUserRef(id))
             {
-                if (!CustomCharacterRuntime.Move(id, from, to, duration)) throw new InvalidOperationException("人物位移失败：" + id);
+                if (!CustomCharacterRuntime.Move(id, from, to, duration, path)) throw new InvalidOperationException("人物位移失败：" + id);
                 return;
             }
             StoryCharacterController character = VisibleCharacter(id);
@@ -84,11 +84,11 @@ namespace MortalModHost
             Vector3 lift = Vector3.up * height;
             actor.Slot = destination;
             if (origin != null) character.State.holder.position = origin.position + lift;
-            if (duration > 0f) actor.Motion = _host.StartCoroutine(MoveWorld(actor, destination, lift, duration));
+            if (duration > 0f) actor.Motion = _host.StartCoroutine(MoveWorld(actor, destination, lift, duration, path));
             else FinishMove(actor, destination, lift);
         }
 
-        private static IEnumerator MoveWorld(Actor actor, RectTransform destination, Vector3 lift, float duration)
+        private static IEnumerator MoveWorld(Actor actor, RectTransform destination, Vector3 lift, float duration, MotionPath path)
         {
             RectTransform holder = actor.Character.State.holder;
             Vector3 start = holder.position;
@@ -96,7 +96,7 @@ namespace MortalModHost
             while (elapsed < duration && holder != null && destination != null)
             {
                 elapsed += Time.deltaTime;
-                holder.position = Vector3.Lerp(start, destination.position + lift, Mathf.Clamp01(elapsed / duration));
+                holder.position = path.World(holder, start, destination.position + lift, elapsed / duration);
                 yield return null;
             }
             if (holder != null && destination != null) FinishMove(actor, destination, lift);
@@ -191,7 +191,7 @@ namespace MortalModHost
             if (Actors.TryGetValue(character, out actor)) StopMotion(actor);
         }
 
-        internal static void Set(string id, float x, float y, float scale, bool absolute, float duration)
+        internal static void Set(string id, float x, float y, float scale, bool absolute, float duration, MotionPath path = default(MotionPath))
         {
             if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y)
                 || float.IsNaN(duration) || float.IsInfinity(duration) || duration < 0f
@@ -199,7 +199,7 @@ namespace MortalModHost
                 throw new ArgumentOutOfRangeException("layout", "人物布局需要有限偏移、非负时长和正数缩放");
             if (ContentRef.IsUserRef(id))
             {
-                if (!CustomCharacterRuntime.Layout(id, x, y, scale, absolute, duration))
+                if (!CustomCharacterRuntime.Layout(id, x, y, scale, absolute, duration, path))
                     throw new InvalidOperationException("布局人物尚未登场：" + id);
                 return;
             }
@@ -216,7 +216,7 @@ namespace MortalModHost
             if (duration > 0f)
             {
                 if (_host == null) throw new InvalidOperationException("人物布局宿主尚未初始化");
-                actor.Motion = _host.StartCoroutine(Move(actor, target, duration));
+                actor.Motion = _host.StartCoroutine(Move(actor, target, duration, path));
             }
             else
             {
@@ -255,7 +255,7 @@ namespace MortalModHost
             holder.localScale = new Vector3(holder.localScale.x < 0f ? -actor.Scale : actor.Scale, actor.Scale, 1f);
         }
 
-        private static IEnumerator Move(Actor actor, Vector2 target, float duration)
+        private static IEnumerator Move(Actor actor, Vector2 target, float duration, MotionPath path)
         {
             RectTransform holder = actor.Character.State.holder;
             Vector2 start = holder.anchoredPosition;
@@ -263,7 +263,7 @@ namespace MortalModHost
             while (elapsed < duration && holder != null)
             {
                 elapsed += Time.deltaTime;
-                holder.anchoredPosition = Vector2.Lerp(start, target, Mathf.Clamp01(elapsed / duration));
+                holder.anchoredPosition = path.Local(start, target, elapsed / duration);
                 yield return null;
             }
             if (holder != null)

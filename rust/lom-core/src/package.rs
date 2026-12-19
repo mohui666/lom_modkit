@@ -396,6 +396,13 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         verify_delta_localization(entries, &stories)?;
     }
     ensure!(!stories.is_empty(), "包内没有 story/*.json");
+    if stories.values().any(validate::needs_performance_host) {
+        let required = validate::PERFORMANCE_HOST;
+        ensure!(
+            !validate::host_below(manifest, "min_host_version", required)?,
+            "移动曲线与音乐交叉淡化需要 Host {required}"
+        );
+    }
     if has_lover_bindings(entries)? || stories.values().any(validate::needs_authoring_host) {
         let required = validate::AUTHORING_MIN_HOST;
         // The local 1.6.28 preview already emitted this exact authoring format.
@@ -1004,6 +1011,21 @@ fn add_user_content(
             .into_iter()
             .map(|(field, kind, audio)| (node[field].as_str().unwrap_or(""), kind, audio, None))
             .collect();
+        // Inactive takes are still editable and audible when a work is
+        // reopened. Retain only their explicit voice assets, never draft text
+        // or arbitrary editor metadata as runtime content references.
+        if kind == "say" {
+            for (index, take) in node["_editor"]["dialogue_takes"]
+                .as_array().into_iter().flatten().enumerate()
+            {
+                if let Some(raw) = take["voice"].as_str().filter(|v| !v.is_empty()) {
+                    validate::user_ref(&take["voice"], "voice").with_context(|| {
+                        format!("章节 {story_id}，步骤 {}，第 {} 个候选的配音", parent["id"], index + 1)
+                    })?;
+                    content_refs.push((raw, "audio", None, None));
+                }
+            }
+        }
         content_refs.extend(
             content::gameplay_references(node)
                 .into_iter()
@@ -1041,7 +1063,9 @@ fn add_user_content(
             let meta = match resolved.entry((ctype.to_owned(), id.to_owned())) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(source.metadata(ctype, id)?)
+                    entry.insert(source.metadata(ctype, id).with_context(|| {
+                        format!("章节 {story_id}，步骤 {}，无法读取素材 {raw}", parent["id"])
+                    })?)
                 }
             };
             if ctype == "character" {
@@ -2075,7 +2099,9 @@ fn pack_documents(
             node["type"] == "dim" && node["all"] == true || validate::uses_combat_rounds(node)
         })
     });
-    if dialogue_auto_wait
+    let performance = stories.values().any(validate::needs_performance_host);
+    if performance
+        || dialogue_auto_wait
         || dialogue_auto_continue
         || dialogue_speed
         || requires_host_1616
@@ -2107,7 +2133,9 @@ fn pack_documents(
         || positioned_event_picture
         || dialogue_dimming
     {
-        let (minimum, required) = if dialogue_auto_wait {
+        let (minimum, required) = if performance {
+            ([1, 8, 0], validate::PERFORMANCE_HOST)
+        } else if dialogue_auto_wait {
             ([1, 6, 19], "1.6.19")
         } else if dialogue_auto_continue {
             ([1, 6, 18], "1.6.18")

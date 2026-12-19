@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.7.4",
+    "min_host_version": "1.8.0",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十六节点实机验收",
@@ -71,6 +71,7 @@
           "id": "music_combat_theme",
           "type": "music",
           "name": "戰鬥_002",
+          "crossfade": 1.5,
           "op": "play"
         },
         {
@@ -327,6 +328,8 @@
         {
           "id": "move1",
           "type": "move",
+          "curve": "smooth",
+          "arc_y": 45,
           "character": "player",
           "from": "LM1",
           "to": "M",
@@ -347,6 +350,8 @@
         {
           "id": "offset1",
           "type": "offset",
+          "curve": "ease_out",
+          "arc_x": 16,
           "character": "player",
           "x": 12,
           "y": -90,

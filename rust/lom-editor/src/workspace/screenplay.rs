@@ -259,11 +259,24 @@ impl App {
             .horizontal(|ui| {
                 ui.set_min_height(height);
                 ui.add_space(11. * depth as f32);
-                ui.add_sized(
+                let avatar = if action {
+                    crate::forms::gallery::step_avatar(
+                        ui,
+                        &n["actions"][item],
+                        egui::vec2(30., height),
+                        egui::Sense::click(),
+                    )
+                } else {
+                    None
+                };
+                let mut response = ui.add_sized(
                     [ui.available_width(), height],
                     egui::Button::new(&label).frame(false).truncate(),
-                )
-                .on_hover_text(&label)
+                );
+                if let Some(avatar) = avatar {
+                    response |= avatar;
+                }
+                response.on_hover_text(&label)
             })
             .inner;
         if response.clicked() {

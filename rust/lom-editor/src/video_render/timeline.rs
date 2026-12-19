@@ -286,7 +286,9 @@ impl Index {
             .visits
             .get(selected.unwrap_or_else(|| self.index_at(frame)))?;
         let i = other.visit_index(&v.story, &v.node, v.occurrence)?;
-        Some(other.clamp_offset(i, frame.saturating_sub(v.frame)))
+        let offset = frame.saturating_sub(v.frame) as u64 * other.settings.fps as u64
+            / self.settings.fps.max(1) as u64;
+        Some(other.clamp_offset(i, offset.min(u32::MAX as u64) as u32))
     }
     pub fn note(&self, frame: u32, text: &str) -> Result<Note> {
         ensure!(

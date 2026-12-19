@@ -132,7 +132,60 @@ ConvertTo-Json -InputObject @($paths) -Compress
     from_steam_roots(&roots)
 }
 
-#[cfg(not(windows))]
+/// Whisky keeps a separate Steam directory per bottle. Read only the known
+/// bottle roots; never scan drive_c or follow drive-letter mappings.
+#[cfg(any(target_os = "macos", test))]
+fn mac_games(home: &Path) -> Result<Vec<PathBuf>> {
+    let steam = home.join("Library/Application Support/Steam");
+    let mut roots = vec![steam.clone()];
+    for name in ["com.franke.Whisky", "com.isaacmarovitz.Whisky"] {
+        for row in fs::read_dir(home.join("Library/Containers").join(name).join("Bottles"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let bottle = row.path().join("drive_c");
+            for folder in ["Program Files (x86)/Steam", "Program Files/Steam"] {
+                roots.push(bottle.join(folder));
+            }
+        }
+    }
+    roots.sort();
+    from_steam_roots(&roots)
+}
+
+#[cfg(target_os = "macos")]
+pub fn installed_games() -> Result<Vec<PathBuf>> {
+    mac_games(&PathBuf::from(std::env::var_os("HOME").context("HOME")?))
+}
+
+/// For reference lookups only, include a downloaded depot if it is complete.
+/// A depot is not automatically offered as an install or launch destination.
+pub fn reference_games() -> Result<Vec<PathBuf>> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut games = installed_games()?;
+        let steam = PathBuf::from(std::env::var_os("HOME").context("HOME")?)
+            .join("Library/Application Support/Steam");
+        for root in [steam.join("Steam.AppBundle/Steam/Contents/MacOS"), steam] {
+            let depot = root.join("steamapps/content/app_1859910/depot_1859911");
+            if depot.join("Mortal_Data/level0").is_file()
+                && depot.join("Mortal_Data/globalgamemanagers").is_file()
+                && crate::game_tools::validate_root(&depot).is_ok()
+                && !games
+                    .iter()
+                    .any(|g| g.canonicalize().ok() == depot.canonicalize().ok())
+            {
+                games.push(depot);
+            }
+        }
+        Ok(games)
+    }
+    #[cfg(not(target_os = "macos"))]
+    installed_games()
+}
+
+#[cfg(not(any(windows,target_os="macos")))]
 pub fn installed_games() -> Result<Vec<PathBuf>> {
     anyhow::bail!("请在 Windows 版编辑器中定位游戏目录")
 }
@@ -140,6 +193,14 @@ pub fn installed_games() -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whisky_uses_the_steam_install_inside_each_bottle() {
+        let home = tempfile::tempdir().unwrap();
+        let path=home.path().join("Library/Containers/com.franke.Whisky/Bottles/lom/drive_c/Program Files (x86)/Steam/steamapps/common/LegendOfMortal");
+        game(&path);
+        assert_eq!(mac_games(home.path()).unwrap(), vec![path]);
+    }
 
     fn game(root: &Path) {
         fs::create_dir_all(root.join("Mortal_Data/Managed")).unwrap();

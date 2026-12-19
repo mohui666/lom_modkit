@@ -51,6 +51,7 @@
     {
       "id": "music_combat_theme",
       "type": "music",
+      "crossfade": 1.5,
       "name": "戰鬥_002",
       "op": "play"
     },
@@ -308,6 +309,8 @@
     {
       "id": "move1",
       "type": "move",
+      "curve": "smooth",
+      "arc_y": 45,
       "character": "player",
       "from": "LM1",
       "to": "M",
@@ -328,6 +331,8 @@
     {
       "id": "offset1",
       "type": "offset",
+      "curve": "ease_out",
+      "arc_x": 16,
       "character": "player",
       "x": 12,
       "y": -90,

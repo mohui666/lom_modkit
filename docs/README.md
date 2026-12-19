@@ -12,6 +12,7 @@
 | --- | --- |
 | [Windows 快速开始](chs/windows_quick_start.md) | 安装、升级、配置游戏和提取素材 |
 | [软件使用](chs/software_usage.md) | 章节编辑、F5 试玩、预览和导出 |
+| [剧情修订、排演与校对](chs/story_editing.md) | 1.8.0 工作版的逐句改稿、原作衔接、演出录制和视频对照 |
 | [创作工具](chs/author_tools.md) | [居中字体](chs/author_tools.md#居中旁白换字体)、演出、检定、改稿、原版插入、试玩与视频 |
 | [组合援助](chs/user_content.md#脚本援助host-172) | 套用共舞、设置独立概率、合并常驻援助与自定义效果 |
 | [游戏更新后读档报错](chs/windows_quick_start.md#升级到本版) | 核对游戏实际加载的 Host，处理 UpdateCheckMissions 报错 |

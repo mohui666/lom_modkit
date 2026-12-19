@@ -106,10 +106,10 @@ fn resolve(story: &Value, item: &Value) -> Option<usize> {
     let first = matches.next()?.0;
     matches.next().is_none().then_some(first)
 }
-fn line_text(s: &str) -> String {
+pub(super) fn line_text(s: &str) -> String {
     s.replace('\\', "\\\\").replace('\n', "\\n")
 }
-fn unescape(s: &str) -> String {
+pub(super) fn unescape(s: &str) -> String {
     let mut chars = s.chars();
     let mut result = String::new();
     while let Some(c) = chars.next() {
@@ -316,6 +316,7 @@ impl Draft {
 
 impl App {
     pub(super) fn writing_actions(&mut self, ui: &mut egui::Ui) {
+        self.desk_menu(ui);
         self.review_actions(ui);
         self.split_action(ui);
         self.route_action(ui);
@@ -467,13 +468,12 @@ impl App {
         lom_core::validate::validate_story_with_catalog(&story, &self.catalog.data)?;
         self.track();
         self.flush();
+        let old_id = self.story()["nodes"][self.selected]["id"].as_str();
+        let steps = story["nodes"].as_array().context("nodes")?;
+        self.selected = old_id
+            .and_then(|id| steps.iter().position(|n| n["id"] == id))
+            .unwrap_or_else(|| self.selected.min(steps.len().saturating_sub(1)));
         self.project.stories.insert(self.current.clone(), story);
-        self.selected = self.selected.min(
-            self.story()["nodes"]
-                .as_array()
-                .map_or(0, Vec::len)
-                .saturating_sub(1),
-        );
         self.multiselect.clear();
         self.track();
         self.flush();

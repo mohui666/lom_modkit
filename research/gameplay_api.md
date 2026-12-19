@@ -1,5 +1,14 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-19 Windows 剧情联调与演出
+
+本次定向核对 Windows 已安装游戏的 Story、Core 与 Fungus 接口。在隔离试玩副本中验证了对白暂停、恢复、移动和音乐过渡。
+
+- `Fungus.Writer.IsWaitingForInput` 和 `HasWordsRemaining` 区分已经写完、正在等输入的一句。`Fungus.SayDialog.StoryTextObject` 指向本次显示的文字。`StoryManager.IsStoryPause` 的 setter 为非公开方法，配合 `SetEnableActions(bool)`、当前 `DialogInput.enabled` 与 `Time.timeScale` 短时冻结这句。恢复时归还联调前的输入和暂停状态。
+- `CharacterPlaceholder.Get` 取得当前 `StoryCharacterController`。先查 `State.onScreen`，再用 `LoadCharacterPortrait`、`GetPortrait` 选择表情。只改当前 `State.portraitImage.overrideSprite` 和 `State.holder` 的位置，保留之前的显示值供恢复。
+- `Fungus.Stage.GetActiveStage()` 和 `Stage.GetPosition(string)` 取得站位。移动沿用角色所在变换的坐标系，额外弧度在开始和结束时归零。
+- `LuaManager.PlayMusic(string)` 处理原版音乐名。`SoundManager.FadeOutMusic(int, int)` 与 `FadeInMusic(int, int)` 作用于同一 `BackgroundMusic` 音量，两首原曲采用分段淡变。自定义曲目在各自的 PCM 流上调节增益。
+
 ## 2026-12-16 Windows Build 27412509（release_1.0.6001.5）
 
 本次定向核对已安装的 Core、Story、Combat 和 Fungus 类型。历史接口片段未包含新签名。

@@ -138,7 +138,7 @@ fn simplify_show(n: &Value, ops: &[Value]) -> Option<Vec<Value>> {
     );
     Some(out)
 }
-fn presentation(n: &Value) -> bool {
+pub(super) fn presentation(n: &Value) -> bool {
     stages::visible(n)
         || matches!(
             kind(n),
@@ -179,15 +179,15 @@ fn absorbed(op: &Value) -> bool {
     }
 }
 #[derive(Default)]
-struct Sequence {
+pub(super) struct Sequence {
     prefix: Vec<Value>,
-    actions: Vec<Value>,
-    dependencies: Vec<String>,
+    pub(super) actions: Vec<Value>,
+    pub(super) dependencies: Vec<String>,
 }
 fn note(v: &Value, reason: &str) -> String {
     format!("{}  ·  {}", id(v), key(reason))
 }
-fn prepare(story: &Value, from: usize, through: usize) -> Result<Sequence> {
+pub(super) fn prepare(story: &Value, from: usize, through: usize) -> Result<Sequence> {
     let ns = story["nodes"].as_array().context(key("extract.range"))?;
     let a = id(ns.get(from).context(key("extract.range"))?);
     let b = id(ns.get(through).context(key("extract.range"))?);
@@ -309,12 +309,12 @@ fn visit_actors(n: &Value, f: &mut impl FnMut(&str, &str)) {
     }
 }
 #[derive(Default, Clone)]
-struct Casting {
+pub(super) struct Casting {
     actors: BTreeMap<String, String>,
     faces: BTreeMap<(String, String), String>,
 }
 impl Casting {
-    fn apply(&self, n: &mut Value) {
+    pub(super) fn apply(&self, n: &mut Value) {
         if let Some(old) = n["character"].as_str() {
             if let Some(new) = self.actors.get(old).filter(|new| new.as_str() != old) {
                 let portrait = n["portrait"]
@@ -398,7 +398,12 @@ pub(super) struct Dialog {
     generated: Option<Result<Value>>,
     reviewed: bool,
 }
-fn picker(ui: &mut egui::Ui, title: &str, labels: &[String], selected: &mut usize) -> bool {
+pub(super) fn picker(
+    ui: &mut egui::Ui,
+    title: &str,
+    labels: &[String],
+    selected: &mut usize,
+) -> bool {
     let old = *selected;
     ui.strong(key(title));
     crate::forms::SearchCombo::from_id_salt(title)
@@ -415,7 +420,7 @@ fn picker(ui: &mut egui::Ui, title: &str, labels: &[String], selected: &mut usiz
         });
     old != *selected
 }
-fn cast_ui(
+pub(super) fn cast_ui(
     ui: &mut egui::Ui,
     c: &Catalog,
     casting: &mut Casting,

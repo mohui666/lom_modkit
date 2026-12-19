@@ -30,6 +30,7 @@ impl Key {
 #[derive(Clone)]
 enum Cue {
     Play(Key),
+    Blend(Key, f64),
     StopAll,
     Fade(Channel, f64),
 }
@@ -115,10 +116,11 @@ fn cues(node: &Value) -> Vec<Cue> {
             .as_str()
             .filter(|name| !name.is_empty())
             .map(|name| {
-                Cue::Play(Key {
-                    channel,
-                    name: name.into(),
-                })
+                let key=Key{channel,name:name.into()};
+                match node["crossfade"].as_f64(){
+                    Some(t) if t>0. && channel==Channel::Music=>Cue::Blend(key,t),
+                    _=>Cue::Play(key),
+                }
             })
             .into_iter()
             .collect(),
@@ -138,7 +140,7 @@ fn restored(story: &Value, index: usize, path: &[String]) -> Vec<Cue> {
         if let Some(node) = nodes.iter().find(|node| node["id"] == id) {
             for Scheduled { cue, .. } in scheduled(node) {
                 match cue {
-                    Cue::Play(key) if matches!(key.channel, Channel::Music | Channel::Env) => {
+                    Cue::Play(key) | Cue::Blend(key, _) if matches!(key.channel, Channel::Music | Channel::Env) => {
                         tracks.insert(key.channel, key);
                     }
                     Cue::StopAll => tracks.clear(),
@@ -161,11 +163,13 @@ struct Asset {
 struct Pending {
     key: Key,
     fade: Option<f64>,
+    blend: Option<f64>,
 }
 struct Voice {
     key: Key,
     gain: f32,
     fade: Option<(f64, f64, f32)>,
+    rise: Option<(f64, f64)>,
     #[cfg(windows)]
     sink: rodio::Sink,
 }
@@ -233,7 +237,7 @@ impl Timeline {
                 .any(|asset| asset.player.is_none() && asset.error.is_none())
             || (self.advancing
                 && (!self.scheduled.is_empty()
-                    || self.voices.iter().any(|voice| voice.fade.is_some())))
+                    || self.voices.iter().any(|voice| voice.fade.is_some() || voice.rise.is_some())))
     }
     pub(crate) fn waiting_for_voice(&self) -> bool {
         self.voice_until.is_some_and(|until| self.elapsed < until)
@@ -277,7 +281,7 @@ impl Timeline {
     }
     pub fn prefetch(&mut self, node: &Value) {
         for Scheduled { cue, .. } in scheduled(node) {
-            if let Cue::Play(key) = cue {
+            if let Cue::Play(key) | Cue::Blend(key, _) = cue {
                 self.cache.entry(key).or_default();
             }
         }
@@ -304,6 +308,7 @@ impl Timeline {
                         .iter_mut()
                         .filter(|voice| voice.key.channel == channel)
                     {
+                        voice.rise = None;
                         voice.fade = Some((0.0, seconds, voice.gain));
                     }
                     for pending in self
@@ -311,8 +316,13 @@ impl Timeline {
                         .iter_mut()
                         .filter(|pending| pending.key.channel == channel)
                     {
+                        pending.blend = None;
                         pending.fade = Some(seconds);
                     }
+                }
+                Cue::Blend(key, seconds) => {
+                    self.pending.retain(|item|item.key.channel!=Channel::Music);
+                    self.pending.push(Pending{key,fade:None,blend:Some(seconds)});
                 }
                 Cue::Play(key) => {
                     if key.channel != Channel::Sound {
@@ -322,6 +332,7 @@ impl Timeline {
                             .find(|voice| voice.key == key && !key.name.starts_with("user:"))
                         {
                             voice.fade = None;
+                            voice.rise = None;
                             voice.gain = 1.0;
                             #[cfg(windows)]
                             voice.sink.set_volume(1.0);
@@ -331,7 +342,7 @@ impl Timeline {
                         self.pending
                             .retain(|pending| pending.key.channel != key.channel);
                     }
-                    self.pending.push(Pending { key, fade: None });
+                    self.pending.push(Pending { key, fade: None, blend: None });
                 }
             }
         }
@@ -447,10 +458,12 @@ impl Timeline {
             key,
             gain: 1.0,
             fade: fade.map(|seconds| (0.0, seconds, 1.0)),
+            rise: None,
             sink,
         });
         Ok(())
     }
+    #[cfg(test)]
     pub fn update(&mut self, project: &Project, game: &Path, playing: bool) {
         self.update_clock(project, game, playing, None);
     }
@@ -502,6 +515,25 @@ impl Timeline {
                         let message = format!("{}：{error:#}", pending.key.name);
                         self.cache.get_mut(&pending.key).unwrap().error = Some(message.clone());
                         self.warnings.push(message);
+                    } else if let Some(seconds)=pending.blend {
+                        // Start both ramps only after the incoming track decodes.
+                        // Retain at most two music tracks during rapid cuts.
+                        let mut incoming=self.voices.pop().expect("started voice");
+                        let mut keep=true;
+                        self.voices.reverse();
+                        self.voices.retain(|v|v.key.channel!=Channel::Music||std::mem::take(&mut keep));
+                        self.voices.reverse();
+                        let mut delay=0.;
+                        if let Some(old)=self.voices.iter_mut().find(|v|v.key.channel==Channel::Music){
+                            if !old.key.name.starts_with("user:")&&!incoming.key.name.starts_with("user:"){
+                                delay=seconds/2.;
+                            }
+                            old.rise=None;
+                            old.fade=Some((0.,seconds-delay,old.gain));
+                        }
+                        incoming.gain=0.;
+                        incoming.rise=Some((-delay,seconds-delay));
+                        self.voices.push(incoming);
                     }
                 }
             }
@@ -521,6 +553,11 @@ impl Timeline {
         }
         for voice in &mut self.voices {
             if advancing {
+                if let Some((elapsed,total))=&mut voice.rise {
+                    *elapsed+=delta;
+                    voice.gain=(*elapsed / *total).clamp(0.,1.)as f32;
+                    if *elapsed>=*total{voice.rise=None;}
+                }
                 if let Some((elapsed, total, start)) = &mut voice.fade {
                     *elapsed += delta;
                     voice.gain = if *total <= 0.0 {
@@ -533,14 +570,15 @@ impl Timeline {
             #[cfg(windows)]
             {
                 voice.sink.set_volume(voice.gain);
-                if advancing {
+                if advancing && !voice.rise.is_some_and(|(t,_)|t<0.) {
                     voice.sink.play();
                 } else {
                     voice.sink.pause();
                 }
             }
         }
-        self.voices.retain(|voice| voice.gain > 0.0);
+        self.voices
+            .retain(|voice| voice.gain > 0.0 || voice.rise.is_some());
     }
 }
 
@@ -751,6 +789,50 @@ mod tests {
             "manual navigation must not trigger an old group's future sound"
         );
         timeline.stop();
+    }
+    #[test]
+    fn music_blends_on_separate_sinks_and_failed_open_keeps_previous_song() {
+        let p = project();
+        let (mixer, mut samples) = rodio::mixer::mixer(1, 8000);
+        let mut t = Timeline {
+            test_mixer: Some(mixer),
+            ..Default::default()
+        };
+        let play = |t: &mut Timeline, n: Value| {
+            t.enter("main", &n);
+            for _ in 0..4 {
+                update(t, &p, true);
+            }
+        };
+        play(&mut t, json!({"type":"music","name":"user:music"}));
+        t.enter(
+            "main",
+            &json!({"type":"music","name":"user:missing","crossfade":1.}),
+        );
+        for _ in 0..4 {
+            t.update(&p, Path::new("unused-for-project-audio"), true);
+        }
+        assert_eq!(t.warnings().len(), 1);
+        assert!(t.warnings()[0].contains("user:missing"));
+        t.warnings.clear();
+        assert_eq!(t.voices.len(), 1);
+        assert_eq!(t.voices[0].gain, 1.);
+        play(
+            &mut t,
+            json!({"type":"music","name":"user:env","crossfade":1.}),
+        );
+        assert_eq!(t.voices.len(), 2);
+        t.last_tick = Some(Instant::now() - Duration::from_millis(500));
+        update(&mut t, &p, true);
+        assert!(t.voices.iter().all(|v| (v.gain - 0.5).abs() < 0.05));
+        let output = render(&mut samples, 400);
+        assert!((output - 0.09375).abs() < 0.015, "{output}");
+        t.last_tick = Some(Instant::now() - Duration::from_secs(3));
+        update(&mut t, &p, true);
+        assert_eq!(t.voices.len(), 1);
+        assert_eq!(t.voices[0].key.name, "user:env");
+        assert_eq!(t.voices[0].gain, 1.);
+        t.stop();
     }
     #[test]
     fn mixes_music_environment_and_overlapping_effects_with_pause_fade_and_cleanup() {

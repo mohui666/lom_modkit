@@ -11,6 +11,7 @@ mod custom_flags;
 pub(crate) use custom_flags::flag_summary;
 mod dice;
 mod parameter_defaults;
+mod performance;
 
 pub(crate) fn request_default_parameters(ctx: &egui::Context) {
     parameter_defaults::request_editor(ctx);
@@ -860,7 +861,12 @@ impl Catalog {
         let mut translated_row = None;
         ui.horizontal_wrapped(|ui| {
             if crate::shell::studio::active(ui.ctx()) {
-                crate::shell::studio::badge(ui, &kind);
+                let size = crate::shell::studio::badge_size(ui);
+                if !gallery::enabled(ui.ctx())
+                    || gallery::step_avatar(ui, node, size, egui::Sense::hover()).is_none()
+                {
+                    crate::shell::studio::badge(ui, &kind);
+                }
             }
             ui.heading(self.node_label(node));
             let help_key = format!("help.{kind}");
@@ -1161,6 +1167,11 @@ impl Catalog {
                     node_ids,
                     story_ids,
                 );
+                if key == "character" && matches!(kind.as_str(), "move" | "offset") {
+                    ui.separator();
+                    changed |= performance::controls(ui, node);
+                    ui.separator();
+                }
                 if kind == "say" && key == "font_size" {
                     ui.horizontal_wrapped(|ui| {
                         font_uniform = ui
@@ -1224,6 +1235,9 @@ impl Catalog {
                 }
             });
         }
+        if kind == "music" {
+            changed |= performance::controls(ui, node);
+        }
         ui.add_space(4.0);
         if allow_goto {
             ui.collapsing(crate::i18n::key("form.advanced"), |ui| {
@@ -1264,6 +1278,7 @@ impl Catalog {
         let known: Vec<&str> = fields
             .iter()
             .filter_map(|f| f[0].as_str())
+            .chain(performance::fields(node).iter().copied())
             .chain(["id", "type", "goto", "stat"])
             .collect();
         let extras: Vec<String> = node

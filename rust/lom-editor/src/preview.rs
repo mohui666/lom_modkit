@@ -14,6 +14,8 @@ mod assets;
 mod combat;
 #[path = "preview/dialogue.rs"]
 pub(crate) mod dialogue;
+#[path = "preview/inspection.rs"]
+mod inspection;
 use assets::AssetSource;
 #[path = "preview_effects.rs"]
 pub(crate) mod effects;
@@ -1247,6 +1249,30 @@ fn position(positions: &Value, name: &str) -> (f64, f64) {
     (number(entry, "x", 0.5), number(entry, "feet", 1.003))
 }
 
+pub(crate) fn path_displacement(n: &Value) -> Vec2 {
+    if n["type"] == "offset" {
+        return Vec2::new(number(n, "x", 0.) as f32, -number(n, "y", 0.) as f32);
+    }
+    static SLOTS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../data/stage_positions.json")).unwrap_or_default()
+    });
+    let (x0, y0) = position(&SLOTS, text(n, "from"));
+    let (x1, y1) = position(&SLOTS, text(n, "to"));
+    Vec2::new(((x1 - x0) * 1920.) as f32, ((y1 - y0) * 1080.) as f32)
+}
+pub(crate) fn path_progress(n: &Value, t: f64) -> (f64, f64, f64) {
+    let t = t.clamp(0., 1.);
+    let p = match text(n, "curve") {
+        "ease_in" => t * t,
+        "ease_out" => t * (2. - t),
+        "smooth" => t * t * (3. - 2. * t),
+        "brake" => (t / 0.84).min(1.),
+        _ => t,
+    };
+    let k = 4. * p * (1. - p);
+    (p, number(n, "arc_x", 0.) * k, number(n, "arc_y", 0.) * k)
+}
+
 fn actor_slot(actor: &Value) -> &str {
     actor["holder_slot"]
         .as_str()
@@ -1510,12 +1536,12 @@ fn animate_action(
                 )
             };
             let to = position(positions, text(action, "to"));
-            let p = progress(number(action, "duration", 1.0));
+            let (p,dx,dy) = path_progress(action,progress(number(action, "duration", 1.0)));
             if cid.starts_with("user:") && p < 1.0 {
                 state["actors"][cid]["holder_slot"] = actor_slot(old).into();
             }
-            state["actors"][cid]["preview_x"] = (from.0 + (to.0 - from.0) * p).into();
-            state["actors"][cid]["preview_feet"] = (from.1 + (to.1 - from.1) * p).into();
+            state["actors"][cid]["preview_x"] = (from.0 + (to.0 - from.0) * p + dx/1920.).into();
+            state["actors"][cid]["preview_feet"] = (from.1 + (to.1 - from.1) * p - dy/1080.).into();
         }
         "shock" if old.is_object() => {
             let duration = number(action, "duration", 0.5);
@@ -1531,7 +1557,8 @@ fn animate_action(
             }
         }
         "offset" | "rotate" if old.is_object() => {
-            let p = progress(number(action, "duration", 0.0));
+            let raw = progress(number(action, "duration", 0.0));
+            let (p,dx,dy) = if action["type"]=="offset" {path_progress(action,raw)}else{(raw,0.,0.)};
             let fields: &[&str] = if action["type"] == "rotate" {
                 &["rotation"]
             } else {
@@ -1540,7 +1567,8 @@ fn animate_action(
             for field in fields {
                 let start = number(old, field, 0.0);
                 let end = number(&state["actors"][cid], field, start);
-                state["actors"][cid][*field] = (start + (end - start) * p).into();
+                let arc=match *field {"offset_x"=>dx,"offset_y"=>dy,_=>0.};
+                state["actors"][cid][*field] = (start + (end - start) * p + arc).into();
             }
         }
         _ => {}
@@ -3369,24 +3397,8 @@ impl Preview {
                     } else {
                         cid
                     };
-                    let (x, feet) = self.anchor(text(a, "position"));
-                    let slot = slot_size(&self.positions, actor_slot(a), rect.size());
-                    let x = number(a, "preview_x", x as f64) as f32;
-                    let feet = number(a, "preview_feet", feet as f64) as f32;
+                    let (slot, base) = self.holder(a, rect);
                     let opacity = number(a, "preview_opacity", 1.0).clamp(0.0, 1.0) as f32;
-                    let base = Pos2::new(
-                        rect.left()
-                            + rect.width() * x
-                            + (number(a, "offset_x", 0.0) + number(a, "preview_shock_x", 0.0))
-                                as f32
-                                * rect.width()
-                                / 1920.0,
-                        rect.top() + rect.height() * feet
-                            - (number(a, "offset_y", 0.0) + number(a, "preview_shock_y", 0.0))
-                                as f32
-                                * rect.height()
-                                / 1080.0,
-                    );
                     if let Some((tex, meta)) =
                         self.texture(&ctx, p, lookup, true, text(a, "portrait"))
                     {
@@ -4729,6 +4741,18 @@ pub fn graph(
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn movement_curve_uses_stage_units_without_leaking_to_the_next_step() {
+        let n = json!({"curve":"smooth","arc_x":-50,"arc_y":104});
+        assert_eq!(path_progress(&n, -2.), (0., 0., 0.));
+        assert_eq!(path_progress(&n, 0.5), (0.5, -50., 104.));
+        assert_eq!(path_progress(&n, 1.1), (1., 0., 0.));
+        assert_eq!(path_progress(&json!({"curve":"brake"}), 0.84), (1., 0., 0.));
+        assert_eq!(path_progress(&json!({"curve":"ease_in"}), 0.5).0, 0.25);
+        assert_eq!(path_progress(&json!({"curve":"ease_out"}), 0.5).0, 0.75);
+        assert_eq!(path_progress(&json!({}), 0.375), (0.375, 0., 0.));
+    }
+
     #[test]
     fn big_picture_hide_preview_uses_the_authored_duration_and_zero_is_immediate() {
         let mut story = json!({"id":"main","start":"show","nodes":[

@@ -307,11 +307,12 @@ pub fn tab(ui: &mut Ui, label: String, kind: &str, selected: bool, wide: bool) -
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+pub fn badge_size(ui: &Ui) -> Vec2 {
+    Vec2::splat(if theme(ui.ctx()).compact() { 20. } else { 28. })
+}
 pub fn badge(ui: &mut Ui, kind: &str) {
-    let compact = theme(ui.ctx()).compact();
-    let (r, _) =
-        ui.allocate_exact_size(Vec2::splat(if compact { 20. } else { 28. }), Sense::hover());
-    if !compact {
+    let (r, _) = ui.allocate_exact_size(badge_size(ui), Sense::hover());
+    if !theme(ui.ctx()).compact() {
         ui.painter().rect_filled(r, 7, ui.visuals().faint_bg_color);
     }
     icon(ui.painter(), r.center(), kind, ui.visuals().hyperlink_color);
@@ -419,6 +420,28 @@ pub fn progress(ui: &mut Ui, index: usize, total: usize) -> Option<usize> {
     }
     target
 }
+pub(crate) fn tool_tab<T: PartialEq>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    next: T,
+    label: String,
+) -> egui::Response {
+    let selected = *value == next;
+    let mut button = egui::Button::new(label).selected(selected);
+    if selected {
+        let accent = super::accent_for(ui.ctx());
+        button = button
+            .stroke(egui::Stroke::new(1.0_f32, accent))
+            .fill(ui.visuals().window_fill.lerp_to_gamma(accent, 0.14));
+    }
+    let mut response = ui.add(button);
+    if response.clicked() && !selected {
+        *value = next;
+        response.mark_changed();
+    }
+    response
+}
+
 pub fn play_button(ctx: &Context, label: String) -> Button<'static> {
     if active(ctx) {
         let (fill, text) = action_colors(theme(ctx), super::accent_for(ctx), false);

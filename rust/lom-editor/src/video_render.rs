@@ -4,6 +4,7 @@ use lom_core::{game_tools, project::Project};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 mod splice;
+pub(crate) mod stream;
 pub(crate) mod timeline;
 use std::{
     collections::BTreeMap,

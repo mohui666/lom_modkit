@@ -168,3 +168,27 @@ fn media_integrity_project_identity_and_retake_ranges() {
     fs::write(&old, b"substituted").unwrap();
     assert!(Document::open(&old).is_err());
 }
+
+#[test]
+fn matching_playback_tracks_repeated_steps_at_different_rates_and_clamps_to_each_take() {
+    let root = tempfile::tempdir().unwrap();
+    let path = first(&fixture(), root.path());
+    let mut current = Document::open(&path).unwrap().index;
+    let mut other = current.clone();
+    other.settings.fps = 60;
+    other.frames *= 2;
+    for v in &mut other.visits {
+        v.frame *= 2;
+    }
+    assert_eq!(current.matching_frame(&other, 2490, None), Some(4980));
+    let mut twice = current.visits[1].clone();
+    twice.occurrence = 2;
+    twice.frame = 2570;
+    current.visits.insert(3, twice.clone());
+    assert_eq!(current.matching_frame(&other, 2578, None), None);
+    twice.frame = 5190;
+    other.visits.insert(3, twice);
+    assert_eq!(current.matching_frame(&other, 2578, None), Some(5206));
+    assert_eq!(current.matching_frame(&other, 2600, None), Some(5213));
+    assert_eq!(current.matching_frame(&other, 2570, Some(1)), Some(5105));
+}

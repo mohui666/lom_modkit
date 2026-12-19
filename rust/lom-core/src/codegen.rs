@@ -145,6 +145,15 @@ fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
         .map(Vec::as_slice)
         .unwrap_or(&[])
 }
+fn append_curve(node: &Value, args: &mut Vec<String>) {
+    if crate::validate::motion_path(node) {
+        args.extend([
+            qd(node, "curve", "linear"),
+            n(node, "arc_x", json!(0)),
+            n(node, "arc_y", json!(0)),
+        ]);
+    }
+}
 fn truth(v: &Value, key: &str) -> bool {
     match &v[key] {
         Value::Null => false,
@@ -560,6 +569,9 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 out.push(call("luamanager.FadeOutMusic", &[d.clone()]));
                 out.push(wait(d));
             }
+            _ if node["crossfade"].as_f64().is_some_and(|seconds| seconds>0.) => {
+                out.push(call("mod_music_crossfade", &[q(node, "name"), n(node,"crossfade",json!(0))]));
+            }
             _ => out.push(call("luamanager.PlayMusic", &[q(node, "name")])),
         },
         "sound" => {
@@ -773,11 +785,11 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
             let from = q(node, "from");
             let to = q(node, "to");
             let duration = n(node, "duration", json!(1));
-            if ctx.parallel_transform {
-                out.push(call(
-                    "mod_character_move_preserve",
-                    &[c, from, to, duration.clone()],
-                ));
+            if ctx.parallel_transform || crate::validate::motion_path(node) {
+                if !ctx.preloaded && !user && !ctx.parallel_transform {out.push(load(&c));}
+                let mut args=vec![c,from,to,duration.clone()];
+                append_curve(node,&mut args);
+                out.push(call("mod_character_move_preserve",&args));
             } else if user {
                 out.push(call("mod_char_move", &[c, from, to, duration.clone()]));
             } else {
@@ -866,21 +878,16 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
         }
         "offset" | "rotate" => {
             let d = n(node, "duration", json!(0));
-            if kind == "offset" && (has(node, "absolute") || has(node, "scale")) {
+            if kind == "offset" && (has(node, "absolute") || has(node, "scale") || crate::validate::motion_path(node)) {
                 if !user && !ctx.preloaded {
                     out.push(load(&c));
                 }
-                out.push(call(
-                    "mod_character_layout",
-                    &[
-                        c,
-                        n(node, "x", json!(0)),
-                        n(node, "y", json!(0)),
-                        n(node, "scale", json!(-1)),
-                        b(node, "absolute", false).to_string(),
-                        d.clone(),
-                    ],
-                ));
+                let mut args=vec![
+                    c, n(node,"x",json!(0)), n(node,"y",json!(0)), n(node,"scale",json!(-1)),
+                    b(node,"absolute",false).to_string(), d.clone(),
+                ];
+                append_curve(node,&mut args);
+                out.push(call("mod_character_layout",&args));
                 out.push(wait(d));
             } else {
                 let mut args = vec![c.clone()];

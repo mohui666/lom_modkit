@@ -404,6 +404,20 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - 可翻译 `步骤.address.fallback`、`步骤.address.rules.序号.text`、`步骤.cues.序号.word` 及 `步骤.modifiers.序号.name/status`。译文中的演出词必须能唯一定位，可增加相邻字消除歧义。未翻译的原句保留精确位置，支持重复词。
 - `cg` 的 `kind="march"` 使用 `action="show"`，`key` 和 `key2` 为[有向路线](../../data/ref/march_routes.json)的起点及终点。例如 `Home` 至 `A1`。到达后等待一秒并自动收图。该演出单独使用时复用原有地图接口。
 
+### 3.6 人物曲线与音乐过渡（Host ≥1.8.0）
+
+单步和 `parallel.actions` 中使用相同的可选字段。包格式、剧情格式、内容格式仍为 3、2、1。写入任意移动曲线字段或正数 `crossfade` 时，导出会将最低 Host 版本提高到至少 1.8.0。省略这些字段的旧工程沿用原有编译路径。
+
+| 步骤 | 字段 | 含义 |
+| --- | --- | --- |
+| `move`、`offset` | `curve` | `linear` 匀速（默认）、`ease_in` 加速、`ease_out` 减速、`smooth` 两端缓动、`brake` 前 84% 时间到位并保持 |
+| `move`、`offset` | `arc_x`、`arc_y` | 相对直线路径中点的位移。1920×1080 舞台单位，右上为正。X 范围 −3840 至 3840，Y 范围 −2160 至 2160，缺省为 0 |
+| `music` | `crossfade` | 0 至 60 秒，仅适用于播放所选曲目。0 表示普通切歌，正数表示在后续剧情进行时完成过渡 |
+
+移动进度经过曲线映射后记为 `p`，额外位移等于 `4p(1−p) × (arc_x, arc_y)`。起点、终点和总时长保持不变。时长为 0 时立即到位。原版音乐之间共用音量，前半段淡出、后半段淡入。含自定义曲目的过渡允许两个独立声源重叠。
+
+`_editor.dialogue_takes` 保存备用台词和可选的配音引用。导出时保留候选引用的工程音频。正式对白仍由步骤的 `text`、`voice` 等字段决定。收藏保存在编辑器本机目录，插入后使用普通演出步骤。操作见[剧情修订、排演与校对](story_editing.md)。
+
 ## 4. story.json → Lua 编译约定（lomc 实现）
 
 - 每个节点编译为一个 Lua 函数；文件头前向声明 `local node_n1, node_n2, ...`，然后 `node_nX = function() ... end`；流转尾调用 `return node_<goto>()`；顶层 `return node_<start>()`。
@@ -653,6 +667,8 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 `playtest-status` 一次读取与该 request_id 对应的原子状态文件。sent／game_started 只说明发布、进程或收件，chapter_entered／node_entered 来自实际 Lua／节点执行；restart_required、failed 保留处理原因。事件另有 predecessor_entered、original_target_entered、event_not_triggered，布尔字段 event_selected／event_entered／event_node_entered 分别表示所测事件 ID 获选、其 Lua 开始和目标节点执行；临时准备章或另一个同脚本事件不能冒充成功。游戏退出后仍可读取历史观察，所有字段均不代表画面人工验收。
 
 原生视频是单独的可取消任务：从固定临时包沿预设选项和自动播放时长推进，抓取游戏最终合成帧以及 Wwise／自定义作品音轨，输出 H.264／AAC MP4。默认后台 Worker 使用独立桌面、临时 Host 和专用 profile，四类 SaveSystem 路径均隔离；结束后退出并移除该 Worker 的临时组件，不重写作者工程或常规存档。GPU 回读与编码写入均有界、按序复用缓冲；慢编码限制上游，不丢帧。战斗、商店和当前需要人工处理的面板会明确中止，不伪造完成。完整入口、输出和阶段含义见 [CLI 参数](cli_parameters.md)。
+
+Windows F5 联调沿用 `playtest-status` 下的试玩请求 ID。编辑器写入 `<id>.live.json`，Host 通过 `<id>.live-result.json` 回报。双方核对请求、访问序号、章节和步骤，编辑器用每次发送的 `nonce` 区分回执。只接受已经写完并等待输入的当前对白。切换步骤、关闭或超时会恢复临时显示。该通道不写包、不改存档。视频后台进程不接收联调命令。
 
 ## 7. Rust authoring API
 

@@ -192,7 +192,7 @@ namespace MortalModHost
             return true;
         }
 
-        public static bool Move(string raw, string from, string to, float duration)
+        public static bool Move(string raw, string from, string to, float duration, MotionPath path = default(MotionPath))
         {
             Actor actor;
             if (!TryGetOrCreate(raw, out actor))
@@ -216,7 +216,7 @@ namespace MortalModHost
             Vector3 lift = Vector3.up * height;
             actor.Slot = to;
             if (_host != null && duration > 0f)
-                actor.MotionRoutine = _host.StartCoroutine(MoveTo(actor, dest, lift, duration));
+                actor.MotionRoutine = _host.StartCoroutine(MoveTo(actor, dest, lift, duration, path));
             else
                 FinishMove(actor, dest, lift);
             return true;
@@ -329,7 +329,7 @@ namespace MortalModHost
         }
 
         /// <summary>按原版 MoveOffsetCoroutine 语义累加 anchoredPosition。</summary>
-        public static bool Offset(string raw, float x, float y, float duration)
+        public static bool Offset(string raw, float x, float y, float duration, MotionPath path = default(MotionPath))
         {
             Actor actor;
             if (!Actors.TryGetValue(raw ?? "", out actor) || actor == null
@@ -338,13 +338,13 @@ namespace MortalModHost
             StopRoutine(ref actor.MotionRoutine);
             Vector2 target = actor.HolderRect.anchoredPosition + new Vector2(x, y);
             if (_host != null && duration > 0f)
-                actor.MotionRoutine = _host.StartCoroutine(OffsetTo(actor, target, duration));
+                actor.MotionRoutine = _host.StartCoroutine(OffsetTo(actor, target, duration, path));
             else
                 actor.HolderRect.anchoredPosition = target;
             return true;
         }
 
-        internal static bool Layout(string raw, float x, float y, float scale, bool absolute, float duration)
+        internal static bool Layout(string raw, float x, float y, float scale, bool absolute, float duration, MotionPath path = default(MotionPath))
         {
             Actor actor;
             if (!Actors.TryGetValue(raw ?? "", out actor) || actor.HolderRect == null || !actor.Visible)
@@ -359,7 +359,7 @@ namespace MortalModHost
             if (scale != -1f) actor.LayoutScale = scale / 100f;
             ApplyFacing(actor, actor.Facing);
             Vector2 delta = target - actor.HolderRect.anchoredPosition;
-            return Offset(raw, delta.x, delta.y, duration);
+            return Offset(raw, delta.x, delta.y, duration, path);
         }
 
         internal static bool ResetLayout(string raw)
@@ -620,6 +620,18 @@ namespace MortalModHost
             return true;
         }
 
+        internal static bool LiveView(string raw, string portrait, out RectTransform holder, out Image image, out Sprite sprite)
+        {
+            holder = null;
+            image = null;
+            sprite = null;
+            if (!Actors.TryGetValue(raw, out Actor actor) || !actor.Visible) return false;
+            holder = actor.HolderRect;
+            image = actor.Image;
+            if (portrait.Length != 0) sprite = GetSprite(actor, portrait);
+            return holder != null && image != null;
+        }
+
         private static Sprite GetSprite(Actor actor, string portrait)
         {
             Sprite cached;
@@ -826,7 +838,7 @@ namespace MortalModHost
             actor.Visible = false;
         }
 
-        private static IEnumerator MoveTo(Actor actor, RectTransform dest, Vector3 lift, float seconds)
+        private static IEnumerator MoveTo(Actor actor, RectTransform dest, Vector3 lift, float seconds, MotionPath path)
         {
             if (actor.HolderRect == null || dest == null)
                 yield break;
@@ -836,7 +848,7 @@ namespace MortalModHost
             while (elapsed < seconds && actor.HolderRect != null)
             {
                 elapsed += Time.unscaledDeltaTime;
-                actor.HolderRect.position = Vector3.Lerp(start, end, Mathf.Clamp01(elapsed / seconds));
+                actor.HolderRect.position = path.World(actor.HolderRect, start, end, elapsed / seconds);
                 yield return null;
             }
             FinishMove(actor, dest, lift);
@@ -850,7 +862,7 @@ namespace MortalModHost
             actor.HolderRect.position = dest.position + lift;
         }
 
-        private static IEnumerator OffsetTo(Actor actor, Vector2 target, float seconds)
+        private static IEnumerator OffsetTo(Actor actor, Vector2 target, float seconds, MotionPath path)
         {
             if (actor.HolderRect == null)
                 yield break;
@@ -859,8 +871,7 @@ namespace MortalModHost
             while (elapsed < seconds && actor.HolderRect != null)
             {
                 elapsed += Time.unscaledDeltaTime;
-                actor.HolderRect.anchoredPosition = Vector2.Lerp(
-                    start, target, Mathf.Clamp01(elapsed / seconds));
+                actor.HolderRect.anchoredPosition = path.Local(start, target, elapsed / seconds);
                 yield return null;
             }
             if (actor.HolderRect != null)

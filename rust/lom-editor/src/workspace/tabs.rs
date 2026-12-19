@@ -763,9 +763,11 @@ impl eframe::App for Workspace {
             self.begin_close(Pending::Quit);
         }
         self.tabs[self.active].app.shell.apply_layout(ctx);
-        self.tabs[self.active].app.menu_toolbar(ctx);
-        self.strip(ctx);
-        self.tabs[self.active].app.section_toolbar(ctx);
+        if !self.tabs[self.active].app.clean_screening() {
+            self.tabs[self.active].app.menu_toolbar(ctx);
+            self.strip(ctx);
+            self.tabs[self.active].app.section_toolbar(ctx);
+        }
         let checkpoint_limit = self.tabs[self.active].app.auto_save_checkpoints;
         for index in 0..self.tabs.len() {
             if index != self.active {

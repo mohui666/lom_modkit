@@ -68,6 +68,10 @@ namespace MortalModHost
             CustomAudioPlayer.CurrentVoice = "";
             patch.Invoke(null, new object[] { writer, unvoiced });
             Require(unvoiced.Count == 2, "no custom voice leaves native tokens untouched");
+            Require(DialogueCues.Target == writer && DialogueCues.Tokens == unvoiced
+                && VideoRenderRuntime.Target == writer, "cues and recording reference the active writer");
+            DialogueWritingPatch.Clear();
+            Require(DialogueCues.Target == null && DialogueCues.Tokens == null, "cancel clears pending cues");
             CustomAudioPlayer.CurrentVoice = "user:line";
             patch.Invoke(null, new object[] { writer, unvoiced });
             Require(unvoiced.Count == 3 && unvoiced[1].type == TokenType.WaitForVoiceOver, "active custom voice guards exit");
@@ -127,6 +131,24 @@ namespace MortalModHost
             Require(!paused.MoveNext(), "unpaused completed voice releases immediately");
             Console.WriteLine("PASS " + _checks + " dialogue voice completion/input checks (offline stubs; live Writer requires game test)");
         }
+    }
+
+    internal static class DialogueCues
+    {
+        internal static Writer Target;
+        internal static List<TextTagToken> Tokens;
+        internal static void Attach(Writer writer, List<TextTagToken> tokens)
+        {
+            Target = writer;
+            Tokens = tokens;
+        }
+        internal static void Clear() { Target = null; Tokens = null; }
+    }
+
+    internal static class VideoRenderRuntime
+    {
+        internal static Writer Target;
+        internal static void LineStarted(Writer writer) { Target = writer; }
     }
 
     internal static class CustomAudioPlayer

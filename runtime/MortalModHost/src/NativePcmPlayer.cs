@@ -19,7 +19,7 @@ namespace MortalModHost
         private const uint WHDR_INQUEUE = 0x00000010;
         private const int WAVE_FORMAT_PCM = 1;
         private const int MMSYSERR_NOERROR = 0;
-        private const int FramesPerBuffer = 4096;
+        private float _previousGain;
 
         [StructLayout(LayoutKind.Sequential)]
         private class WaveFormatEx
@@ -64,9 +64,6 @@ namespace MortalModHost
         [DllImport("winmm.dll")]
         private static extern int waveOutReset(IntPtr handle);
 
-        [DllImport("winmm.dll")]
-        private static extern int waveOutSetVolume(IntPtr handle, uint volume);
-
         [DllImport("kernel32.dll")]
         private static extern IntPtr CreateEvent(IntPtr attr, bool manual, bool initial, string name);
 
@@ -84,6 +81,7 @@ namespace MortalModHost
         private volatile bool _playing;
         private volatile bool _loop;
         private volatile float _volume = 1f;
+        internal float Volume { get { return _volume; } }
         private byte[] _encoded;
         private string _ext;
         private VideoAudioMixer.Channel _video;
@@ -119,13 +117,6 @@ namespace MortalModHost
             if (linear01 > 1f) linear01 = 1f;
             _volume = linear01;
             if (_video != null) _video.Volume = linear01;
-            uint word = (uint)(linear01 * 0xFFFF);
-            uint packed = word | (word << 16);
-            lock (_gate)
-            {
-                if (_wave != IntPtr.Zero)
-                    waveOutSetVolume(_wave, packed);
-            }
         }
 
         public void Stop()
@@ -173,7 +164,7 @@ namespace MortalModHost
                     return;
                 int channels = source.Channels;
                 int rate = source.SampleRate;
-                int bytesPerBuf = FramesPerBuffer * channels * 2;
+                int bytesPerBuf = Math.Max(256, Math.Min(4096, rate / 32)) * channels * 2;
                 byte[] buf0 = new byte[bytesPerBuf];
                 byte[] buf1 = new byte[bytesPerBuf];
                 pin0 = GCHandle.Alloc(buf0, GCHandleType.Pinned);
@@ -204,7 +195,7 @@ namespace MortalModHost
                     int open = waveOutOpen(out _wave, WAVE_MAPPER, format, _event, IntPtr.Zero, CALLBACK_EVENT);
                     if (open != MMSYSERR_NOERROR || _wave == IntPtr.Zero)
                         throw new InvalidOperationException("waveOutOpen 失败：" + open);
-                    ApplyVolumeUnlocked();
+                    _previousGain = _volume;
                     uint hdrSize = (uint)Marshal.SizeOf(typeof(WaveHeader));
                     if (!Prime(source, buf0, hdr0, p0, hdrSize) && !TryLoopPrime(source, buf0, hdr0, p0, hdrSize))
                         return;
@@ -260,10 +251,30 @@ namespace MortalModHost
             }
         }
 
-        private void ApplyVolumeUnlocked()
+        // Apply gain per PCM stream. Device-level volume is shared on some
+        // drivers and cannot produce two opposing fades reliably.
+        internal static void Ramp(byte[] pcm, int count, int channels, float from, float to)
         {
-            uint word = (uint)(_volume * 0xFFFF);
-            waveOutSetVolume(_wave, word | (word << 16));
+            if (from == 1f && to == 1f) return;
+            int frames = count / (2 * channels);
+            for (int frame = 0, i = 0; frame < frames; frame++)
+            {
+                float gain = from + (to - from) * ((frame + 1f) / frames);
+                for (int ch = 0; ch < channels; ch++, i += 2)
+                {
+                    int sample = unchecked((short)(pcm[i] | pcm[i + 1] << 8));
+                    int scaled = (int)(sample * gain);
+                    pcm[i] = unchecked((byte)scaled);
+                    pcm[i + 1] = unchecked((byte)(scaled >> 8));
+                }
+            }
+        }
+
+        private void ApplyGain(byte[] pcm, int count, int channels)
+        {
+            float target = _volume;
+            Ramp(pcm, count, channels, _previousGain, target);
+            _previousGain = target;
         }
 
         private WaveHeader NewHeader(IntPtr data)
@@ -276,6 +287,7 @@ namespace MortalModHost
             int n = source.ReadPcm16(buf, 0, buf.Length);
             if (n <= 0)
                 return false;
+            ApplyGain(buf, n, source.Channels);
             hdr.dwBufferLength = (uint)n;
             hdr.dwFlags = 0;
             waveOutPrepareHeader(_wave, hdrPtr, hdrSize);
@@ -310,6 +322,7 @@ namespace MortalModHost
                     return false;
                 }
             }
+            ApplyGain(buf, n, source.Channels);
             hdr.dwBufferLength = (uint)n;
             hdr.dwFlags = 0;
             waveOutPrepareHeader(_wave, hdrPtr, hdrSize);

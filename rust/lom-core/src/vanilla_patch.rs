@@ -384,34 +384,41 @@ pub(crate) fn tokens(source: &str) -> Vec<Token> {
     tokens
 }
 
+pub(crate) fn say_literal(tokens: &[Token], i: usize) -> Option<(usize, usize, bool)> {
+    let token = tokens.get(i)?;
+    // say("text") and say(luamanager.GetStoryText("key")), the
+    // confirmed forms in the current vanilla scripts.
+    if token.value == "say"
+        && !token.string
+        && tokens.get(i + 1).is_some_and(|t| t.value == "(")
+        && (i == 0 || !matches!(tokens[i - 1].value.as_str(), "." | ":" | "function"))
+    {
+        return if tokens.get(i + 2).is_some_and(|t| t.string)
+            && tokens.get(i + 3).is_some_and(|t| t.value == ")")
+        {
+            Some((i + 2, i + 3, false))
+        } else if tokens.get(i + 2).is_some_and(|t| t.value == "luamanager")
+            && tokens.get(i + 3).is_some_and(|t| t.value == ".")
+            && tokens.get(i + 4).is_some_and(|t| t.value == "GetStoryText")
+            && tokens.get(i + 5).is_some_and(|t| t.value == "(")
+            && tokens.get(i + 6).is_some_and(|t| t.string)
+            && tokens.get(i + 7).is_some_and(|t| t.value == ")")
+            && tokens.get(i + 8).is_some_and(|t| t.value == ")")
+        {
+            Some((i + 6, i + 8, true))
+        } else {
+            None
+        };
+    }
+    None
+}
+
 pub fn text_sites(source: &str) -> Vec<TextSite> {
     let tokens = tokens(source);
     let mut sites = Vec::new();
     for i in 0..tokens.len() {
         let token = &tokens[i];
-        // say("text") and say(luamanager.GetStoryText("key")), the
-        // confirmed forms in the current vanilla scripts.
-        if token.value == "say"
-            && !token.string
-            && tokens.get(i + 1).is_some_and(|t| t.value == "(")
-            && (i == 0 || !matches!(tokens[i - 1].value.as_str(), "." | ":" | "function"))
-        {
-            let (literal, end, key) = if tokens.get(i + 2).is_some_and(|t| t.string)
-                && tokens.get(i + 3).is_some_and(|t| t.value == ")")
-            {
-                (i + 2, i + 3, false)
-            } else if tokens.get(i + 2).is_some_and(|t| t.value == "luamanager")
-                && tokens.get(i + 3).is_some_and(|t| t.value == ".")
-                && tokens.get(i + 4).is_some_and(|t| t.value == "GetStoryText")
-                && tokens.get(i + 5).is_some_and(|t| t.value == "(")
-                && tokens.get(i + 6).is_some_and(|t| t.string)
-                && tokens.get(i + 7).is_some_and(|t| t.value == ")")
-                && tokens.get(i + 8).is_some_and(|t| t.value == ")")
-            {
-                (i + 6, i + 8, true)
-            } else {
-                continue;
-            };
+        if let Some((literal, end, key)) = say_literal(&tokens, i) {
             let find = source[token.start..tokens[end].end].to_owned();
             let original = tokens[literal].value.clone();
             sites.push(TextSite {

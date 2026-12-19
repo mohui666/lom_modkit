@@ -104,6 +104,7 @@ fn shared_content_replace_and_delete_keep_recoverable_backup() {
 #[cfg(unix)]
 #[test]
 fn shared_content_cannot_follow_parent_symlink() {
+    use std::fs;
     let d = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
     fs::create_dir_all(d.path().join("assets/user")).unwrap();

@@ -33,7 +33,7 @@ impl Pace {
                 (Self::Standard, "timing.standard"),
                 (Self::Fast, "timing.fast"),
             ] {
-                ui.selectable_value(self, mode, crate::i18n::key(name));
+                crate::shell::studio::tool_tab(ui, self, mode, crate::i18n::key(name));
             }
         }
     }
@@ -64,12 +64,12 @@ impl Pace {
 
 // Only known markup is ignored. A literal comparison such as "x < y" or
 // author text inside quotes is never removed by a broad wildcard.
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"(?i)(?:</?(?:b|i|size|color|material|quad|sprite|font|alpha|u|s|mark|link|align|voffset|space|cspace|mspace|nobr)(?:[=\s][^<>]*)?>|\{/?(?:b|i|size|color|c|s|w|wi|wc|wp|p|sfx|speed|wait|clear|hide|show|n|slow|fast)(?:[=\s][^{}]*)?\})"
 ).expect("dialogue markup")
 });
-fn visible(body: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn visible(body: &str) -> std::borrow::Cow<'_, str> {
     TAG.replace_all(body, "")
 }
 

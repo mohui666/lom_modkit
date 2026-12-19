@@ -96,7 +96,7 @@ fn base(p: &Path) -> String {
         .trim()
         .to_lowercase()
 }
-fn who(p: &Project, n: &Value) -> String {
+pub(super) fn who(p: &Project, n: &Value) -> String {
     let id = speaker(n);
     if id.is_empty() {
         return tr("旁白");
