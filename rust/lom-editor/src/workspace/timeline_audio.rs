@@ -26,29 +26,24 @@ impl App {
                 .stories
                 .get(&self.current)
                 .unwrap_or(&Value::Null);
-            let id = story["nodes"][self.selected]["id"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned();
-            let line=self.trial_line.as_ref().unwrap_or(&story["nodes"][self.selected]);
-            if self.preview_audio.location().is_none() {
-                self.audio.stop();
-                let path = self.preview.preview_path(story, self.document_revision, &id).unwrap_or_default();
-                self.preview_audio
-                    .begin_line(&self.current, story, self.selected, line, &path);
-            } else if self.preview_audio.location() != Some(&(self.current.clone(), id)) {
-                self.preview_audio
-                    .enter(&self.current, line);
-            }
-            let successors = lom_core::analysis::successors(story, self.selected);
-            if successors.len() == 1 {
-                if let Some(next) = story["nodes"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|node| node["id"] == successors[0])
-                {
-                    self.preview_audio.prefetch(next);
+            let current = &story["nodes"][self.selected];
+            let id = current["id"].as_str().unwrap_or("");
+            let line = self.trial_line.as_ref().unwrap_or(current);
+            let location = self.preview_audio.location();
+            if !location.is_some_and(|(chapter, node)| chapter == &self.current && node == id) {
+                let routes = self.preview.sync_routes(story, self.document_revision);
+                if location.is_none() {
+                    self.audio.stop();
+                    self.preview_audio.begin_line(&self.current, story, line, &routes.node_path(id));
+                } else {
+                    self.preview_audio.enter(&self.current, line);
+                }
+                // Prefetch on entry, not on every frame of a long dialogue.
+                let successors = lom_core::analysis::successors(story, self.selected);
+                if let [next] = &successors[..] {
+                    if let Some(i) = routes.node_index(next) {
+                        self.preview_audio.prefetch(&story["nodes"][i]);
+                    }
                 }
             }
         }

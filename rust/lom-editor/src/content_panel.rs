@@ -669,8 +669,7 @@ impl ContentPanel {
                     let cache = format!("{asset}:{}", bytes.revision());
                     if self.preview.as_ref().is_none_or(|(k, _, _)| *k != cache) {
                         self.preview = bytes.read().ok().and_then(|bytes| if lom_core::gif_image::is_gif(&bytes) {
-                            lom_core::gif_image::decode(&bytes, Some(512)).ok().map(|decoded| {
-                                let gif = crate::gif_preview::Player::new(decoded);
+                            crate::gif_preview::Player::load(&bytes, 512).ok().map(|(gif, _)| {
                                 let texture = ui.ctx().load_texture(&cache, egui::ImageData::Color(gif.first()), egui::TextureOptions::LINEAR);
                                 (cache, texture, Some(gif))
                             })

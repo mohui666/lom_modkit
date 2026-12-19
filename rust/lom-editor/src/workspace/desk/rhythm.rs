@@ -43,32 +43,55 @@ fn delay(n: &Value) -> f64 {
 fn length(n: &Value) -> f64 {
     visible(field(n, "text")).graphemes(true).count() as f64 / speed(n) + delay(n)
 }
-fn anchors(n: &Value) -> Vec<(usize, Value)> {
-    let text = field(n, "text");
+#[derive(Debug, Clone, Copy)]
+struct Anchor {
+    visible: usize,
+    scalar: usize,
+    byte: usize,
+    len: usize,
+}
+impl Anchor {
+    // The text can't be modified on the rhythm page. Materialize only the
+    // selected word when recording or moving a point.
+    fn value(&self, n: &Value) -> Value {
+        let word = &field(n, "text")[self.byte..self.byte + self.len];
+        json!({"at":self.scalar, "word":word})
+    }
+}
+fn anchors(n: &Value) -> Vec<Anchor> {
     let mut count = 0;
     let mut out = vec![];
-    let mut tags = dialogue::TAG.find_iter(text).peekable();
-    for (byte, word) in text.grapheme_indices(true) {
+    let mut tags = dialogue::TAG.find_iter(field(n, "text")).peekable();
+    for (byte, word, scalar) in lom_core::cues::grapheme_positions(n) {
         while tags.peek().is_some_and(|m| m.end() <= byte) {
             tags.next();
         }
         if tags.peek().is_some_and(|m| m.start() <= byte) {
             continue;
         }
-        if let Some(at) = cues::anchor(n, byte..byte + word.len()) {
-            out.push((count, at));
+        if let Some(scalar) = scalar {
+            out.push(Anchor {
+                visible: count,
+                scalar,
+                byte,
+                len: word.len(),
+            });
         }
         count += 1;
     }
     out
 }
-fn aim(n: &Value, anchors: &[(usize, Value)], time: f64) -> Option<usize> {
+fn aim(n: &Value, anchors: &[Anchor], time: f64) -> Option<usize> {
+    if anchors.is_empty() {
+        return None;
+    }
     let next = (typing_time(n, time) * speed(n)).round() as usize;
-    anchors
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, a)| a.0.abs_diff(next))
-        .map(|(i, _)| i)
+    let i = anchors.partition_point(|a| a.visible < next);
+    if i > 0 && (i == anchors.len() || next - anchors[i - 1].visible <= anchors[i].visible - next) {
+        Some(i - 1)
+    } else {
+        Some(i)
+    }
 }
 fn align(n: &mut Value, seconds: f64) -> Result<()> {
     let active = seconds - delay(n);
@@ -81,7 +104,7 @@ fn align(n: &mut Value, seconds: f64) -> Result<()> {
 }
 pub(super) struct Rhythm {
     line: Value,
-    anchors: Vec<(usize, Value)>,
+    anchors: Vec<Anchor>,
     face: Value,
     sound: Value,
     voice: Option<f64>,
@@ -131,8 +154,9 @@ impl Rhythm {
     }
     fn tap(&mut self, kind: &str, seconds: f64) -> Result<()> {
         let idx = aim(&self.line, &self.anchors, self.elapsed).context(t("invalid"))?;
+        let anchor = self.anchors[idx].value(&self.line);
         ensure!(
-            cues::add(&mut self.line, &self.anchors[idx].1, kind),
+            cues::add(&mut self.line, &anchor, kind),
             "{}",
             t("cue_limit")
         );
@@ -443,8 +467,9 @@ impl Panel for Rhythm {
                 };
                 let current = self
                     .anchors
-                    .iter()
-                    .position(|(_, pos)| pos["at"] == c["at"])
+                    .binary_search_by_key(&c["at"].as_u64().unwrap_or_default(), |a| {
+                        a.scalar as u64
+                    })
                     .unwrap_or_default();
                 ui.push_id(at, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -466,7 +491,7 @@ impl Panel for Rhythm {
                                 .add_enabled(current > 0, egui::Button::new("←"))
                                 .clicked()
                             {
-                                change = Some((idx, self.anchors[current - 1].1.clone()));
+                                change = Some((idx, self.anchors[current - 1].value(&self.line)));
                             }
                             if ui
                                 .add_enabled(
@@ -475,11 +500,11 @@ impl Panel for Rhythm {
                                 )
                                 .clicked()
                             {
-                                change = Some((idx, self.anchors[current + 1].1.clone()));
+                                change = Some((idx, self.anchors[current + 1].value(&self.line)));
                             }
                             if ui.button(t("at_cursor")).clicked() {
                                 if let Some(j) = aim(&self.line, &self.anchors, self.elapsed) {
-                                    change = Some((idx, self.anchors[j].1.clone()));
+                                    change = Some((idx, self.anchors[j].value(&self.line)));
                                 }
                             }
                             if ui.button("×").on_hover_text(t("remove")).clicked() {
@@ -574,13 +599,60 @@ mod tests {
     }
 
     #[test]
+    fn batched_anchors_match_individual_selection_even_around_markup() {
+        for text in [
+            "",
+            " 山   雨，风。",
+            "雨<b>落</b> e\u{301}来 👩‍👩‍👧‍👦",
+            "x < y，天{speed=2}冷{w=1}。\n又下雨了。",
+            "【当前称呼】，请留步！【当前称呼】",
+            "{外{内}后}a <??>额<3",
+            "掉{半个标签",
+            "👉🏽 1️⃣ 🙂\r\n🇨🇳",
+            "E\u{20dd}x<color=#c61>甲</color>乙",
+        ] {
+            for address in [json!({}), Value::Null] {
+                let line = json!({"text":text,"address":address,"type":"say","text_speed":10});
+                let valid: Vec<_> = text
+                    .grapheme_indices(true)
+                    .filter(|(byte, _)| {
+                        !dialogue::TAG
+                            .find_iter(text)
+                            .any(|t| t.range().contains(byte))
+                    })
+                    .enumerate()
+                    .filter_map(|(i, (b, w))| cues::anchor(&line, b..b + w.len()).map(|a| (i, a)))
+                    .collect();
+                let compact = anchors(&line);
+                assert_eq!(
+                    compact
+                        .iter()
+                        .map(|a| (a.visible, a.value(&line)))
+                        .collect::<Vec<_>>(),
+                    valid,
+                    "{text}"
+                );
+                for index in 0..=text.chars().count() + 1 {
+                    let expected = valid
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, row)| row.0.abs_diff(index))
+                        .map(|(i, _)| i);
+                    assert_eq!(aim(&line, &compact, index as f64 / 10.), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rhythm_skips_markup_preserves_grapheme_boundaries_and_repeated_chinese() {
         let mut line = json!({"type":"say","text":"<b>来</b>e\u{301}来","text_speed":2});
         let a = anchors(&line);
         assert_eq!(a.len(), 3);
-        assert_eq!(a[1].1["word"], "e\u{301}");
+        assert_eq!(a[1].value(&line)["word"], "e\u{301}");
         assert_eq!(aim(&line, &a, 1.), Some(2));
-        assert!(cues::add(&mut line, &a[0].1, "pause"));
+        let first = a[0].value(&line);
+        assert!(cues::add(&mut line, &first, "pause"));
         assert_eq!(aim(&line, &a, 1.), Some(1));
         align(&mut line, 1.3).unwrap();
         assert_eq!(line["text_speed"], 3);

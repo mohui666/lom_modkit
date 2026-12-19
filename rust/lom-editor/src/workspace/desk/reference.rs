@@ -6,6 +6,7 @@ use lom_core::{
     story_reference::{self, Excerpt},
 };
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 fn norm(s: &str) -> String {
     simplified_label(s).to_lowercase()
@@ -19,17 +20,44 @@ fn named(category: &str, id: &str) -> String {
     }
 }
 struct Hit {
-    script: String,
+    script: Arc<str>,
     e: Excerpt,
-    who: String,
-    actors: String,
-    place: String,
-    time: String,
-    hay: String,
 }
+struct Field {
+    label: String,
+    folded: String,
+}
+impl Field {
+    fn new(label: String) -> Self {
+        Self {
+            folded: norm(&label),
+            label,
+        }
+    }
+}
+struct Site {
+    place: Field,
+    time: Field,
+}
+/// Keep the searchable data contiguous. Drawing the selected excerpt is the
+/// only reason to touch the (large) actors, commands and original lines.
+struct SearchRow {
+    who: usize,
+    actors: usize,
+    site: usize,
+    scene: usize,
+    score: usize,
+}
+#[derive(Default)]
 struct Index {
     rows: Vec<Hit>,
-    speakers: BTreeMap<String, Vec<usize>>,
+    search: Vec<SearchRow>,
+    text: Vec<(u128, Box<str>)>,
+    people: Vec<Field>,
+    casts: Vec<String>,
+    sites: Vec<Site>,
+    scenes: usize,
+    speakers: BTreeMap<String, Vec<(usize, u128)>>,
     chapters: usize,
 }
 impl Index {
@@ -52,60 +80,106 @@ impl Index {
                 }
             }
         }
+        let index = Self::build(data, &schedule);
+        ensure!(!index.rows.is_empty(), "{}", t("empty_index"));
+        Ok(index)
+    }
+    fn build(
+        data: BTreeMap<String, Vec<Excerpt>>,
+        schedule: &BTreeMap<String, (String, String)>,
+    ) -> Self {
+        let count = data.values().map(Vec::len).sum();
         let mut index = Self {
-            rows: vec![],
-            speakers: BTreeMap::new(),
+            rows: Vec::with_capacity(count),
+            search: Vec::with_capacity(count),
+            text: Vec::with_capacity(count),
             chapters: data.len(),
+            ..Default::default()
         };
+        let mut people = BTreeMap::new();
+        let mut casts = BTreeMap::new();
         for (script, rows) in data {
             let (site, when) = schedule
                 .get(&script.to_lowercase())
                 .cloned()
                 .unwrap_or_default();
+            let script: Arc<str> = script.into();
+            let prefix = norm(&script);
+            let mut sites = BTreeMap::new();
+            let mut branches = BTreeMap::new();
             for e in rows {
-                let who = named("characters", &e.speaker);
-                let actors = norm(
-                    &e.actors
+                let who = *people.entry(e.speaker.clone()).or_insert_with(|| {
+                    index
+                        .people
+                        .push(Field::new(named("characters", &e.speaker)));
+                    index.people.len() - 1
+                });
+                let actors = if let Some(&id) = casts.get(&e.actors) {
+                    id
+                } else {
+                    let cast = e
+                        .actors
                         .iter()
                         .map(|a| named("characters", a))
                         .collect::<Vec<_>>()
-                        .join(" "),
-                );
-                let place = format!("{}{}", named("views", &e.view), site);
-                let mut time = when.trim().to_owned();
-                for (name, k) in [
-                    ("night", "night"),
-                    ("evening", "evening"),
-                    ("morning", "morning"),
-                    ("_day", "day"),
-                ] {
-                    if e.view.to_lowercase().contains(name) {
-                        time.push(' ');
-                        time.push_str(&t(k));
+                        .join(" ");
+                    let id = index.casts.len();
+                    index.casts.push(norm(&cast));
+                    casts.insert(e.actors.clone(), id);
+                    id
+                };
+                let location = *sites.entry(e.view.clone()).or_insert_with(|| {
+                    let place = format!("{}{}", named("views", &e.view), site);
+                    let mut time = when.trim().to_owned();
+                    let view = e.view.to_lowercase();
+                    for (name, k) in [
+                        ("night", "night"),
+                        ("evening", "evening"),
+                        ("morning", "morning"),
+                        ("_day", "day"),
+                    ] {
+                        if view.contains(name) {
+                            time.push(' ');
+                            time.push_str(&t(k));
+                        }
                     }
-                }
-                let text = norm(&e.text);
-                let hay = format!("{} {} {text}", norm(&script), norm(&e.key));
+                    index.sites.push(Site {
+                        place: Field::new(place),
+                        time: Field::new(time),
+                    });
+                    index.sites.len() - 1
+                });
+                let scene = *branches.entry((location, e.branch)).or_insert_with(|| {
+                    index.scenes += 1;
+                    index.scenes - 1
+                });
+                let context = &index.sites[location];
+                let score = usize::from(!context.place.label.trim().is_empty())
+                    + usize::from(!context.time.label.trim().is_empty())
+                    + usize::from(!e.actions.is_empty());
                 if !e.speaker.is_empty() {
                     index
                         .speakers
                         .entry(e.speaker.clone())
                         .or_default()
-                        .push(index.rows.len());
+                        .push((index.rows.len(), pair_mask(&e.text)));
                 }
+                let hay = format!("{prefix} {} {}", norm(&e.key), norm(&e.text));
+                index.text.push((char_mask(&hay), hay.into_boxed_str()));
+                index.search.push(SearchRow {
+                    who,
+                    actors,
+                    site: location,
+                    scene,
+                    score,
+                });
                 index.rows.push(Hit {
                     script: script.clone(),
                     e,
-                    who,
-                    actors,
-                    place,
-                    time,
-                    hay,
                 });
             }
         }
-        ensure!(!index.rows.is_empty(), "{}", t("empty_index"));
-        Ok(index)
+        index
     }
     fn neighbor(&self, index: usize, dir: isize) -> &str {
         let row = &self.rows[index];
@@ -247,22 +321,56 @@ fn fragments(s: &str) -> BTreeSet<String> {
         .take(40)
         .collect()
 }
+// Match the normalized chapter, key and text exactly. The character mask
+// is only a negative filter and also covers one-character Chinese searches.
+// Keep it out of the hot loop for actor-only and scene-only filters.
+fn char_mask(s: &str) -> u128 {
+    s.chars().fold(0, |bits, c| {
+        let hash = (c as u32).wrapping_mul(0x9e37_79b9);
+        bits | (1u128 << (hash >> 26)) | (1u128 << (64 + ((hash >> 16) & 63)))
+    })
+}
+
+// Two bits per adjacent pair cheaply rule out impossible matches before
+// reading the original line. Collisions are always checked with contains.
+fn pair_mask(text: &str) -> u128 {
+    let mut chars = text.chars();
+    let Some(mut prev) = chars.next() else {
+        return 0;
+    };
+    let mut bits = 0;
+    for next in chars {
+        let pair = ((prev as u64) << 21) | next as u64;
+        let hash = pair.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        bits |= 1u128 << (hash >> 58);
+        bits |= 1u128 << (64 + ((hash >> 40) & 63));
+        prev = next;
+    }
+    bits
+}
 fn related(index: &Index, actor: &str, body: &str) -> Vec<usize> {
-    let phrases = fragments(body);
+    let phrases: Vec<_> = fragments(body)
+        .into_iter()
+        .map(|p| (pair_mask(&p), p))
+        .collect();
     let mut ranked = vec![];
-    for &i in index.speakers.get(actor).into_iter().flatten() {
+    for &(i, mask) in index.speakers.get(actor).into_iter().flatten() {
         let row = &index.rows[i];
         if row.e.text == body {
             continue;
         }
         let rank = phrases
             .iter()
-            .filter(|p| row.e.text.contains(p.as_str()))
+            .filter(|(bits, p)| mask & *bits == *bits && row.e.text.contains(p.as_str()))
             .count();
         ranked.push((std::cmp::Reverse(rank), i));
     }
+    if ranked.len() > 5 {
+        ranked.select_nth_unstable(5);
+        ranked.truncate(5);
+    }
     ranked.sort_unstable();
-    ranked.into_iter().take(5).map(|v| v.1).collect()
+    ranked.into_iter().map(|v| v.1).collect()
 }
 impl App {
     pub(in crate::workspace) fn reference_menu(&mut self, ui: &mut egui::Ui) {
@@ -326,52 +434,86 @@ impl Query {
         let [phrase, actor, place, time] =
             [&self.phrase, &self.actor, &self.where_, &self.time].map(|x| norm(x.trim()));
         let words: Vec<_> = phrase.split_whitespace().collect();
-        let mut ranked = Vec::new();
-        for (i, r) in index.rows.iter().enumerate() {
-            if self.mode == 1 && r.e.speaker.is_empty() {
-                continue;
-            }
-            if !actor.is_empty()
-                && !(if self.mode == 1 {
-                    norm(&r.who).contains(&actor)
-                } else {
-                    actor.split_whitespace().all(|s| r.actors.contains(s))
+        let mask = words.iter().fold(0, |bits, word| bits | char_mask(word));
+        const LIMIT: usize = 200;
+        if self.mode == 0
+            && words.is_empty()
+            && actor.is_empty()
+            && place.is_empty()
+            && time.is_empty()
+        {
+            return (index.rows.len(), (0..index.rows.len().min(LIMIT)).collect());
+        }
+        // Fold each distinct label once at index time. A voice query matches a
+        // whole speaker substring. Other modes allow several on-stage actors.
+        let people: Vec<_> = index
+            .people
+            .iter()
+            .map(|p| p.folded.contains(&actor))
+            .collect();
+        let casts: Vec<_> = if self.mode != 1 && !actor.is_empty() {
+            let actors: Vec<_> = actor.split_whitespace().collect();
+            index
+                .casts
+                .iter()
+                .map(|s| actors.iter().all(|w| s.contains(w)))
+                .collect()
+        } else {
+            vec![]
+        };
+        let sites: Vec<_> = if place.is_empty() && time.is_empty() {
+            vec![]
+        } else {
+            index
+                .sites
+                .iter()
+                .map(|s| {
+                    s.place.folded.contains(&place)
+                        && (time.is_empty()
+                            || s.time.folded.contains(&time)
+                            || s.place.folded.contains(&time))
                 })
+                .collect()
+        };
+        let mut results = Vec::with_capacity(LIMIT);
+        let mut count = 0;
+        let mut ranked: [Vec<usize>; 5] = Default::default();
+        for (i, r) in index.search.iter().enumerate() {
+            if !sites.is_empty() && !sites[r.site]
+                || self.mode == 1 && (!people[r.who] || index.rows[i].e.speaker.is_empty())
+                || !casts.is_empty() && !casts[r.actors]
+                || mask != 0
+                    && (index.text[i].0 & mask != mask
+                        || !words.iter().all(|w| index.text[i].1.contains(w)))
             {
                 continue;
             }
-            if !place.is_empty() && !norm(&r.place).contains(&place) {
-                continue;
-            }
-            if !time.is_empty() && !norm(&r.time).contains(&time) && !norm(&r.place).contains(&time)
-            {
-                continue;
-            }
-            if !words.iter().all(|p| r.hay.contains(p)) {
-                continue;
-            }
-            let score = if self.mode == 2 {
-                usize::from(!r.place.trim().is_empty())
-                    + usize::from(!r.time.trim().is_empty())
-                    + usize::from(!r.e.actions.is_empty())
-                    + usize::from(!actor.is_empty() && norm(&r.who).contains(&actor))
+            if self.mode == 2 {
+                let score = r.score + usize::from(!actor.is_empty() && people[r.who]);
+                ranked[score].push(i);
             } else {
-                0
-            };
-            ranked.push((std::cmp::Reverse(score), i));
+                count += 1;
+                if count <= LIMIT {
+                    results.push(i);
+                }
+            }
         }
         if self.mode == 2 {
-            ranked.sort_unstable();
-            let mut scenes = BTreeSet::new();
-            ranked.retain(|&(_, i)| {
-                let r = &index.rows[i];
-                scenes.insert((&r.script, &r.e.view, r.e.branch))
-            });
+            // Walking score buckets from high to low retains the first hit in
+            // script order on ties, including for scenes after the visible cap.
+            let mut seen = vec![false; index.scenes];
+            for i in ranked.into_iter().rev().flatten() {
+                let scene = index.search[i].scene;
+                if !seen[scene] {
+                    seen[scene] = true;
+                    count += 1;
+                    if count <= LIMIT {
+                        results.push(i);
+                    }
+                }
+            }
         }
-        (
-            ranked.len(),
-            ranked.into_iter().take(200).map(|v| v.1).collect(),
-        )
+        (count, results)
     }
 }
 /// Return original UTF-8 ranges even when case folding changes a character's byte length.
@@ -399,11 +541,11 @@ fn matches_in(line: &str, phrase: &str) -> Vec<std::ops::Range<usize>> {
     hits
 }
 
-fn show_line(ui: &mut egui::Ui, row: &Hit, phrase: &str) {
+fn show_line(ui: &mut egui::Ui, row: &Hit, who: &str, phrase: &str) {
     let line = &row.e.text;
     let hits = matches_in(line, phrase);
     if hits.is_empty() {
-        ui.strong(format!("{}  {line}", row.who));
+        ui.strong(format!("{}  {line}", who));
         return;
     }
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -413,7 +555,7 @@ fn show_line(ui: &mut egui::Ui, row: &Hit, phrase: &str) {
     marked.color = ui.visuals().selection.stroke.color;
     marked.underline = egui::Stroke::new(1.0_f32, marked.color);
     let mut job = egui::text::LayoutJob::default();
-    job.append(&format!("{}  ", row.who), 0., plain.clone());
+    job.append(&format!("{}  ", who), 0., plain.clone());
     let mut pos = 0;
     for hit in hits {
         if hit.start > pos {
@@ -515,35 +657,48 @@ impl Panel for Browse {
                 .id_salt("references")
                 .max_height(rows * pitch - cols[0].spacing().item_spacing.y)
                 .auto_shrink([false, true])
-                .show(&mut cols[0], |ui| {
-                    if self.results.1.is_empty() {
-                        ui.label(t("none"));
-                    }
-                    for (pos, &i) in self.results.1.iter().enumerate() {
-                        let r = &index.rows[i];
-                        ui.push_id(i, |ui| {
-                            let size = Vec2::new(ui.available_width(), height);
-                            let text =
-                                format!("{}  ·  {}  {}", r.script, r.who, short(&r.e.text, 28));
-                            if list_row(ui, size, self.active == pos, text)
-                                .on_hover_text(&r.e.text)
-                                .clicked()
-                            {
-                                self.active = pos;
-                            }
-                        });
-                    }
-                    if self.results.0 > 200 {
-                        ui.weak(t("first_200"));
-                    }
-                });
+                .show_rows(
+                    &mut cols[0],
+                    height,
+                    self.results.1.len().max(1) + usize::from(self.results.0 > 200),
+                    |ui, visible| {
+                        for pos in visible {
+                            let Some(&i) = self.results.1.get(pos) else {
+                                ui.weak(t(if self.results.1.is_empty() {
+                                    "none"
+                                } else {
+                                    "first_200"
+                                }));
+                                continue;
+                            };
+                            let r = &index.rows[i];
+                            ui.push_id(i, |ui| {
+                                let size = Vec2::new(ui.available_width(), height);
+                                let text = format!(
+                                    "{}  ·  {}  {}",
+                                    r.script,
+                                    index.people[index.search[i].who].label,
+                                    short(&r.e.text, 28)
+                                );
+                                if list_row(ui, size, self.active == pos, text)
+                                    .on_hover_text(&r.e.text)
+                                    .clicked()
+                                {
+                                    self.active = pos;
+                                }
+                            });
+                        }
+                    },
+                );
             if let Some(&i) = self.results.1.get(self.active) {
                 let r = &index.rows[i];
                 let ui = &mut cols[1];
                 ui.strong(format!("{}  ·  {}  ·  L{}", r.script, r.e.key, r.e.line));
-                ui.label(format!("{}   {}", r.place, r.time));
+                let entry = &index.search[i];
+                let site = &index.sites[entry.site];
+                ui.label(format!("{}   {}", site.place.label, site.time.label));
                 ui.weak(index.neighbor(i, -1));
-                show_line(ui, r, &self.query.phrase);
+                show_line(ui, r, &index.people[entry.who].label, &self.query.phrase);
                 ui.weak(index.neighbor(i, 1));
                 ui.separator();
                 if r.e.opposed {
@@ -567,7 +722,7 @@ impl Panel for Browse {
                     action = Action::Bookmark(Bookmark {
                         schema: 1,
                         game_dir: a.references.root.clone(),
-                        script: r.script.clone(),
+                        script: r.script.to_string(),
                         text_key: r.e.key.clone(),
                         text: r.e.text.clone(),
                         year: 0,
@@ -594,25 +749,91 @@ mod tests {
             "剑在鞘中。",
         ]
         .into_iter()
-        .map(|text| Hit {
-            script: "S1".into(),
-            e: Excerpt {
-                text: text.into(),
-                actions: vec!["PlaySound Sword_001".into(), "Rotate a".into()],
-                opposed: true,
-                ..Default::default()
-            },
-            who: "小甲".into(),
-            actors: "小甲 小乙".into(),
-            place: "广场".into(),
-            time: "白天".into(),
-            hay: format!("s1 {}", norm(text)),
+        .map(|text| Excerpt {
+            text: text.into(),
+            speaker: "小甲".into(),
+            actors: vec!["小甲".into(), "小乙".into()],
+            view: "广场".into(),
+            actions: vec!["PlaySound Sword_001".into(), "Rotate a".into()],
+            opposed: true,
+            ..Default::default()
         })
         .collect();
-        Index {
-            rows,
-            speakers: BTreeMap::new(),
-            chapters: 1,
+        Index::build(
+            BTreeMap::from([("S1".into(), rows)]),
+            &BTreeMap::from([("s1".into(), (String::new(), "白天".into()))]),
+        )
+    }
+    #[test]
+    fn scene_ranking_keeps_best_hit_per_branch_and_counts_beyond_the_page() {
+        let mut rows = Vec::new();
+        for branch in 0..211 {
+            for i in 0..3 {
+                rows.push(Excerpt {
+                    text: format!("台词{branch}，第{i}句。"),
+                    speaker: ["", "乙", "甲"][i].into(),
+                    actors: vec!["甲".into(), "乙".into()],
+                    view: "山门 夜".into(),
+                    actions: if i == 1 || (i == 2 && branch % 2 == 0) {
+                        vec!["Move".into()]
+                    } else {
+                        vec![]
+                    },
+                    branch,
+                    ..Default::default()
+                });
+            }
+        }
+        let index = Index::build(
+            BTreeMap::from([("a".into(), rows.clone()), ("b".into(), rows)]),
+            &BTreeMap::new(),
+        );
+        let mut q = Query {
+            actor: "甲".into(),
+            mode: 2,
+            where_: "山门".into(),
+            time: "夜".into(),
+            ..Default::default()
+        };
+        let (total, visible) = q.run(&index);
+        assert_eq!(total, 422);
+        assert_eq!(visible.len(), 200);
+        assert_eq!(&visible[..3], &[2, 8, 14]);
+        assert_eq!(&visible[105..108], &[632, 635, 641]);
+        q.actor = "甲 乙".into();
+        assert_eq!(q.run(&index), (422, (0..200).map(|n| n * 3 + 1).collect()));
+        q.mode = 1;
+        assert_eq!(q.run(&index).0, 0);
+        q.actor.clear();
+        assert_eq!(q.run(&index).0, 844);
+        for body in ["第1句", "台词3，第1句。", "乙", "劍出鞘 甲乙 第2句"] {
+            let parts = fragments(body);
+            let mut reference: Vec<_> = index
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.e.speaker == "乙" && r.e.text != body)
+                .map(|(i, r)| {
+                    (
+                        std::cmp::Reverse(
+                            parts
+                                .iter()
+                                .filter(|p| r.e.text.contains(p.as_str()))
+                                .count(),
+                        ),
+                        i,
+                    )
+                })
+                .collect();
+            reference.sort_unstable();
+            assert_eq!(
+                related(&index, "乙", body),
+                reference
+                    .into_iter()
+                    .take(5)
+                    .map(|p| p.1)
+                    .collect::<Vec<_>>()
+            );
         }
     }
     #[test]
@@ -655,4 +876,73 @@ mod tests {
             .collect();
         assert_eq!(words, ["劍出鞘", "收劍"]);
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "read-only release profile, set LOM_GAME_DIR to an installed game"]
+fn profile_reference_queries() {
+    let root = PathBuf::from(std::env::var_os("LOM_GAME_DIR").unwrap());
+    let start = Instant::now();
+    let index = Index::load(&root).unwrap();
+    println!(
+        "BENCH index build_ms={:.3} chapters={} lines={}",
+        start.elapsed().as_secs_f64() * 1e3,
+        index.chapters,
+        index.rows.len()
+    );
+    for (label, mode, phrase, actor, place, time) in [
+        ("all", 0, "", "", "", ""),
+        ("sword", 0, "剑出鞘", "", "", ""),
+        ("pull", 0, "拔剑", "", "", ""),
+        ("broad", 0, "我", "", "", ""),
+        ("mixed", 0, "劍 鞘", "", "", ""),
+        ("speaker", 1, "", "赵活", "", ""),
+        ("voice", 1, "等一下", "player", "", ""),
+        ("place", 0, "", "", "唐门", ""),
+        ("time", 0, "", "", "", "夜"),
+        ("actors", 0, "", "赵活 唐布衣", "", ""),
+        ("scene", 2, "", "", "", ""),
+        ("insert", 2, "", "player", "", ""),
+        ("specific", 2, "", "赵活", "唐门", "夜"),
+    ] {
+        let query = Query {
+            mode,
+            phrase: phrase.into(),
+            actor: actor.into(),
+            where_: place.into(),
+            time: time.into(),
+        };
+        let expected = query.run(&index);
+        let mut times = Vec::new();
+        for _ in 0..21 {
+            let start = Instant::now();
+            let result = std::hint::black_box(query.run(&index));
+            times.push(start.elapsed().as_secs_f64() * 1e3);
+            assert_eq!(result, expected);
+        }
+        times.sort_by(f64::total_cmp);
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        expected.hash(&mut h);
+        println!(
+            "BENCH query_{label} p50_ms={:.4} p95_ms={:.4} count={} checksum={:x}",
+            times[10],
+            times[19],
+            expected.0,
+            h.finish()
+        );
+    }
+    let mut times = Vec::new();
+    for i in 0..21 {
+        let body = format!("等一下，我突然想起来，好像还有一件事情要做。{i}");
+        let start = Instant::now();
+        std::hint::black_box(related(&index, "player", &body));
+        times.push(start.elapsed().as_secs_f64() * 1e3);
+    }
+    times.sort_by(f64::total_cmp);
+    println!(
+        "BENCH query_related p50_ms={:.4} p95_ms={:.4}",
+        times[10], times[19]
+    );
 }

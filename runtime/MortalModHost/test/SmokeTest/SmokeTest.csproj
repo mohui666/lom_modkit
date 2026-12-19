@@ -18,6 +18,7 @@
     <Compile Include="..\..\src\ModPackage.cs" />
     <Compile Include="..\..\src\LegendText.cs" />
     <Compile Include="..\..\src\LegacyExtensionsConfig.cs" />
+    <Compile Include="..\..\src\LegacyLuaSessions.cs" />
     <Compile Include="..\..\src\LegacyResourceConfig.cs" />
     <Compile Include="..\..\src\ModLoader.cs" />
     <Compile Include="..\..\src\NativeOriginalDelta.cs" />
@@ -51,6 +52,7 @@
     <Compile Include="..\..\src\DevelopmentEventText.cs" />
     <Compile Include="..\..\src\PlaytestStatusRuntime.cs" />
     <Compile Include="..\..\src\VideoRenderRequest.cs" />
+    <Compile Include="..\..\src\VideoRenderStatus.cs" />
     <Compile Include="..\..\src\VideoFrameWriter.cs" />
     <Compile Include="..\..\src\VideoWorkerRuntime.cs" />
     <Compile Include="..\..\src\ContentRef.cs" />

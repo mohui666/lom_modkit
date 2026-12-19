@@ -137,7 +137,7 @@ impl Plan {
                 None
             };
         }
-        let (paths, limited) = reading::tally(s, preview::dialogue::Pace::Standard);
+        let (paths, limited) = reading::paths(s);
         self.limited |= limited;
         let mut reached = BTreeSet::new();
         for route in paths {

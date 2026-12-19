@@ -1,7 +1,7 @@
 //! Conservative authoring analysis and deterministic offline story tests.
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 type Graph = BTreeMap<String, BTreeSet<String>>;
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
@@ -70,10 +70,12 @@ pub fn successors(story: &Value, index: usize) -> Vec<String> {
         return vec![];
     };
     let kind = text(node, "type");
-    let mut out = BTreeSet::new();
+    // Linear lines have at most one successor. Keep the same lexicographic
+    // order and de-duplication for choices without allocating a tree per step.
+    let mut out = Vec::new();
     let mut add = |v: &Value| {
         if let Some(target) = v.as_str().filter(|s| !s.is_empty()) {
-            out.insert(target.to_string());
+            out.push(target.to_string());
         }
     };
     add(&node["goto"]);
@@ -123,7 +125,11 @@ pub fn successors(story: &Value, index: usize) -> Vec<String> {
             add(&next["id"]);
         }
     }
-    out.into_iter().collect()
+    if out.len() > 1 {
+        out.sort_unstable();
+        out.dedup();
+    }
+    out
 }
 fn reachable<'a>(
     graph: &'a Graph,
@@ -173,6 +179,60 @@ fn reversed(graph: &Graph) -> Graph {
     }
     reverse
 }
+/// A path into a dead cycle is not itself a cycle. Compute the components
+/// once on the reachable subgraph without an exit. Both DFS passes use
+/// explicit stacks so even a very long, unfinished chapter is safe.
+fn no_exit_cycles<'a>(
+    graph: &'a Graph,
+    reverse: &'a Graph,
+    reached: &BTreeSet<&'a str>,
+    can_finish: &BTreeSet<&str>,
+) -> HashSet<&'a str> {
+    let mut unseen: HashSet<_> = reached.difference(can_finish).copied().collect();
+    let mut order = Vec::with_capacity(unseen.len());
+    let mut stack = Vec::new();
+    for &root in reached {
+        if unseen.is_empty() {
+            break;
+        }
+        if !unseen.contains(root) {
+            continue;
+        }
+        stack.push((root, false));
+        while let Some((id, returning)) = stack.pop() {
+            if returning {
+                order.push(id);
+            } else if unseen.remove(id) {
+                stack.push((id, true));
+                stack.extend(graph[id].iter().map(|next| (next.as_str(), false)));
+            }
+        }
+    }
+    let mut cycles = HashSet::new();
+    unseen.extend(order.iter().copied());
+    let mut group = Vec::new();
+    for root in order.into_iter().rev() {
+        if !unseen.remove(root) {
+            continue;
+        }
+        group.clear();
+        group.push(root);
+        let mut pos = 0;
+        while pos < group.len() {
+            for prev in &reverse[group[pos]] {
+                if unseen.remove(prev.as_str()) {
+                    group.push(prev.as_str());
+                }
+            }
+            pos += 1;
+        }
+        if group.len() > 1 || graph[root].contains(root) {
+            cycles.extend(group.iter().copied());
+        }
+    }
+    cycles
+}
+
 fn dominated_flag_reads<'a>(
     story: &'a Value,
     graph: &'a Graph,
@@ -274,6 +334,7 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
             .map(|(_, n)| text(n, "id"));
         let reverse = reversed(&graph);
         let can_finish = reachable(&reverse, finals, |_| false);
+        let cycles = no_exit_cycles(&graph, &reverse, &reached, &can_finish);
         for id in graph.keys().filter(|id| !reached.contains(id.as_str())) {
             issues.push(json!({"severity":"warning","code":"unreachable","story":sid,"node":id,"detail":"节点不可达"}));
         }
@@ -284,10 +345,7 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
                 }
             }
             if reached.contains(id.as_str()) && !can_finish.contains(id.as_str()) {
-                let cycle = targets.iter().any(|next| {
-                    reachable(&graph, [next.as_str()], |_| false).contains(id.as_str())
-                });
-                if cycle {
+                if cycles.contains(id.as_str()) {
                     issues.push(json!({"severity":"error","code":"no_exit_scc","story":sid,"node":id,"detail":"循环没有可达出口"}));
                 } else if targets.is_empty() {
                     issues.push(json!({"severity":"error","code":"dead_end","story":sid,"node":id,"detail":"节点缺少后继"}));
@@ -313,7 +371,8 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
                         "flag_check" => branch_subject(rule),
                         _ => continue,
                     };
-                    uses.entry((family.into(), name.into())).or_default()
+                    uses.entry((family.into(), name.into()))
+                        .or_default()
                         .push(json!({"story":sid,"node":nid,"access":"read"}));
                 }
             }
@@ -330,7 +389,8 @@ pub fn analyze_project(stories: &BTreeMap<String, Value>, manifest: &Value) -> V
                     for condition in n["conditions"].as_array().into_iter().flatten() {
                         let (family, subject) = branch_subject(condition);
                         if !subject.is_empty() {
-                            uses.entry((family.into(), subject.into())).or_default()
+                            uses.entry((family.into(), subject.into()))
+                                .or_default()
                                 .push(json!({"story":sid,"node":nid,"access":"read"}));
                         }
                     }
@@ -504,23 +564,38 @@ pub fn custom_flag_target<'a>(flags: &Value, node: &'a Value) -> Option<&'a str>
 }
 
 pub fn choice_conditions(node: &Value) -> impl Iterator<Item = &Value> {
-    node["options"].as_array().into_iter().flatten()
+    node["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .flat_map(|row| row["conditions"].as_array().into_iter().flatten())
 }
 
 /// Three-valued logic: preview has no live save. A decisive term can still
 /// resolve the whole group even when a different term needs the game.
 pub fn choice_unlocked(
-    row: &Value, stats: &Value, game_flags: &Value, flags: &Value, custom: &Value,
+    row: &Value,
+    stats: &Value,
+    game_flags: &Value,
+    flags: &Value,
+    custom: &Value,
 ) -> Option<bool> {
     if text(row, "text").starts_with('~') {
         return Some(false);
     }
-    let Some(rows) = row.get("conditions") else { return Some(true) };
+    let Some(rows) = row.get("conditions") else {
+        return Some(true);
+    };
     let any = row["match"] == "any";
     let mut result = Some(!any);
     for rule in rows.as_array()?.iter() {
-        let check = |v: &Value| Some(compare(v.as_f64()?, text(rule, "op"), rule["value"].as_f64()?));
+        let check = |v: &Value| {
+            Some(compare(
+                v.as_f64()?,
+                text(rule, "op"),
+                rule["value"].as_f64()?,
+            ))
+        };
         let value = match text(rule, "type") {
             "custom_flag_check" => check(&json!(custom_flag_value(custom, rule))),
             "stat_check" => check(&stats[text(rule, "key")]),
@@ -732,7 +807,9 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
         let mut ending = false;
         let execution = (|| -> Result<()> {
             for _ in 0..1000 {
-                let (chapter, story) = stories.get_key_value(&sid).context("起始或下一章节不存在")?;
+                let (chapter, story) = stories
+                    .get_key_value(&sid)
+                    .context("起始或下一章节不存在")?;
                 let ns = nodes(story);
                 let index = indexes
                     .entry(chapter.as_str())
@@ -827,7 +904,11 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                                 } else {
                                     compare(
                                         value.as_f64().context("分支变量不是数值")?,
-                                        row["op"].as_str().unwrap_or(if source == "game" { "==" } else { ">=" }),
+                                        row["op"].as_str().unwrap_or(if source == "game" {
+                                            "=="
+                                        } else {
+                                            ">="
+                                        }),
                                         row["value"].as_f64().context("条件 value 不是数值")?,
                                     )
                                 }
@@ -893,14 +974,12 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             Some(false) => bail!("{sid}/{nid} 第 {slot} 个选项尚未解锁，请检查初值或选择其他选项"),
                             None => bail!("UNSUPPORTED: {sid}/{nid} 第 {slot} 个选项缺少条件初值或需要游戏存档"),
                         }
-                        next = row["goto"]
-                            .as_str()
-                            .context("choice 缺少 goto")?
-                            .into();
+                        next = row["goto"].as_str().context("choice 缺少 goto")?.into();
                     }
                     "end" => {
                         if n["resume_original"] == true && story.get("vanilla_import").is_some() {
-                            if let Some(target) = crate::vanilla_import::resume_index(story, index) {
+                            if let Some(target) = crate::vanilla_import::resume_index(story, index)
+                            {
                                 nid = text(&ns[target], "id").into();
                                 continue;
                             }
@@ -1037,6 +1116,44 @@ mod tests {
         );
         assert_eq!(analyze_project(&stories, &json!({}))["stats"], summary);
     }
+    #[test]
+    fn no_exit_components_match_individual_path_probes() {
+        // Include self loops, multiple components, joins, branches to
+        // real exits, and targets that do not exist in the chapter.
+        let ids = ["a", "b", "c"];
+        for mask in 0..512 {
+            let mut graph = Graph::new();
+            for (i, id) in ids.iter().enumerate() {
+                let mut to = BTreeSet::new();
+                for (j, next) in ids.iter().enumerate() {
+                    if mask & (1 << (i * 3 + j)) != 0 {
+                        to.insert(next.to_string());
+                    }
+                }
+                to.insert("missing".into());
+                graph.insert(id.to_string(), to);
+            }
+            let reverse = reversed(&graph);
+            let reached = reachable(&graph, ["a"], |_| false);
+            for exits in 0..8 {
+                let can_finish = reachable(
+                    &reverse,
+                    (0..3).filter(|i| exits & (1 << i) != 0).map(|i| ids[i]),
+                    |_| false,
+                );
+                let actual = no_exit_cycles(&graph, &reverse, &reached, &can_finish);
+                for id in ids {
+                    let expected = reached.contains(id)
+                        && !can_finish.contains(id)
+                        && graph[id].iter().any(|target| {
+                            reachable(&graph, [target.as_str()], |_| false).contains(id)
+                        });
+                    assert_eq!(actual.contains(id), expected, "{mask} {exits} {id}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn shared_flag_traversal_preserves_each_reads_proof() {
         let story = json!({"start":"first","nodes":[

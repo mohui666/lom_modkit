@@ -19,7 +19,7 @@ fn digest(input: &impl Serialize) -> Result<String> {
 }
 fn file_hash(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(path)?, &mut hash)?;
+    std::io::copy(&mut files::open(path)?, &mut hash)?;
     Ok(format!("{:x}", hash.finalize()))
 }
 fn read_limited(path: &Path) -> Result<Vec<u8>> {
@@ -30,7 +30,7 @@ fn read_limited(path: &Path) -> Result<Vec<u8>> {
     );
     use std::io::Read;
     let mut bytes = Vec::with_capacity(info.len() as usize);
-    fs::File::open(path)?
+    files::open(path)?
         .take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= MAX_BYTES, "索引文件过大");
@@ -143,6 +143,9 @@ pub(crate) struct Visit {
     pub frame: u32,
     #[serde(default)]
     pub occurrence: u32,
+    /// Actual zero-based menu slot. Absent in older recordings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_option: Option<u16>,
 }
 impl Visit {
     pub fn location(&self) -> String {
@@ -153,6 +156,7 @@ impl Visit {
             && self.node == other.node
             && self.kind == other.kind
             && self.occurrence == other.occurrence
+            && self.selected_option == other.selected_option
     }
 }
 fn number(visits: &mut [Visit], verify: bool) -> Result<()> {
@@ -166,6 +170,11 @@ fn number(visits: &mut [Visit], verify: bool) -> Result<()> {
         ensure!(
             v.frame >= last && !v.story.is_empty() && !v.node.is_empty(),
             "视频索引位置无效"
+        );
+        ensure!(
+            v.selected_option
+                .is_none_or(|i| v.kind == "choice" && i <= 1000),
+            "视频索引选项无效"
         );
         last = v.frame;
         let n = count.entry((&v.story, &v.node)).or_insert(0);
@@ -211,6 +220,47 @@ impl Index {
     pub fn belongs_to(&self, p: &Project) -> bool {
         identity(p).is_ok_and(|s| s == self.snapshot.identity)
     }
+    fn completion_message(&self) -> String {
+        let mut message = crate::i18n::key("video.progress.complete");
+        if self.settings.choices.is_empty() {
+            return message;
+        }
+        let mut changes = 0usize;
+        for step in &self.visits {
+            let Some(actual) = step.selected_option else {
+                continue;
+            };
+            let location = step.location();
+            let Some(&preset) = self.settings.choices.get(&location) else {
+                continue;
+            };
+            if usize::from(actual) == preset {
+                continue;
+            }
+            changes += 1;
+            if changes <= 4 {
+                message.push('\n');
+                message.push_str(&crate::i18n::message(
+                    "video.choice.fallback",
+                    &[
+                        ("location", location),
+                        ("occurrence", step.occurrence.to_string()),
+                        ("preset", preset.saturating_add(1).to_string()),
+                        ("actual", (u32::from(actual) + 1).to_string()),
+                    ],
+                ));
+            }
+        }
+        if changes > 4 {
+            message.push('\n');
+            message.push_str(&crate::i18n::message(
+                "video.choice.extra",
+                &[("count", (changes - 4).to_string())],
+            ));
+        }
+        message
+    }
+
     fn validate(&mut self) -> Result<()> {
         ensure!(
             self.format == 1
@@ -675,15 +725,13 @@ impl Plan {
         let mut tmp = tempfile::NamedTempFile::new_in(output.parent().context("找不到输出目录")?)?;
         std::io::Write::write_all(&mut tmp, &json)?;
         tmp.as_file_mut().sync_all()?;
+        #[cfg(windows)]
+        if overwrite {
+            files::check_replacement(output)?;
+        }
         publish(source, output, overwrite)?;
-        let persisted = if overwrite {
-            tmp.persist(&side)
-        } else {
-            tmp.persist_noclobber(&side)
-        };
-        persisted
-            .map_err(|e| e.error)
-            .context("视频已写出，但无法保存索引")?;
+        files::persist(tmp, &side, overwrite)
+            .with_context(|| format!("视频已写出，但无法保存索引：{}", side.display()))?;
         Ok(json!({"ok":true,"output":output,"timeline":side,
             "previous":index.previous,"frames":index.frames,"seconds":index.frames as f64/index.settings.fps as f64,
             "visits":index.visits.len(),"recorded_frames":index.frames-index.reused_prefix-index.reused_suffix,
@@ -691,7 +739,7 @@ impl Plan {
             "reason":index.reason,"revision":index.snapshot.revision,"script":index.script,"node":index.node,
             "renderer":"native-game","fps":index.settings.fps,"width":index.settings.width,"height":index.settings.height,
             "background":index.settings.background,"visual_review_performed":false,
-            "message":crate::i18n::key("video.progress.complete")}))
+            "message":index.completion_message()}))
     }
 }
 

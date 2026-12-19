@@ -34,7 +34,8 @@ namespace MortalModHost
         private static LiveFrame _live;
         private static Writer _line;
         private static SayDialog _dialog;
-        private static float _nextLive;
+        private static float _nextLive, _busyUntil;
+        private static string _livePath;
         private static string _lastNonce;
 
         internal static void BindLine(Writer line, SayDialog dialog)
@@ -43,6 +44,7 @@ namespace MortalModHost
             ClearLive();
             _line = line;
             _dialog = dialog;
+            _nextLive = 0f;
         }
 
         private static void RestoreLive()
@@ -73,6 +75,7 @@ namespace MortalModHost
             RestoreLive();
             _line = null;
             _dialog = null;
+            _busyUntil = 0f;
         }
 
         private static void TickLive(float now)
@@ -84,8 +87,10 @@ namespace MortalModHost
                     || !_live.Manager.IsStoryPause || !RuntimeTrace.Active || _dialog == null || !_dialog.isActiveAndEnabled))
                     RestoreLive();
                 if (_request == null || _sequence == 0 || now < _nextLive || VideoRenderRuntime.Busy) return;
-                _nextLive = now + .08f;
-                string path = Path.ChangeExtension(_route, ".live.json");
+                // Only poll at interactive rates during a burst of live edits.
+                // Slow down on a held line and keep the old rate outside live mode.
+                _nextLive = now + (_live == null ? .08f : now < _busyUntil ? .012f : .04f);
+                string path = _livePath;
                 if (!File.Exists(path)) return;
                 // Claim first so a concurrent editor change cannot be deleted by this read.
                 string reading = path + "." + Session;
@@ -105,6 +110,11 @@ namespace MortalModHost
                 try
                 {
                     result = ApplyLive(command, now);
+                    if (result == "applied")
+                    {
+                        _busyUntil = now + .5f;
+                        _nextLive = now + .012f;
+                    }
                 }
                 catch (Exception)
                 {

@@ -128,27 +128,31 @@ fn cues(node: &Value) -> Vec<Cue> {
     }
 }
 
-fn restored(story: &Value, index: usize, path: &[String]) -> Vec<Cue> {
+fn restored(story: &Value, path: &[Option<usize>]) -> Vec<Cue> {
     let Some(nodes) = story["nodes"].as_array() else {
         return vec![];
     };
-    let Some(id) = nodes.get(index).and_then(|node| node["id"].as_str()) else {
+    // The last step is entered normally, including its voice and sound cues.
+    let Some((_, prefix)) = path.split_last() else {
         return vec![];
     };
     let mut tracks = BTreeMap::new();
-    for id in path.iter().map(String::as_str).take_while(|next| *next != id) {
-        if let Some(node) = nodes.iter().find(|node| node["id"] == id) {
-            for Scheduled { cue, .. } in scheduled(node) {
-                match cue {
-                    Cue::Play(key) | Cue::Blend(key, _) if matches!(key.channel, Channel::Music | Channel::Env) => {
-                        tracks.insert(key.channel, key);
-                    }
-                    Cue::StopAll => tracks.clear(),
-                    Cue::Fade(channel, _) => {
-                        tracks.remove(&channel);
-                    }
-                    _ => (),
+    for node in prefix.iter().flatten().filter_map(|&i| nodes.get(i)) {
+        if !matches!(node["type"].as_str(), Some("music" | "sound" | "parallel")) {
+            continue;
+        }
+        for Scheduled { cue, .. } in scheduled(node) {
+            match cue {
+                Cue::Play(key) | Cue::Blend(key, _)
+                    if matches!(key.channel, Channel::Music | Channel::Env) =>
+                {
+                    tracks.insert(key.channel, key);
                 }
+                Cue::StopAll => tracks.clear(),
+                Cue::Fade(channel, _) => {
+                    tracks.remove(&channel);
+                }
+                _ => (),
             }
         }
     }
@@ -248,22 +252,15 @@ impl Timeline {
     pub fn location(&self) -> Option<&(String, String)> {
         self.location.as_ref()
     }
-    pub fn begin(&mut self, chapter: &str, story: &Value, index: usize) {
-        let line = &story["nodes"][index];
-        let path =
-            crate::preview::route(story, line["id"].as_str().unwrap_or("")).unwrap_or_default();
-        self.begin_line(chapter, story, index, line, &path);
-    }
     pub(crate) fn begin_line(
         &mut self,
         chapter: &str,
         story: &Value,
-        index: usize,
         line: &Value,
-        path: &[String],
+        path: &[Option<usize>],
     ) {
         self.stop();
-        self.apply(restored(story, index, path));
+        self.apply(restored(story, path));
         self.enter(chapter, line);
     }
 
@@ -579,6 +576,36 @@ impl Timeline {
         }
         self.voices
             .retain(|voice| voice.gain > 0.0 || voice.rise.is_some());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn audio_restoration_follows_selected_visual_path_and_skips_transient_sounds() {
+    use serde_json::json;
+    let story = json!({"id":"main","start":"fork","nodes":[
+        {"id":"fork","type":"choice","options":[{"goto":"a"},{"goto":"b"}]},
+        {"id":"a","type":"music","name":"rain","goto":"join"},
+        {"id":"b","type":"parallel","actions":[
+            {"type":"music","name":"sun","crossfade":1},
+            {"type":"sound","kind":"env","name":"birds"},
+            {"type":"sound","name":"door"}],"goto":"join"},
+        {"id":"join","type":"say","voice":"hello","text":"test","goto":"end"},
+        {"id":"end","type":"music","name":"ending","goto":"stop"},
+        {"id":"stop","type":"end"},
+        {"id":"unreachable","type":"say","text":"orphan"}
+    ]});
+    let mut preview = crate::preview::Preview::new(Path::new("."));
+    for (dest, expected) in [("b", vec!["sun", "birds"]), ("a", vec!["rain"])] {
+        preview.choose_route(&story, 1, "fork", Some(dest));
+        let routes = preview.sync_routes(&story, 1);
+        let path = routes.node_path("end");
+        let tracks: Vec<_> = restored(&story, &path)
+            .into_iter()
+            .map(|cue| match cue { Cue::Play(key) => key.name, _ => panic!("unexpected cue") })
+            .collect();
+        assert_eq!(tracks, expected);
+        assert!(restored(&story, &routes.node_path("unreachable")).is_empty());
     }
 }
 
@@ -917,7 +944,9 @@ mod tests {
             {"id":"fade","type":"sound","op":"fadeout","goto":"say"},
             {"id":"say","type":"say","text":"middle"}]});
         let mut timeline = Timeline::default();
-        timeline.begin("main", &story, 5);
+        let mut preview = crate::preview::Preview::new(Path::new("."));
+        let path = preview.sync_routes(&story, 1).node_path("say");
+        timeline.begin_line("main", &story, &story["nodes"][5], &path);
         assert_eq!(timeline.pending.len(), 1);
         assert_eq!(timeline.pending[0].key.name, "user:music");
         assert_eq!(crate::preview::playback_duration(&story["nodes"][4]), 1.0);

@@ -169,6 +169,15 @@ fn readable_summary(message: &str) -> String {
         return crate::i18n::key("common.error.no_scenario");
     }
     let lower = message.to_lowercase();
+    if operations::os_error(&lower, 32) || operations::os_error(&lower, 33) {
+        if let Some((path, _)) = message
+            .strip_prefix("无法替换视频输出文件：")
+            .or_else(|| message.strip_prefix("无法写入视频："))
+            .and_then(|s| s.split_once(": "))
+        {
+            return crate::i18n::message("video.output_busy", &[("path", path.to_owned())]);
+        }
+    }
     if message.contains("原版音频试听组件缺失") {
         return crate::i18n::key("editor.error.audio_components_missing");
     }
@@ -500,6 +509,17 @@ pub fn show_with_actions(ui: &mut eframe::egui::Ui, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn locked_video_output_keeps_its_actual_name_and_suggests_saving_as() {
+        for ext in ["mp4", "lomvideo.json"] {
+            let path = format!(r"D:\我的作品\演出 1.{ext}");
+            let error =
+                format!("无法替换视频输出文件：{path}: 另一个程序正在使用此文件。 (os error 32)");
+            let hint = super::text(&error);
+            assert!(hint.contains(&path) && hint.contains("另存"));
+            assert!(!hint.contains("os error"));
+        }
+    }
     #[test]
     fn common_operation_errors_keep_the_action_specific_and_unknown_errors_stay_honest() {
         for (raw, expected) in [

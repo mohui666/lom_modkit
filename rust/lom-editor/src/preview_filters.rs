@@ -81,23 +81,63 @@ impl Settings {
         if *self == Self::default() {
             return;
         }
-        let [width, height] = image.size;
-        let mut linear = image::Rgba32FImage::new(width as u32, height as u32);
-        for (target, source) in linear.pixels_mut().zip(&image.pixels) {
-            let [r, g, b, a] = egui::Rgba::from(*source).to_array();
+        // An opaque 8-bit channel has only 256 linear-light input values.
+        // Preserve egui's separate path for translucent and additive pixels.
+        static OPAQUE: std::sync::LazyLock<[f32; 256]> = std::sync::LazyLock::new(|| {
+            std::array::from_fn(|i| egui::Rgba::from(Color32::from_gray(i as u8)).r())
+        });
+        let linear = &*OPAQUE;
+        let to_linear = |source: Color32| {
+            let [r, g, b, a] = if source.a() == 255 {
+                [
+                    linear[source.r() as usize],
+                    linear[source.g() as usize],
+                    linear[source.b() as usize],
+                    1.0,
+                ]
+            } else {
+                egui::Rgba::from(source).to_array()
+            };
             let [r, g, b] = [r * self.color[0], g * self.color[1], b * self.color[2]];
             let luminance = r * 0.2126 + g * 0.7152 + b * 0.0722;
             let gray = |channel| channel + (luminance - channel) * self.desaturation;
-            *target = image::Rgba([gray(r), gray(g), gray(b), a]);
-        }
-        let linear = if self.blur > 0.0 {
-            image::imageops::blur(&linear, self.blur)
-        } else {
-            linear
+            [gray(r), gray(g), gray(b), a]
         };
-        for (target, source) in image.pixels.iter_mut().zip(linear.pixels()) {
-            let [r, g, b, a] = source.0;
-            *target = egui::Rgba::from_rgba_premultiplied(r, g, b, a).into();
+        let to_pixel =
+            |[r, g, b, a]: [f32; 4]| Color32::from(egui::Rgba::from_rgba_premultiplied(r, g, b, a));
+        if self.blur > 0.0 {
+            let [width, height] = image.size;
+            let mut input = image::Rgba32FImage::new(width as u32, height as u32);
+            for (target, source) in input.pixels_mut().zip(&image.pixels) {
+                *target = image::Rgba(to_linear(*source));
+            }
+            let result = image::imageops::blur(&input, self.blur);
+            for (target, source) in image.pixels.iter_mut().zip(result.pixels()) {
+                *target = to_pixel(source.0);
+            }
+        } else if self.desaturation == 0.0 && image.pixels.len() > 256 {
+            // With no blur or gray mix each RGB channel is independent.
+            let tint: [Color32; 256] =
+                std::array::from_fn(|i| to_pixel(to_linear(Color32::from_gray(i as u8))));
+            for pixel in &mut image.pixels {
+                *pixel = if pixel.a() == 255 {
+                    Color32::from_rgb(
+                        tint[pixel.r() as usize].r(),
+                        tint[pixel.g() as usize].g(),
+                        tint[pixel.b() as usize].b(),
+                    )
+                } else if *pixel == Color32::TRANSPARENT {
+                    Color32::TRANSPARENT
+                } else {
+                    to_pixel(to_linear(*pixel))
+                };
+            }
+        } else {
+            for pixel in &mut image.pixels {
+                if *pixel != Color32::TRANSPARENT {
+                    *pixel = to_pixel(to_linear(*pixel));
+                }
+            }
         }
     }
     pub fn paint_vignette(&self, painter: &egui::Painter, rect: Rect) {
@@ -241,13 +281,23 @@ impl FilterImage {
     }
 }
 
+#[inline]
 fn mix(from: Color32, to: Color32, weight: u16) -> Color32 {
-    let from = from.to_array();
-    let to = to.to_array();
-    let channel = |i| ((from[i] as u16 * (256 - weight) + to[i] as u16 * weight + 128) >> 8) as u8;
-    Color32::from_rgba_premultiplied(channel(0), channel(1), channel(2), channel(3))
+    // Pair R with B and G with A. Each lane is at most 255 * 256 + 128,
+    // so the rounded interpolation cannot carry into the next lane.
+    let w = u32::from(weight);
+    let x = u32::from_le_bytes(from.to_array());
+    let y = u32::from_le_bytes(to.to_array());
+    const MASK: u32 = 0x00ff00ff;
+    let pair = |x: u32, y: u32| ((x & MASK) * (256 - w) + (y & MASK) * w + 0x00800080) & 0xff00ff00;
+    let [r, g, b, a] = ((pair(x, y) >> 8) | pair(x >> 8, y >> 8)).to_le_bytes();
+    Color32::from_rgba_premultiplied(r, g, b, a)
 }
 fn blend(output: &mut ColorImage, from: &ColorImage, to: &ColorImage, weight: u16) {
+    if weight == 256 {
+        output.pixels.copy_from_slice(&to.pixels);
+        return;
+    }
     for ((target, from), to) in output.pixels.iter_mut().zip(&from.pixels).zip(&to.pixels) {
         *target = mix(*from, *to, weight);
     }
@@ -271,6 +321,65 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn packed_fade_matches_independent_channels_at_all_weights() {
+        for weight in 0..=256u16 {
+            for i in 0..=255u8 {
+                let a = [i, 255 - i, 0, 255];
+                let b = [i.wrapping_mul(131), i.wrapping_add(83), 255, i];
+                let make = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_premultiplied(r, g, b, a);
+                let expected: [u8; 4] = std::array::from_fn(|k| {
+                    ((a[k] as u16 * (256 - weight) + b[k] as u16 * weight + 128) >> 8) as u8
+                });
+                assert_eq!(mix(make(a), make(b), weight).to_array(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn tint_and_gray_fast_paths_preserve_the_original_linear_calculation() {
+        let mut pixels = Vec::new();
+        for a in [0, 1, 25, 128, 254, 255] {
+            for i in 0..=255u8 {
+                pixels.push(Color32::from_rgba_premultiplied(
+                    i,
+                    i.wrapping_mul(131),
+                    255 - i,
+                    a,
+                ));
+            }
+        }
+        pixels[0] = Color32::TRANSPARENT;
+        for preset in ["stage-memory", "stage-fire", "stage-gray-100"] {
+            for gray in [0.0, 0.3, 1.0] {
+                let mut settings = Settings::from_state(&json!({"camera_filters":{preset:true}}));
+                settings.desaturation = gray;
+                let mut result = ColorImage::new([256, 6], pixels.clone());
+                settings.apply(&mut result);
+                if settings == Settings::default() {
+                    assert_eq!(result.pixels, pixels, "an inactive filter is a no-op");
+                    continue;
+                }
+                for (pixel, actual) in pixels.iter().zip(&result.pixels) {
+                    let [r, g, b, a] = egui::Rgba::from(*pixel).to_array();
+                    let [r, g, b] = [
+                        r * settings.color[0],
+                        g * settings.color[1],
+                        b * settings.color[2],
+                    ];
+                    let l = r * 0.2126 + g * 0.7152 + b * 0.0722;
+                    let gmix = |c| c + (l - c) * gray;
+                    let expected = Color32::from(egui::Rgba::from_rgba_premultiplied(
+                        gmix(r),
+                        gmix(g),
+                        gmix(b),
+                        a,
+                    ));
+                    assert_eq!(*actual, expected, "{preset} {gray} {pixel:?}");
+                }
+            }
+        }
+    }
     #[test]
     fn cached_endpoints_match_static_pixels_for_all_presets_and_combined_gray() {
         let original = ColorImage::new(

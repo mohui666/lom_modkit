@@ -1,7 +1,7 @@
 //! Work-wide dialogue list and bounded route enumeration. Branches are
 //! structural alternatives, never claims that a particular save can reach them.
 use super::*;
-use preview::dialogue::{visible, Pace};
+use preview::dialogue::{Durations, Pace};
 pub(super) struct Cast {
     all: Vec<(String, usize, String)>,
     names: BTreeMap<String, String>,
@@ -135,14 +135,31 @@ pub(super) struct Tally {
     pub(super) path: Vec<usize>,
     words: usize,
     lines: usize,
-    seconds: f64,
+    seconds: Durations,
     via: Vec<String>,
     end: String,
     pub(super) stop: bool,
 }
-pub(super) fn tally(s: &Value, pace: Pace) -> (Vec<Tally>, bool) {
+pub(super) fn tally(s: &Value) -> (Vec<Tally>, bool) {
+    let (mut rows, limited) = paths(s);
     let ns = nodes(s);
-    let ids: BTreeMap<_, _> = ns
+    let mut measured = vec![None; ns.len()];
+    for row in &mut rows {
+        for &i in &row.path {
+            let (words, times) = *measured[i].get_or_insert_with(|| Durations::measure(&ns[i]));
+            row.lines += usize::from(ns[i]["type"] == "say");
+            row.words += words;
+            row.seconds.add(times);
+        }
+    }
+    (rows, limited)
+}
+
+/// Retests only need the structural alternatives. Keep visited flags local
+/// to the active path so one fork cannot hide a loop or silence a sibling.
+pub(super) fn paths(s: &Value) -> (Vec<Tally>, bool) {
+    let ns = nodes(s);
+    let ids: std::collections::HashMap<_, _> = ns
         .iter()
         .enumerate()
         .map(|(i, n)| (field(n, "id"), i))
@@ -153,30 +170,24 @@ pub(super) fn tally(s: &Value, pace: Pace) -> (Vec<Tally>, bool) {
     let mut rows = vec![];
     let mut limited = false;
     let mut remaining = 120_000;
-    let mut open = vec![(first, BTreeSet::<usize>::new(), Tally::default())];
-    while let Some((mut at, mut seen, mut row)) = open.pop() {
+    let mut seen = vec![false; ns.len()];
+    let mut open = vec![(first, Tally::default())];
+    while let Some((mut at, mut row)) = open.pop() {
         if rows.len() >= 128 || remaining == 0 {
             limited = true;
             break;
         }
+        for &i in &row.path {
+            seen[i] = true;
+        }
         loop {
-            let n = &ns[at];
-            row.end = field(n, "id").to_owned();
-            if remaining == 0 || !seen.insert(at) {
+            if remaining == 0 || std::mem::replace(&mut seen[at], true) {
                 row.stop = true;
                 limited |= remaining == 0;
                 break;
             }
             remaining -= 1;
             row.path.push(at);
-            if n["type"] == "say" {
-                row.lines += 1;
-                row.words += visible(field(n, "text"))
-                    .graphemes(true)
-                    .filter(|g| !g.trim().is_empty())
-                    .count();
-            }
-            row.seconds += pace.duration(n).max(0.);
             let targets = lom_core::analysis::successors(s, at);
             match targets.as_slice() {
                 [] => break,
@@ -189,7 +200,7 @@ pub(super) fn tally(s: &Value, pace: Pace) -> (Vec<Tally>, bool) {
                 }
                 _ => {
                     if open.len() + rows.len() >= 128
-                        || seen.len().saturating_mul(open.len() + 1) > 350_000
+                        || row.path.len().saturating_mul(open.len() + 1) > 350_000
                     {
                         limited = true;
                         row.stop = true;
@@ -206,14 +217,14 @@ pub(super) fn tally(s: &Value, pace: Pace) -> (Vec<Tally>, bool) {
                             continue;
                         }
                         if open.len() + rows.len() >= 128
-                            || seen.len().saturating_mul(open.len() + 1) > 350_000
+                            || row.path.len().saturating_mul(open.len() + 1) > 350_000
                         {
                             limited = true;
                             break;
                         }
                         let mut alt = row.clone();
                         alt.via.push(dest);
-                        open.push((next, seen.clone(), alt));
+                        open.push((next, alt));
                     }
                     if let Some((next, dest)) = follow {
                         row.via.push(dest);
@@ -224,6 +235,10 @@ pub(super) fn tally(s: &Value, pace: Pace) -> (Vec<Tally>, bool) {
                     }
                 }
             }
+        }
+        row.end = field(&ns[at], "id").to_owned();
+        for &i in &row.path {
+            seen[i] = false;
         }
         rows.push(row);
     }
@@ -237,7 +252,7 @@ pub(super) struct Lengths {
 impl Lengths {
     pub(super) fn new(a: &App) -> Self {
         let pace = Pace::Standard;
-        let (rows, limited) = tally(a.story(), pace);
+        let (rows, limited) = tally(a.story());
         Self {
             pace,
             rows,
@@ -247,13 +262,9 @@ impl Lengths {
 }
 impl Panel for Lengths {
     fn draw(&mut self, a: &mut App, ui: &mut egui::Ui) -> Result<Action> {
-        let old = self.pace;
         ui.horizontal_wrapped(|ui| {
             self.pace.controls(ui);
         });
-        if self.pace != old {
-            (self.rows, self.limited) = tally(a.story(), self.pace);
-        }
         ui.weak(t("estimate"));
         if self.limited {
             ui.colored_label(ui.visuals().warn_fg_color, t("bounded"));
@@ -265,7 +276,7 @@ impl Panel for Lengths {
                     ui.strong(format!(
                         "#{}　{}　{} {}　{} {}",
                         j + 1,
-                        duration(row.seconds),
+                        duration(row.seconds.at(self.pace)),
                         row.words,
                         t("chars"),
                         row.lines,
@@ -291,16 +302,45 @@ impl Panel for Lengths {
 mod tests {
     use super::*;
     #[test]
+    fn cached_paces_match_playback_across_diamond_joins_waits_and_pauses() {
+        let s = json!({"start":"a","nodes":[
+            {"id":"a","type":"say","text":"<b>天色</b> 🌧️","text_speed":23},
+            {"id":"b","type":"choice","options":[{"goto":"c"},{"goto":"d"}]},
+            {"id":"c","type":"say","text":"夜色","auto_continue":true,"goto":"e"},
+            {"id":"d","type":"say","text":"晨光","auto_wait_seconds":3.25,"goto":"e"},
+            {"id":"e","type":"say","text":"请 留步","cues":[{"type":"pause","at":2,"word":"留","duration":0.33}]},
+            {"id":"f","type":"say","text":"    "},
+            {"id":"g","type":"end"}
+        ]});
+        let (rows, limited) = tally(&s);
+        assert!(!limited);
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row.end, "g");
+            assert!(!row.stop);
+            assert_eq!(row.lines, 4);
+            assert_eq!(row.words, 8);
+            for pace in [Pace::Editor, Pace::Slow, Pace::Standard, Pace::Fast] {
+                let expected: f64 = row
+                    .path
+                    .iter()
+                    .map(|&i| pace.duration(&nodes(&s)[i]).max(0.))
+                    .sum();
+                assert_eq!(row.seconds.at(pace), expected);
+            }
+        }
+    }
+    #[test]
     fn branch_timing_counts_visible_clusters_and_does_not_follow_loops_forever() {
         let s = json!({"start":"a","nodes":[{"type":"say","text":"<b>雨</b> 🌧️","id":"a"},
             {"type":"choice","id":"c","options":[{"goto":"a"},{"goto":"z"}]},
             {"id":"z","type":"say","text":"伞呢"},{"id":"done","type":"end"}]});
-        let (rows, limit) = tally(&s, Pace::Standard);
+        let (rows, limit) = tally(&s);
         assert!(!limit);
         assert_eq!(rows.len(), 2);
         assert!(rows.iter().any(|r| r.stop && r.lines == 1 && r.words == 2));
         assert!(rows
             .iter()
-            .any(|r| !r.stop && r.words == 4 && r.lines == 2 && r.seconds > 2.));
+            .any(|r| !r.stop && r.words == 4 && r.lines == 2 && r.seconds.at(Pace::Standard) > 2.));
     }
 }

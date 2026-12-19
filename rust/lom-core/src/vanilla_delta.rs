@@ -21,14 +21,14 @@ pub(crate) fn can_pack(story: &Value) -> bool {
 
 pub(crate) struct Game {
     path: PathBuf,
-    sources: game_story::Stories,
+    sources: BTreeMap<String, String>,
 }
 
 impl Game {
     pub(crate) fn open(path: &Path) -> Result<Self> {
         Ok(Self {
             path: path.to_owned(),
-            sources: game_story::Stories::open(path, true)?,
+            sources: game_story::chapter_sources(path)?,
         })
     }
 
@@ -59,7 +59,6 @@ impl Game {
 
     fn source(&self, target: &str) -> Option<&str> {
         self.sources
-            .sources
             .iter()
             .find_map(|(name, source)| name.eq_ignore_ascii_case(target).then_some(source.as_str()))
     }

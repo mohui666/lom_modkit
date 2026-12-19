@@ -1198,16 +1198,18 @@ mod tests {
 
     #[test]
     fn embedded_installation_checks_only_the_editor_beside_user_projects() {
-        let root = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        // macOS temp directories under /var have a symlink ancestor.
+        let root = temp.path().canonicalize().unwrap();
         let mut value = release();
         value["version"] = json!(env!("CARGO_PKG_VERSION"));
         value["embedded_components"] = json!(true);
         let mut release = parse_release(&value).unwrap();
-        fs::write(root.path().join("lom-editor.exe"), b"new program bytes").unwrap();
-        release.inspect_installation(root.path()).unwrap();
+        fs::write(root.join("lom-editor.exe"), b"new program bytes").unwrap();
+        release.inspect_installation(&root).unwrap();
         assert!(!release.repair_needed);
-        fs::write(root.path().join("lom-editor.exe"), b"broken").unwrap();
-        release.inspect_installation(root.path()).unwrap();
+        fs::write(root.join("lom-editor.exe"), b"broken").unwrap();
+        release.inspect_installation(&root).unwrap();
         assert!(release.repair_needed);
     }
 
@@ -1738,7 +1740,9 @@ mod tests {
             // Release the parent's directory only after its helper has connected.
             std::io::stdin().read_exact(&mut [0]).unwrap();
             std::env::set_current_dir(cache).unwrap();
-            println!("download-probe-ready");
+            // A single-threaded libtest writes its test name without a
+            // newline. Keep the parent/child protocol on its own line.
+            println!("\ndownload-probe-ready");
             std::io::stdout().flush().unwrap();
             job.join().unwrap().unwrap();
             return;

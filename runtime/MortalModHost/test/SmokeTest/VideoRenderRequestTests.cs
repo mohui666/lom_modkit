@@ -5,12 +5,40 @@ namespace MortalModHost
 {
     internal static class VideoRenderRequestTests
     {
+        private static void VerifyStatus(string directory)
+        {
+            string path = Path.Combine(directory, "status.json");
+            string final = Path.Combine(directory, "status.final.json");
+            VideoRenderStatus.Write(directory, "preparing", 0, 0, "准备");
+            VideoRenderStatus.Write(directory, "running", 30, 1, "第一秒");
+            string previous = File.ReadAllText(path);
+            Require(previous.Contains("第一秒") && !File.Exists(final), "missing progress");
+            if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+            {
+                foreach (string state in new[] { "complete", "error", "cancelled" })
+                {
+                    using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        VideoRenderStatus.Write(directory, "running", 60, 2, "第二秒");
+                        Require(File.ReadAllText(path) == previous && !File.Exists(final), "locked progress was changed");
+                        VideoRenderStatus.Write(directory, state, 90, 3, "最终结果");
+                        Require(File.ReadAllText(final).Contains("\"state\":\"" + state + "\""), "lost final " + state);
+                    }
+                    File.Delete(final);
+                }
+                Require(!File.Exists(path + ".tmp"), "locked progress left a temporary file");
+            }
+            VideoRenderStatus.Write(directory, "complete", 120, 4, "完成");
+            Require(File.ReadAllText(path).Contains("\"frames\":120") && !File.Exists(final), "normal result lost");
+        }
+
         internal static void Run()
         {
             string directory = Path.Combine(Path.GetTempPath(), "lom-video-request-" + Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(directory);
             try
             {
+                VerifyStatus(directory);
                 string path = Path.Combine(directory, "preview.json");
                 string ordinary = "{\"format\":1,\"mod_id\":\"lom_modkit_preview\",\"script_id\":\"main\",\"node_id\":\"start\"";
                 File.WriteAllText(path, ordinary + "}");
@@ -31,6 +59,25 @@ namespace MortalModHost
                 var parsed = VideoRenderRequest.Read(directory, preview);
                 Require(parsed.Choices["main/route"] == 1 && parsed.Terminals.Contains("main/end") && parsed.EndNode == null,
                     "legacy route was changed");
+                Require(parsed.ResolveChoice("main/route", 3, i => true) == 1, "available preset was ignored");
+                Require(parsed.ResolveChoice("main/auto", 3, i => i == 2) == 2, "default chose a disabled button");
+                bool invalidRoute = false;
+                try { parsed.ResolveChoice("main/route", 3, i => i != 1); }
+                catch (InvalidOperationException) { invalidRoute = true; }
+                Require(invalidRoute, "old request silently changed an explicit route");
+                string conditional = valid.Substring(0, valid.Length - 1) + ",\"conditional_choices\":[\"main/route\"]}";
+                File.WriteAllText(request, conditional);
+                parsed = VideoRenderRequest.Read(directory, preview);
+                Require(parsed.ResolveChoice("main/route", 3, i => i != 1) == 0, "locked preset did not fall back");
+                Require(parsed.ResolveChoice("main/route", 3, i => i == 2) == 2, "fallback lost the original slot");
+                Require(parsed.ResolveChoice("main/route", 3, i => true) == 1, "previous fallback replaced the preset");
+                foreach (int count in new[] { 1, 3 })
+                {
+                    invalidRoute = false;
+                    try { parsed.ResolveChoice("main/route", count, i => count == 1); }
+                    catch (InvalidOperationException) { invalidRoute = true; }
+                    Require(invalidRoute, "invalid slot or fully locked menu was accepted");
+                }
                 string segment = valid.Substring(0, valid.Length - 1).Replace("\"format\":1", "\"format\":2")
                     + ",\"end_node\":\"clip_end\"}";
                 File.WriteAllText(request, segment);
@@ -43,7 +90,10 @@ namespace MortalModHost
                 parsed = VideoRenderRequest.Read(directory, preview);
                 Require(parsed.SkipVisits == 5 && parsed.ReturnVisit == 6 && parsed.ReturnLength == 75 && parsed.ReturnLocation == "main/next",
                     "retake bounds were changed");
-                foreach (string invalid in new[] { valid.Replace("\"fps\":30", "\"fps\":30.5"),
+                foreach (string invalid in new[] {
+                    conditional.Replace("[\"main/route\"]", "[\"main/unlisted\"]"),
+                    conditional.Replace("[\"main/route\"]", "false"),
+                    valid.Replace("\"fps\":30", "\"fps\":30.5"),
                     retake.Replace("\"return_frames\":75", "\"return_frames\":0"),
                     retake.Replace("\"return_visit\":6", "\"return_visit\":5"),
                     retake.Replace("\"start\":5", "\"start\":-1"),

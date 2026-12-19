@@ -106,7 +106,7 @@ entry 默认首章；mode=story/addon/sandbox/vanilla_patch，最后一种需要
 
 `playtest` 用 `cli.operation("playtest", project=..., script=..., game=...)`，返回 request_id 后再按需调用一次 `playtest_status`。sent／game_started 不表示目标脚本已进入；chapter_entered／node_entered 来自实际 Host Lua／节点证据，restart_required 需退出游戏后重发。`playtest_event` 对 story_entry 默认实际播放原版前置章，沿真实调度确认所测事件 ID、event_entered 和 event_node_entered；准备章不算成功，event_not_triggered 表示已到原版目标却未进入所测事件。SDK 不自动轮询，所有状态都不代替连续画面验收。
 
-`render_video` 默认游戏自动播放速度，选项预设从0编号，未指定默认首个可用项；后台 Worker 用任务独立的 Host、临时包与存档，结束后退出。它取游戏原生合成帧和音轨，普通试玩与视频均关闭可见、隐藏水印；包身份和存档归属仍校验。CPU／GPU 与音轨生成会实际执行，SDK 方法等到成片落盘才返回，实时进度需直接读取 CLI stderr。
+`render_video` 默认游戏自动播放速度，选项预设从 0 编号。未指定或预设项因条件未解锁时，选首个可用项。每次经过的实际选择见[成片索引](cli_parameters.md#游戏原生视频)中的 `visits[].selected_option`。后台 Worker 用任务独立的 Host、临时包与存档，结束后退出。它取游戏原生合成帧和音轨，普通试玩与视频均关闭可见、隐藏水印；包身份和存档归属仍校验。CPU／GPU 与音轨生成会实际执行，SDK 方法等到成片落盘才返回，实时进度需直接读取 CLI stderr。
 
 ### 指定战斗结果与回看视频
 

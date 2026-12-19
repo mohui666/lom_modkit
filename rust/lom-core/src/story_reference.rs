@@ -1,6 +1,8 @@
 //! Read-only, transient index of original dialogue and nearby presentation calls.
 //! A lexical match is a lead for the author, never a reachability assertion.
-use crate::vanilla_patch::{say_literal, tokens, Token};
+use crate::vanilla_patch::{say_literal, tokenize, Token};
+use std::borrow::Cow;
+type Lexeme<'a> = Token<Cow<'a, str>>;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
@@ -16,18 +18,18 @@ pub struct Excerpt {
     pub branch: usize,
 }
 
-fn atom(t: &[Token], i: usize) -> &str {
+fn atom<'a>(t: &'a [Lexeme<'_>], i: usize) -> &'a str {
     t.get(i).filter(|v| !v.string).map_or("", |v| &v.value)
 }
-fn lit(t: &[Token], i: usize) -> &str {
+fn lit<'a>(t: &'a [Lexeme<'_>], i: usize) -> &'a str {
     t.get(i).filter(|v| v.string).map_or("", |v| &v.value)
 }
-fn arg<'a>(t: &'a [Token], key: &str) -> &'a str {
+fn arg<'a>(t: &'a [Lexeme<'_>], key: &str) -> &'a str {
     t.windows(3)
         .find(|p| atom(p, 0) == key && atom(p, 1) == "=")
         .map_or("", |p| lit(p, 2))
 }
-fn actor(t: &[Token]) -> &str {
+fn actor<'a>(t: &'a [Lexeme<'_>]) -> &'a str {
     t.windows(5)
         .find(|w| {
             atom(w, 0) == "characters"
@@ -59,7 +61,7 @@ impl Context {
 /// Discard branch-local state on a sibling arm or merge instead of treating it
 /// as shared by the next scene.
 pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerpt> {
-    let all = tokens(source);
+    let all: Vec<Lexeme> = tokenize(source);
     let mut rows = vec![];
     let mut state = Context::default();
     let mut stack = Vec::new();
@@ -73,7 +75,7 @@ pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerp
             continue;
         }
         let t = &all[i..all.len().min(i + 96)];
-        let value = v.value.as_str();
+        let value = v.value.as_ref();
         match value {
             "function" | "then" | "do" | "repeat" | "else" | "elseif" | "end" | "until" => {
                 if matches!(value, "else" | "elseif" | "end" | "until") {
@@ -146,7 +148,7 @@ pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerp
                         .take_while(|x| x.string || x.value != ")")
                         .skip(1) // comma after the character ID, if present
                         .take(10)
-                        .map(|v| v.value.as_str())
+                        .map(|v| v.value.as_ref())
                         .collect::<String>();
                     actions.push(if args.is_empty() {
                         format!("{op} {id}")
@@ -170,7 +172,7 @@ pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerp
                 let Some((literal, _, is_key)) = say_literal(&all, i) else {
                     continue;
                 };
-                let raw = &all[literal].value;
+                let raw = all[literal].value.as_ref();
                 line += source.as_bytes()[cursor..v.start]
                     .iter()
                     .filter(|b| **b == b'\n')
@@ -181,13 +183,17 @@ pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerp
                     participants.insert(state.speaker.clone());
                 }
                 let text = if is_key {
-                    translations.get(raw).unwrap_or(raw)
+                    translations.get(raw).map_or(raw, String::as_str)
                 } else {
                     raw
                 };
                 rows.push(Excerpt {
-                    key: if is_key { raw.clone() } else { String::new() },
-                    text: text.clone(),
+                    key: if is_key {
+                        raw.to_owned()
+                    } else {
+                        String::new()
+                    },
+                    text: text.to_owned(),
                     speaker: state.speaker.clone(),
                     view: state.view.clone(),
                     actors: std::mem::take(&mut participants).into_iter().collect(),
@@ -230,7 +236,7 @@ mod tests {
         if flag then
         stage.show{character=characters.Get("b"), toPosition="R1", facing="left"}
         setcharacter(characters.Get("b"),characters.GetPortrait("b","normal"))
-        luamanager.PlaySound("Sword_001")
+        luamanager.PlaySound("砍人_001")
         say(luamanager.GetStoryText("T_x"))
         else
         setcharacter(narrative)
@@ -243,7 +249,7 @@ mod tests {
         assert_eq!(rows[0].speaker, "b");
         assert!(rows[0].opposed);
         assert_eq!(rows[0].view, "hall_night");
-        assert!(rows[0].actions.iter().any(|v| v == "PlaySound Sword_001"));
+        assert!(rows[0].actions.iter().any(|v| v == "PlaySound 砍人_001"));
         assert_eq!(rows[1].actors, vec!["a"]);
         assert!(!rows[1].opposed);
         assert_eq!(rows[2].speaker, "");
@@ -253,22 +259,29 @@ mod tests {
 
 /// Load one installation. Do not persist game source or translated dialogue.
 pub fn installed(root: &std::path::Path) -> anyhow::Result<BTreeMap<String, Vec<Excerpt>>> {
-    let sources = crate::game_story::Stories::open(root, true)?.sources;
-    let translations = crate::game_story::translations(
-        root,
-        &sources
-            .values()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )?;
-    Ok(sources
-        .into_iter()
-        .filter_map(|(script, source)| {
-            let rows = scan(&source, &translations);
-            (!rows.is_empty()).then_some((script, rows))
-        })
-        .collect())
+    let sources = crate::game_story::chapter_sources(root)?;
+    // Every script is scanned here. Reading the entire Story/ table avoids
+    // concatenating all Lua sources and searching the same text three more times.
+    let translations = crate::game_story::read_translations(root, |_| true)?;
+    let sources: Vec<_> = sources.into_iter().collect();
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    Ok(std::thread::scope(|scope| {
+        let load = |part: &[(String, String)]| {
+            part.iter()
+                .filter_map(|(script, source)| {
+                    let rows = scan(source, &translations);
+                    (!rows.is_empty()).then(|| (script.clone(), rows))
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut parts = sources.chunks(sources.len().div_ceil(workers).max(1));
+        let first = parts.next().unwrap_or_default();
+        let jobs: Vec<_> = parts.map(|part| scope.spawn(move || load(part))).collect();
+        load(first)
+            .into_iter()
+            .chain(jobs.into_iter().flat_map(|j| j.join().unwrap()))
+            .collect()
+    }))
 }
 #[cfg(test)]
 #[test]
@@ -282,12 +295,19 @@ fn installed_dialogue_signals() {
     let places = count(|r| !r.view.is_empty());
     let opposed = count(|r| r.opposed);
     let translated = count(|r| !r.key.is_empty() && r.key != r.text);
-    let sounds = count(|r| r.actions.iter().any(|s| s.contains("Sword")));
+    // Current game scripts use localized clip keys. Check actual sound
+    // commands, independently of the words in a character's dialogue.
+    let sounds = count(|r| {
+        r.actions.iter().any(|s| {
+            s.strip_prefix("PlaySound ")
+                .is_some_and(|clip| !clip.trim().is_empty())
+        })
+    });
     let falls = count(|r| {
         r.actions
             .iter()
             .any(|s| s.contains("Rotate ") || s.contains("MoveOffset"))
     });
-    eprintln!("chapters={} lines={} localized={translated} player={actors} view={places} opposed={opposed} swords={sounds} motion={falls}",scenes.len(),rows.len());
-    assert!(actors > 0 && places > 0 && sounds > 0 && translated > 0 && opposed > 0);
+    eprintln!("chapters={} lines={} localized={translated} player={actors} view={places} opposed={opposed} play_sound={sounds} motion={falls}",scenes.len(),rows.len());
+    assert!(actors > 0 && places > 0 && sounds > 0 && translated > 0 && opposed > 0 && falls > 0);
 }

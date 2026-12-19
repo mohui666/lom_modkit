@@ -30,6 +30,8 @@ namespace MortalModHost
             _route = Path.Combine(Root, "playtest-status", _request + ".route");
             _sequence = 0;
             _flushAt = 0f;
+            _livePath = Path.ChangeExtension(_route, ".live.json");
+            _nextLive = _busyUntil = 0f;
         }
 
         internal static void End(string reason)

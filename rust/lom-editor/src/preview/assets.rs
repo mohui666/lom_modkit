@@ -158,10 +158,9 @@ pub(super) struct Pixels {
 pub(super) fn decode(source: AssetSource<'_>, max_side: u32) -> Option<Pixels> {
     let bytes = source.bytes().ok()?;
     if lom_core::gif_image::is_gif(&bytes) {
-        let decoded = lom_core::gif_image::decode(&bytes, Some(max_side.min(800))).ok()?;
-        let source_size = [decoded.width as usize, decoded.height as usize];
-        let opaque = opaque_bounds(decoded.frames[0].buffer());
-        let gif = crate::gif_preview::Player::new(decoded);
+        let (gif, first) = crate::gif_preview::Player::load(&bytes, max_side.min(800)).ok()?;
+        let source_size = gif.source_size;
+        let opaque = opaque_bounds(&first);
         return Some(Pixels {
             image: (*gif.first()).clone(),
             gif: Some(gif),

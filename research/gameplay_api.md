@@ -678,3 +678,5 @@ Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSl
 ## 2026-12-19 普通选项的条件解锁
 
 核对安装版 `Mortal.Story.LuaManager.GetStatData(string,int)`，使用 `lover` 和正号 1 读取当前心系编号。普通菜单沿用 Fungus 的 `choose` 和 `choosetimer`。菜单文字以 ASCII `~` 开头时，原版去掉该前缀并调用 `Fungus.MenuDialog.AddOption(string,bool,LuaEnvironment,Closure)`，将第二个参数设为 false。按钮保留原序号，选中其他项仍返回其原始序号。只在生成的普通选项文字上按判定结果加前缀，议题面板、原版资源和存档数据均不改动。
+
+视频自动选择也使用这个序号。核对安装版 `Mortal.Core.CustomMenuDialog.AddOption(string,bool,LuaEnvironment,Closure)` 与 `Fungus.MenuDialog` 的普通选项实现，锁定项在 `CachedButtons` 中仍占原槽位。录制时先检查按钮的 `gameObject.activeInHierarchy` 和 `interactable`。预设项带解锁条件且当前不可选时，按原顺序取首个可用按钮，调用其 `onClick` 前记下本次槽位。普通试玩保留玩家选择。

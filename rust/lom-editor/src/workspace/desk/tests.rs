@@ -521,3 +521,179 @@ fn return_page_names_the_changed_position_and_can_undo_its_restoration() {
     a.undo();
     assert_eq!(a.story(), &before);
 }
+
+// These measure CPU work in update() without a renderer or GPU queue.
+#[test]
+#[ignore = "manual release profiling of the story tools with long chapters"]
+fn profile_story_workspaces() {
+    let ctx = egui::Context::default();
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut a = App::from_context(&ctx, None, None);
+    let temp = tempfile::tempdir().unwrap();
+    a.recovery_dir = temp.path().join("recovery");
+    a.auto_save_project = false;
+    a.recovery_candidates.clear();
+    a.frame = 2;
+    let mut frame_ms = |a: &mut App| {
+        let start = Instant::now();
+        std::hint::black_box(ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1600., 950.),
+                )),
+                ..Default::default()
+            },
+            |ctx| eframe::App::update(a, ctx, &mut frame),
+        ));
+        assert!(a.error.is_none(), "{:?}", a.error);
+        start.elapsed().as_secs_f64() * 1e3
+    };
+    for count in [500, 2000, 10000] {
+        let mut p = Project::new();
+        let steps=(0..count).map(|i|json!({"type":"say","id":format!("s{i}"),
+            "text":format!("走到屋檐下的第 {i} 步，雨还没有停。"),"character":"player","portrait":"normal","text_speed":8
+        })).collect::<Vec<_>>();
+        p.stories.insert(
+            "main".into(),
+            json!({"story_schema":2,"id":"main","title":"演出","start":"s0","nodes":steps}),
+        );
+        let start = Instant::now();
+        a.install(p);
+        a.current = "main".into();
+        a.selected = count - 1;
+        a.center = Center::Node;
+        a.view = View::Stage;
+        let install = start.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "BENCH install_{count} open_ms={install:.3} first_ms={:.3}",
+            frame_ms(&mut a)
+        );
+        for page in [
+            "cast", "length", "rhythm", "sync", "live", "revision", "variants", "screen", "checks",
+        ] {
+            let now = Instant::now();
+            a.open_desk(page);
+            let open = now.elapsed().as_secs_f64() * 1e3;
+            let first = frame_ms(&mut a);
+            let mut samples = (0..12).map(|_| frame_ms(&mut a)).collect::<Vec<_>>();
+            samples.sort_by(f64::total_cmp);
+            assert!(
+                a.desk.as_ref().is_some_and(|w| w.kind == page
+                    && w.error.is_none()
+                    && w.rev == a.document_revision
+                    && w.step == a.selected),
+                "{page}"
+            );
+            let mut frames = 13;
+            while a.desk_pending() && frames < 1800 {
+                frame_ms(&mut a);
+                frames += 1;
+            }
+            assert!(!a.desk_pending());
+            println!("BENCH {page}_{count} open_ms={open:.3} first_ms={first:.3} p50_ms={:.3} max_ms={:.3} frames={frames}",samples[6],samples[11]);
+            a.leave_desk();
+            assert!(!a.dirty());
+        }
+        for at in (4..count - 2).step_by(13) {
+            a.project.stories.get_mut("main").unwrap()["nodes"][at] = json!({"type":"choice","id":format!("s{at}"),"options":[{"text":"上山","goto":format!("s{}",at+1)},{"text":"下山","goto":format!("s{}",at+2)}]});
+        }
+        let mut latency = Vec::new();
+        for _ in 0..5 {
+            let start = Instant::now();
+            let (paths, limit) = reading::tally(a.story());
+            latency.push(start.elapsed().as_secs_f64() * 1e3);
+            assert!(limit && !paths.is_empty());
+        }
+        latency.sort_by(f64::total_cmp);
+        println!(
+            "BENCH branches_{count} p50_ms={:.3} max_ms={:.3}",
+            latency[2], latency[4]
+        );
+    }
+}
+
+#[test]
+#[ignore = "manual release benchmark using a local .lommod package in LOM_PERF_PACKAGE"]
+fn profile_package_io() {
+    let path = PathBuf::from(std::env::var_os("LOM_PERF_PACKAGE").unwrap());
+    let temp = tempfile::tempdir().unwrap();
+    let dst = temp.path().join("demo.lommod");
+    let mut times: [Vec<f64>; 3] = Default::default();
+    for _ in 0..7 {
+        let start = Instant::now();
+        let project = Project::open(&path).unwrap();
+        times[0].push(start.elapsed().as_secs_f64() * 1e3);
+        let start = Instant::now();
+        std::hint::black_box(lom_core::package::inspect_package(&path).unwrap());
+        times[1].push(start.elapsed().as_secs_f64() * 1e3);
+        let start = Instant::now();
+        project.export(&dst).unwrap();
+        times[2].push(start.elapsed().as_secs_f64() * 1e3);
+        let reopened = Project::open(&dst).unwrap();
+        assert_eq!(reopened.stories, project.stories);
+        assert_eq!(reopened.assets.len(), project.assets.len());
+    }
+    for (label, mut m) in ["open", "inspect", "export"].into_iter().zip(times) {
+        m.sort_by(f64::total_cmp);
+        println!("BENCH pack_{label} p50_ms={:.3} max_ms={:.3}", m[3], m[6]);
+    }
+}
+
+#[test]
+#[ignore = "release profile of word markers and repeated error checks in an unfinished chapter"]
+fn profile_desk_costs() {
+    let ctx = egui::Context::default();
+    let mut a = app(&ctx);
+    for count in [80, 500, 2000] {
+        let mut times = Vec::new();
+        a.project.stories.get_mut("main").unwrap()["nodes"][1]["text"] = json!("江".repeat(count));
+        a.track();
+        for _ in 0..5 {
+            let now = Instant::now();
+            std::hint::black_box(rhythm::Rhythm::new(&a, true).unwrap());
+            times.push(now.elapsed().as_secs_f64() * 1e3);
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "BENCH markers_{count} p50_ms={:.3} max_ms={:.3}",
+            times[2], times[4]
+        );
+    }
+    for n in [500, 1000, 2000] {
+        let mut p = Project::new();
+        let steps: Vec<_> = (0..n)
+            .map(|i| json!({"type":"say","id":format!("s{i}"),"mode":"narrative","text":"…"}))
+            .collect();
+        p.stories.insert(
+            "main".into(),
+            json!({"story_schema":2,"id":"main","title":"未完成","start":"s0","nodes":steps}),
+        );
+        for cycle in [false, true] {
+            if cycle {
+                p.stories.get_mut("main").unwrap()["nodes"][n - 1]["goto"] =
+                    json!(format!("s{}", n / 2));
+            }
+            let mut times = Vec::new();
+            for _ in 0..3 {
+                let now = Instant::now();
+                let report = lom_core::analysis::analyze_project(&p.stories, &p.manifest);
+                times.push(now.elapsed().as_secs_f64() * 1e3);
+                assert_eq!(
+                    report["issues"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|row| row["code"] == "no_exit_scc")
+                        .count(),
+                    if cycle { n / 2 } else { 0 }
+                );
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "BENCH analysis_{cycle}_{n} p50_ms={:.3} max_ms={:.3}",
+                times[1], times[2]
+            );
+        }
+    }
+}

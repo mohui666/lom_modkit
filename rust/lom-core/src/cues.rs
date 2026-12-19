@@ -4,6 +4,49 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 
 pub const MAX: usize = 32;
+fn valid_word(word: &str) -> bool {
+    !word.trim().is_empty() && !word.contains(['{', '}', '<', '>', '\r', '\n'])
+}
+
+/// Single-grapheme equivalents of prefix(), in source order. The byte offset
+/// locates the glyph in the source, the optional scalar offset is the "at"
+/// field. Report excluded glyphs too so callers can count visible spaces.
+pub fn grapheme_positions(node: &Value) -> impl Iterator<Item = (usize, &str, Option<usize>)> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let text = node["text"].as_str().unwrap_or_default();
+    let has_address = node["address"].is_object();
+    let mut addresses = text.match_indices(crate::address::TOKEN).peekable();
+    let last_close = text.rfind('>');
+    let (mut brace, mut angle, mut scalar) = (false, false, 0);
+    text.grapheme_indices(true).map(move |(byte, word)| {
+        let mut reserved = false;
+        if has_address {
+            while addresses.peek().is_some_and(|(i, s)| i + s.len() <= byte) {
+                addresses.next();
+            }
+            reserved = addresses
+                .peek()
+                .is_some_and(|(i, _)| *i < byte + word.len());
+        }
+        let at = scalar;
+        let allowed =
+            !reserved && !brace && !(angle && last_close >= Some(byte)) && valid_word(word);
+        // Track the most recent delimiter, as prefix() does even for malformed
+        // or unknown tags. A lone '<' is ordinary text if there is no '>' ahead.
+        for ch in word.chars() {
+            match ch {
+                '{' => brace = true,
+                '}' => brace = false,
+                '<' => angle = true,
+                '>' => angle = false,
+                _ => {}
+            }
+            scalar += 1;
+        }
+        (byte, word, (allowed && scalar - at <= 80).then_some(at))
+    })
+}
+
 pub fn prefix<'a>(node: &'a Value, row: &Value) -> Option<&'a str> {
     let text = node["text"].as_str()?;
     let index = usize::try_from(row["at"].as_u64()?).ok()?;
@@ -14,8 +57,7 @@ pub fn prefix<'a>(node: &'a Value, row: &Value) -> Option<&'a str> {
         && text
             .match_indices(crate::address::TOKEN)
             .any(|(i, s)| i < offset + word.len() && offset < i + s.len()))
-        || word.trim().is_empty()
-        || word.contains(['{', '}', '<', '>', '\r', '\n'])
+        || !valid_word(word)
         || !tail.starts_with(word)
     {
         return None;

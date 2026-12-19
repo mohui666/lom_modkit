@@ -191,9 +191,103 @@ fn commit(story: &Value, lines: &[Line], rows: &[Change]) -> Result<Value> {
     ensure!(!seen.is_empty(), "{}", t("choose"));
     Ok(out)
 }
+/// egui lays out a multiline editor as a single galley even when most lines
+/// are off screen. Split large drafts only at newlines. Save and comparison
+/// always use the complete text, including blank lines and CRLFs.
+struct Draft {
+    pages: Vec<String>,
+    page: usize,
+    can_split: bool,
+    generation: Instant,
+}
+impl Draft {
+    fn large(text: &str) -> bool {
+        text.len() > 64 * 1024 || text.split('\n').nth(400).is_some()
+    }
+    fn new(text: String) -> Self {
+        let mut pages = Vec::new();
+        if Self::large(&text) {
+            let mut start = 0;
+            let mut lines = 0;
+            for (i, _) in text.match_indices('\n') {
+                lines += 1;
+                if lines >= 180 || i - start >= 32 * 1024 {
+                    pages.push(text[start..i].to_owned());
+                    start = i + 1;
+                    lines = 0;
+                }
+            }
+            pages.push(text[start..].to_owned());
+        } else {
+            pages.push(text);
+        }
+        Self {
+            pages,
+            page: 0,
+            can_split: false,
+            generation: Instant::now(),
+        }
+    }
+    fn complete(&self) -> std::borrow::Cow<'_, str> {
+        match self.pages.as_slice() {
+            [draft] => std::borrow::Cow::Borrowed(draft),
+            pages => std::borrow::Cow::Owned(pages.join("\n")),
+        }
+    }
+    fn toggle(&mut self) {
+        if self.pages.len() > 1 {
+            self.pages = vec![self.pages.join("\n")];
+            self.page = 0;
+            self.can_split = Self::large(&self.pages[0]);
+            self.generation = Instant::now();
+        } else {
+            *self = Self::new(std::mem::take(&mut self.pages[0]));
+        }
+    }
+    fn edit(&mut self, ui: &mut egui::Ui) {
+        if self.pages.len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(t("page_edit"));
+                if ui
+                    .add_enabled(self.page > 0, egui::Button::new("‹"))
+                    .clicked()
+                {
+                    self.page -= 1;
+                }
+                ui.label(format!("{} / {}", self.page + 1, self.pages.len()));
+                if ui
+                    .add_enabled(self.page + 1 < self.pages.len(), egui::Button::new("›"))
+                    .clicked()
+                {
+                    self.page += 1;
+                }
+                if ui.button(t("full_edit")).clicked() {
+                    self.toggle();
+                }
+            });
+        } else if self.can_split && ui.button(t("page_edit")).clicked() {
+            self.toggle();
+        }
+        ui.push_id((self.generation, self.page), |ui| {
+            scroll(ui, 0.46, |ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::multiline(&mut self.pages[self.page])
+                            .desired_rows(12)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed()
+                    && self.pages.len() == 1
+                {
+                    self.can_split = Self::large(&self.pages[0]) && self.pages[0].contains('\n');
+                }
+            });
+        });
+    }
+}
 pub(super) struct Revision {
     lines: Vec<Line>,
-    text: String,
+    draft: Draft,
     rows: Vec<Change>,
     diff_only: bool,
     slice: usize,
@@ -202,6 +296,7 @@ pub(super) struct Revision {
 }
 impl Revision {
     pub(super) fn new(a: &App) -> Result<Self> {
+        let mut names = BTreeMap::new();
         let lines: Vec<_> = nodes(a.story())
             .iter()
             .enumerate()
@@ -211,7 +306,10 @@ impl Revision {
             .map(|(index, n)| Line {
                 index,
                 id: field(n, "id").into(),
-                name: label(&a.project, n),
+                name: names
+                    .entry(recordings::speaker(n))
+                    .or_insert_with(|| label(&a.project, n))
+                    .clone(),
                 who: field(n, "character").into(),
                 text: field(n, "text").into(),
             })
@@ -224,7 +322,7 @@ impl Revision {
             .join("\n");
         Ok(Self {
             lines,
-            text,
+            draft: Draft::new(text),
             rows: vec![],
             diff_only: false,
             slice: 0,
@@ -244,7 +342,7 @@ impl Panel for Revision {
             ui.weak(format!("{} {}", self.lines.len(), t("revision_help")));
         });
         if save {
-            save_text(&self.text, "dialogue.txt")?;
+            save_text(&self.draft.complete(), "dialogue.txt")?;
         }
         if load {
             if let Some(path) = crate::file_dialog::at(None)
@@ -252,23 +350,17 @@ impl Panel for Revision {
                 .pick_file()
             {
                 ensure!(path.metadata()?.len() <= 8 * 1024 * 1024, "{}", t("limit"));
-                self.text = std::fs::read_to_string(path)?;
+                self.draft = Draft::new(std::fs::read_to_string(path)?);
                 self.rows.clear();
                 parse_now = true;
             }
         }
         if self.rows.is_empty() {
-            scroll(ui, 0.46, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.text)
-                        .desired_rows(12)
-                        .desired_width(f32::INFINITY),
-                );
-            });
+            self.draft.edit(ui);
             parse_now |= ui.add(primary(ui, "pair")).clicked();
         }
         if parse_now {
-            self.rows = align(&self.lines, &self.text)?;
+            self.rows = align(&self.lines, &self.draft.complete())?;
             self.slice = 0;
             self.manual = None;
         }
@@ -277,7 +369,7 @@ impl Panel for Revision {
         }
         let mut back = false;
         let mut selected = 0;
-        let mut used = BTreeSet::new();
+        let mut used = vec![false; self.lines.len()];
         let mut ambiguous = 0;
         let mut idx = Vec::new();
         for (i, r) in self.rows.iter().enumerate() {
@@ -285,7 +377,7 @@ impl Panel for Revision {
                 selected += 1;
             }
             if let Some(dest) = r.target {
-                used.insert(dest);
+                used[dest] = true;
                 if self.diff_only && r.text == self.lines[dest].text {
                     continue;
                 }
@@ -315,7 +407,7 @@ impl Panel for Revision {
                 t("take"),
                 t("verify"),
                 t("kept"),
-                self.lines.len() - used.len()
+                used.iter().filter(|&&taken| !taken).count()
             ));
         });
         if back {
@@ -337,7 +429,7 @@ impl Panel for Revision {
                     .iter()
                     .enumerate()
                     .filter(|(i, v)| {
-                        (!used.contains(i) || self.rows[j].target == Some(*i))
+                        (!used[*i] || self.rows[j].target == Some(*i))
                             && (v.text.contains(&self.search)
                                 || v.name.contains(&self.search)
                                 || v.id.contains(&self.search))
@@ -651,6 +743,44 @@ impl Panel for Variants {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paged_draft_preserves_line_boundaries_edits_and_full_document() {
+        let source = format!(
+            "\u{feff}{}\n\n{}\r\n",
+            "雨🌧️\r\n\r\n".repeat(500),
+            "风".repeat(33000)
+        );
+        let mut d = Draft::new(source.clone());
+        assert!(d.pages.len() > 3);
+        assert_eq!(d.complete(), source);
+        d.page = 1;
+        d.pages[1].insert_str(0, "台词\n");
+        let boundary = d.pages[0].len() + 1;
+        let edited = format!("{}台词\n{}", &source[..boundary], &source[boundary..]);
+        d.toggle();
+        assert_eq!(d.page, 0);
+        assert_eq!(d.pages, [edited.clone()]);
+        d.pages[0].push_str("结束");
+        d.toggle();
+        assert!(d.pages.len() > 1);
+        assert_eq!(d.complete(), edited + "结束");
+        let single = Draft::new("雨".repeat(64 * 1024));
+        assert_eq!(single.pages.len(), 1);
+        let numbered = (0..10000)
+            .map(|i| format!("[s{i}] 例{i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (_, lines) = sample(&vec!["甲"; 10000]);
+        let mut d = Draft::new(numbered);
+        *d.pages.last_mut().unwrap() += "！";
+        let matched = align(&lines, &d.complete()).unwrap();
+        assert_eq!(matched.len(), 10000);
+        assert_eq!(matched[9999].text, "例9999！");
+        assert!(matched
+            .iter()
+            .enumerate()
+            .all(|(i, r)| r.target == Some(i) && r.accepted));
+    }
     fn sample(texts: &[&str]) -> (Value, Vec<Line>) {
         let lines = texts
             .iter()

@@ -10,9 +10,22 @@ use std::collections::BTreeSet;
 struct Branch {
     at: usize,
     via: Vec<String>,
-    seen: BTreeSet<usize>,
+    seen: Vec<u64>,
+    visited: usize,
     state: Value,
     left: BTreeSet<String>,
+}
+impl Branch {
+    fn visit(&mut self) -> bool {
+        let word = &mut self.seen[self.at / 64];
+        let bit = 1u64 << (self.at % 64);
+        if *word & bit != 0 {
+            return false;
+        }
+        *word |= bit;
+        self.visited += 1;
+        true
+    }
 }
 #[derive(Debug, Ord, PartialOrd, Eq, PartialEq, Clone)]
 struct Issue {
@@ -180,7 +193,8 @@ fn framing(
 pub(super) struct Checks {
     preview: Preview,
     todo: Vec<Branch>,
-    by_id: BTreeMap<String, usize>,
+    by_id: std::collections::HashMap<String, usize>,
+    bounds: BTreeMap<String, (Value, Rect, bool)>,
     report: Report,
     work: usize,
     branches: usize,
@@ -189,7 +203,7 @@ pub(super) struct Checks {
 impl Checks {
     pub(super) fn new(a: &App) -> Self {
         let s = a.story();
-        let by_id: BTreeMap<String, usize> = nodes(s)
+        let by_id: std::collections::HashMap<String, usize> = nodes(s)
             .iter()
             .enumerate()
             .map(|(i, n)| (field(n, "id").into(), i))
@@ -199,6 +213,7 @@ impl Checks {
             .map(|&at| Branch {
                 at,
                 state: preview::initial_state(s),
+                seen: vec![0; nodes(s).len().div_ceil(64)],
                 ..Default::default()
             })
             .into_iter()
@@ -209,6 +224,7 @@ impl Checks {
             preview,
             todo,
             by_id,
+            bounds: BTreeMap::new(),
             report: Report::default(),
             work: 0,
             branches: 1,
@@ -218,13 +234,16 @@ impl Checks {
     fn advance(&mut self, a: &App, ctx: &egui::Context) {
         let now = Instant::now();
         let s = a.story();
+        // An image load can complete between egui frames. Share estimates only
+        // within this slice, and retry those poses on the next frame.
+        self.bounds.retain(|_, (_, _, estimate)| !*estimate);
         while let Some(mut b) = self.todo.pop() {
             if self.work >= 48_000 || self.report.rows.len() >= 1500 {
                 self.report.limited = true;
                 self.todo.clear();
                 break;
             }
-            if !b.seen.insert(b.at) {
+            if !b.visit() {
                 self.report.limited = true;
                 continue;
             }
@@ -249,7 +268,18 @@ impl Checks {
                         self.report.limited = true;
                         break;
                     }
-                    let (rect, approx) = self.preview.actor_bounds(ctx, &a.project, id, actor);
+                    let (rect, approx) = if let Some((_, rect, approx)) =
+                        self.bounds.get(id).filter(|(state, _, _)| state == actor)
+                    {
+                        (*rect, *approx)
+                    } else {
+                        let result = self.preview.actor_bounds(ctx, &a.project, id, actor);
+                        if self.bounds.len() < 64 || self.bounds.contains_key(id) {
+                            self.bounds
+                                .insert(id.clone(), (actor.clone(), result.0, result.1));
+                        }
+                        result
+                    };
                     self.report.estimated |= approx;
                     boxes.push((id.clone(), rect, approx));
                 }
@@ -269,7 +299,7 @@ impl Checks {
                     if !first
                         && (self.branches >= 96
                             || self.todo.len() > 48
-                            || b.seen.len() * (self.todo.len() + 1) > 250_000)
+                            || b.visited * (self.todo.len() + 1) > 250_000)
                     {
                         self.report.limited = true;
                         break;
@@ -380,6 +410,26 @@ impl Panel for Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cycle_tracking_has_independent_forks_and_crosses_word_boundaries() {
+        let mut b = Branch {
+            seen: vec![0; 3],
+            ..Default::default()
+        };
+        for i in [63, 64, 127, 0] {
+            b.at = i;
+            assert!(b.visit());
+        }
+        let mut sibling = b.clone();
+        b.at = 130;
+        assert!(b.visit());
+        assert!(!b.visit());
+        sibling.at = 130;
+        assert!(sibling.visit());
+        sibling.at = 64;
+        assert!(!sibling.visit());
+        assert_eq!(sibling.visited, 5);
+    }
     #[test]
     fn a_hidden_speaker_is_not_an_offscreen_voice_and_siblings_keep_distinct_casts() {
         let mut b = Branch {

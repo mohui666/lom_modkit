@@ -21,12 +21,16 @@ fn pair(s: &Value, at: usize) -> Result<(Value, usize, usize)> {
     let common = preview::route(s, field(&s["nodes"][head], "id")).unwrap_or_default();
     if let Some(origins) = s["vanilla_import"]["origins"].as_array() {
         let mut items = vec![];
-        let mut original_ids = BTreeMap::new();
+        let mut by_id = std::collections::HashMap::with_capacity(nodes(s).len());
+        for (i, n) in nodes(s).iter().enumerate() {
+            if let Some(id) = n["id"].as_str() {
+                by_id.entry(id).or_insert(i);
+            }
+        }
         for (i, origin) in origins.iter().enumerate() {
             let mut item = origin["node"].clone();
             let id = field(&item, "id").to_owned();
             ensure!(!id.is_empty(), "{}", t("no_origin"));
-            original_ids.insert(i, items.len());
             item["_editor"]["vanilla_origin"] = json!(i);
             items.push(item);
         }
@@ -42,8 +46,8 @@ fn pair(s: &Value, at: usize) -> Result<(Value, usize, usize)> {
             .rev()
             .chain(common.iter().skip(from + 1))
         {
-            if let Some((m, n)) = nodes(s).iter().enumerate().find(|(_, n)| n["id"] == *id) {
-                if let Some(&o) = origin_index(n).and_then(|i| original_ids.get(&i)) {
+            if let Some(&m) = by_id.get(id.as_str()) {
+                if let Some(o) = origin_index(&nodes(s)[m]).filter(|&i| i < items.len()) {
                     pair = Some((o, m));
                     break;
                 }
@@ -90,7 +94,7 @@ struct Player {
     elapsed: f64,
     visits: usize,
     done: bool,
-    ids: BTreeMap<String, usize>,
+    ids: std::collections::HashMap<String, usize>,
     audio: crate::preview_audio::Timeline,
     listen: bool,
     started: bool,
@@ -162,9 +166,13 @@ impl Player {
         if self.done {
             return;
         }
+        let routes = self.viewer.sync_screening(&self.s, 1);
         if self.listen {
             if !self.started {
-                self.audio.begin(field(&self.s, "id"), &self.s, self.at);
+                let line = &self.s["nodes"][self.at];
+                let path = routes.node_path(field(line, "id"));
+                self.audio
+                    .begin_line(field(&self.s, "id"), &self.s, line, &path);
                 self.started = true;
             }
             self.audio.update_at(

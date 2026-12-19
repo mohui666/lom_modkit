@@ -347,7 +347,7 @@ cli.open_editor("作品.lommod", output="导入工程", script="crossing", node=
 
 `story_entry` 的 `playtest-event` 默认 `entry_mode="predecessor"`，用显式 source_script 或事件 from 作为真实原版起点，沿原版选项和跳转进入事件；不强跳 target 或额外清 UI。显式 boundary 只检查入口边界。完整参数、时钟与条件规则见 [CLI 参数](cli_parameters.md#原版前置章节与事件衔接试玩)。
 
-`render-video` 默认 1080p30、auto_speed=game，预设选项序号从0开始，未指定默认首个可用选项；可选720p、60 FPS和前台模式。它直接取游戏合成帧与原生音轨，后台任务使用独立 Host／临时包／存档，不要求手动录屏。普通试玩与视频均关闭可见、隐藏水印，包身份和存档隔离不变。CLI 在 stderr 输出进度，SDK 方法等待最终成片；不会自动替代画面验收。
+`render-video` 默认 1080p30、auto_speed=game，预设选项从 0 编号。未指定或预设项因条件未解锁时，选首个可用项。每次经过重新判断，从完成消息和[成片索引](cli_parameters.md#游戏原生视频)核对实际选择。可选 720p、60 FPS 和前台模式。它直接取游戏合成帧与原生音轨，后台任务使用独立 Host／临时包／存档，不要求手动录屏。普通试玩与视频均关闭可见、隐藏水印，包身份和存档隔离不变。CLI 在 stderr 输出进度，SDK 方法等待最终成片；不会自动替代画面验收。
 
 `prepare-playtest` 不推进 scenario 任务或发奖励。`playtest/playtest-event/render-video/capture-effects` 会操作游戏，只在作者明确调用时执行；不会因 build/export 自动启动。视频遇到当前不支持的战斗、商店等人工交互会明确停止，不能跳过后声称完整生成。
 

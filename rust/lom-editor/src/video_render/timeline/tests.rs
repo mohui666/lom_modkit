@@ -49,6 +49,69 @@ pub(crate) fn first(p: &Project, root: &Path) -> PathBuf {
     path
 }
 #[test]
+fn locked_preset_falls_back_only_for_its_authored_slot_and_records_each_visit() {
+    let root = tempfile::tempdir().unwrap();
+    let mut project = fixture();
+    let choice = json!({"id":"door","type":"choice","options":[
+        {"text":"去山门","goto":"rain","conditions":[{"type":"stat_check","key":"lover","op":"==","value":9}]},
+        {"text":"留下","goto":"reply"}
+    ]});
+    project.stories.get_mut("main").unwrap()["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, choice);
+    let prepare = |slot: usize| {
+        prepare_request(
+            &project,
+            &json!({
+                "choices":{"main/door":slot}
+            }),
+        )
+        .unwrap()
+    };
+    let req = prepare(0);
+    let spec = specification(&req, Path::new("ffmpeg.exe"));
+    assert_eq!(spec["conditional_choices"], json!(["main/door"]));
+    assert!(specification(&prepare(1), Path::new("ffmpeg.exe"))
+        .get("conditional_choices")
+        .is_none());
+    let path = root.path().join("door.mp4");
+    let plan = Plan::new(&req, root.path(), &path).unwrap();
+    let mut first = marker("door", "choice", 1);
+    first["selected_option"] = json!(1);
+    let mut second = marker("door", "choice", 51);
+    second["selected_option"] = json!(0);
+    let visits = [
+        marker("intro", "wait", 0),
+        first,
+        marker("reply", "say", 25),
+        second,
+        marker("rain", "say", 70),
+        marker("end", "end", 100),
+    ];
+    let index = plan
+        .complete(&req, &observation(root.path(), &visits, 0, 101, false), 101)
+        .unwrap();
+    let source = root.path().join("test");
+    fs::write(&source, b"sample").unwrap();
+    let result = plan.publish(index, &source, &path, false).unwrap();
+    let message = result["message"].as_str().unwrap();
+    assert_eq!(message.matches("main/door").count(), 1);
+    assert!(!message.contains('{'));
+    let mut old = Document::open(&path).unwrap().index;
+    assert_eq!(old.visits[1].selected_option, Some(1));
+    assert_eq!(old.visits[3].selected_option, Some(0));
+    assert_eq!(old.settings.choices["main/door"], 0);
+    old.visits[1].selected_option = None;
+    assert_eq!(
+        old.completion_message(),
+        crate::i18n::key("video.progress.complete")
+    );
+    old.visits[0].selected_option = Some(2);
+    assert!(old.validate().is_err());
+}
+
+#[test]
 fn seek_both_ways_note_roundtrip_and_same_frame_occurrences() {
     let root = tempfile::tempdir().unwrap();
     let path = first(&fixture(), root.path());

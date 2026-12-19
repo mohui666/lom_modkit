@@ -7,7 +7,7 @@ use anyhow::{ensure, Result};
 pub(super) fn voiced(n: &Value) -> bool {
     n["type"] == "say" && n["voice"].as_str().is_some_and(|id| !id.is_empty())
 }
-fn speaker(n: &Value) -> &str {
+pub(super) fn speaker(n: &Value) -> &str {
     if n["mode"] == "offscreen" {
         n["speaker_name"].as_str().unwrap_or_default()
     } else if n["mode"] == "narrative" {

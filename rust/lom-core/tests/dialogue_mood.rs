@@ -1,3 +1,6 @@
+#[path = "support/released_parallel.rs"]
+mod released_parallel;
+
 use lom_core::{codegen, package, project::Project, validate};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -58,9 +61,9 @@ fn released_dialogues_keep_empty_mood_values_through_edit_save_export_and_reopen
     let directory = tempfile::tempdir().unwrap();
     let original = directory.path().join("unchanged.lommod");
     project.export(&original).unwrap();
-    assert_eq!(
-        package::read_package(&original).unwrap()["lua/main.lua"],
-        package::read_package(&fixture).unwrap()["lua/main.lua"]
+    released_parallel::assert_reexport(
+        &package::read_package(&original).unwrap()["lua/main.lua"],
+        &package::read_package(&fixture).unwrap()["lua/main.lua"],
     );
     let chapter = project.stories.get_mut("main").unwrap();
     let start = chapter["start"].clone();

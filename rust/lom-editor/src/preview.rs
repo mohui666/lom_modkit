@@ -1939,6 +1939,13 @@ impl Preview {
         &self.simulation_cache
     }
 
+    pub(crate) fn sync_screening(&mut self, story: &Value, revision: u64) -> &simulation::Cache {
+        if self.simulation_cache.synchronize_playback(story, revision) {
+            self.simulation = None;
+        }
+        &self.simulation_cache
+    }
+
     pub(crate) fn choose_route(
         &mut self,
         story: &Value,

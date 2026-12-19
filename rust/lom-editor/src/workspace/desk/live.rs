@@ -21,11 +21,37 @@ fn target(root: &Path, event: &Value, chapter: &str, id: &str) -> Result<PathBuf
         .join("playtest-status")
         .join(format!("{request}.live.json")))
 }
+const KEEPALIVE: Duration = Duration::from_secs(5);
+const REPLY_INTERVAL: Duration = Duration::from_millis(12);
+
+/// Group rapid edits without making a long drag wait until mouse-up. A
+/// persistent stream has a deadline set by the first unreported value.
+#[derive(Clone, Copy)]
+struct Pending {
+    first: Instant,
+    last: Instant,
+}
+impl Pending {
+    fn mark(change: &mut Option<Self>, now: Instant) {
+        change
+            .get_or_insert(Self {
+                first: now,
+                last: now,
+            })
+            .last = now;
+    }
+    fn due(self, sent: Instant) -> Instant {
+        (self.first + Duration::from_millis(32))
+            .min(self.last + Duration::from_millis(18))
+            .max(sent + Duration::from_millis(32))
+    }
+}
 struct Channel {
     visit: Value,
     path: PathBuf,
     nonce: String,
     sent: Instant,
+    next_read: Instant,
     result: String,
 }
 impl Channel {
@@ -46,17 +72,19 @@ impl Channel {
         atomic_write(&self.path, &bytes)?;
         self.nonce = nonce;
         self.sent = Instant::now();
+        self.next_read = self.sent + REPLY_INTERVAL;
         self.result.clear();
         Ok(())
     }
     fn read(&mut self) {
-        if !self.result.is_empty() {
+        if !self.result.is_empty() || Instant::now() < self.next_read {
             return;
         }
         if self.sent.elapsed() > Duration::from_secs(4) {
             self.result = "lost".into();
             return;
         }
+        self.next_read = Instant::now() + REPLY_INTERVAL;
         let file = self.path.with_file_name(format!(
             "{}.live-result.json",
             field(&self.visit, "request_id")
@@ -97,7 +125,7 @@ pub(super) struct Live {
     y: f32,
     wait: f64,
     channel: Option<Channel>,
-    changed: Option<Instant>,
+    changed: Option<Pending>,
     released: bool,
 }
 impl Live {
@@ -243,7 +271,7 @@ impl Panel for Live {
                 .clicked();
         });
         if dirty {
-            self.changed = Some(Instant::now());
+            Pending::mark(&mut self.changed, Instant::now());
         }
         ui.separator();
         let push = ui
@@ -268,6 +296,7 @@ impl Panel for Live {
                 path,
                 nonce: String::new(),
                 sent: Instant::now(),
+                next_read: Instant::now(),
                 result: String::new(),
             });
         }
@@ -277,14 +306,12 @@ impl Panel for Live {
         c.read();
         let update = self
             .changed
-            .is_some_and(|t| t.elapsed() > Duration::from_millis(120));
+            .is_some_and(|p| Instant::now() >= p.due(c.sent));
         if push
             || sound
             || hold
             || update
-            || (!self.released
-                && c.result == "received"
-                && c.sent.elapsed() > Duration::from_secs(5))
+            || (!self.released && c.result == "received" && c.sent.elapsed() >= KEEPALIVE)
         {
             let face = if self.n["portrait"] != before["portrait"] {
                 field(&self.n, "portrait")
@@ -300,7 +327,20 @@ impl Panel for Live {
             self.changed = None;
             self.released = hold;
         }
-        ui.ctx().request_repaint_after(Duration::from_millis(80));
+        // An acknowledged, unedited line only needs its keepalive. Input
+        // and new route events already wake the window independently.
+        if let Some(change) = self.changed {
+            ui.ctx().request_repaint_after(
+                change.due(c.sent).saturating_duration_since(Instant::now()),
+            );
+        }
+        if c.result.is_empty() {
+            ui.ctx()
+                .request_repaint_after(c.next_read.saturating_duration_since(Instant::now()));
+        } else if !self.released && c.result == "received" {
+            ui.ctx()
+                .request_repaint_after(KEEPALIVE.saturating_sub(c.sent.elapsed()));
+        }
         ui.separator();
         let ready = c.result == "received" && self.changed.is_none();
         ui.horizontal_wrapped(|ui| {
@@ -331,6 +371,22 @@ impl Panel for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_continuous_drag_is_bounded_and_a_single_edit_settles_early() {
+        let first = Instant::now();
+        let ms = Duration::from_millis;
+        let old = first - ms(100);
+        let mut pending = None;
+        Pending::mark(&mut pending, first);
+        assert_eq!(pending.unwrap().due(old), first + ms(18));
+        for offset in [4, 11, 18, 24, 31, 37] {
+            Pending::mark(&mut pending, first + ms(offset));
+            assert!(pending.unwrap().due(old) <= first + ms(32));
+        }
+        let mut next = None;
+        Pending::mark(&mut next, first + ms(33));
+        assert_eq!(next.unwrap().due(first + ms(32)), first + ms(64));
+    }
     #[test]
     fn visit_is_scoped_and_stale_or_untrusted_paths_are_rejected() {
         let mut event = json!({"kind":"enter","script":"s","node":"a","seq":1,"request_id":"abcde01234567890abcde01234567890"});

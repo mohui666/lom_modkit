@@ -1,7 +1,7 @@
 //! Reuse stage prefixes without retaining a full stage for every story node.
 use super::{effects, initial_state, text, Simulation};
 use serde_json::Value;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 const CHECKPOINT_STRIDE: usize = 64;
 const MAX_CHECKPOINTS: usize = 12;
@@ -10,8 +10,8 @@ const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Default)]
 struct Routes {
     has_nodes: bool,
-    nodes: BTreeMap<String, usize>,
-    previous: BTreeMap<String, Previous>,
+    nodes: HashMap<String, usize>,
+    previous: HashMap<String, Previous>,
     forks: BTreeMap<usize, Vec<String>>,
     incoming: Vec<Vec<usize>>,
 }
@@ -26,19 +26,24 @@ impl Routes {
         };
         let mut result = Self {
             has_nodes: true,
+            nodes: HashMap::with_capacity(nodes.len()),
+            previous: HashMap::with_capacity(nodes.len()),
             ..Self::default()
         };
-        let mut links: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut links: HashMap<&str, Vec<String>> = HashMap::with_capacity(nodes.len());
         for (index, node) in nodes.iter().enumerate() {
             if let Some(id) = node["id"].as_str() {
                 // The existing simulator applies the first duplicate ID, while
                 // route discovery includes links from every occurrence.
                 result.nodes.entry(id.to_owned()).or_insert(index);
             }
-            links
-                .entry(text(node, "id"))
-                .or_default()
-                .extend(lom_core::analysis::successors(story, index));
+            let targets = lom_core::analysis::successors(story, index);
+            match links.entry(text(node, "id")) {
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    e.insert(targets);
+                }
+                std::collections::hash_map::Entry::Occupied(mut e) => e.get_mut().extend(targets),
+            }
         }
         result.incoming.resize_with(nodes.len(), Vec::new);
         for (id, targets) in &links {
@@ -401,13 +406,29 @@ impl Cache {
         true
     }
 
-    pub(super) fn node_path(&self, target: &str) -> Vec<Option<usize>> {
-        self.routes
-            .path(target)
-            .unwrap_or_else(|| vec![target.to_owned()])
-            .iter()
-            .map(|id| self.routes.nodes.get(id).copied())
-            .collect()
+    pub(crate) fn node_index(&self, id: &str) -> Option<usize> {
+        self.routes.nodes.get(id).copied()
+    }
+
+    /// Keep the same first-duplicate and unreachable-step rules as the stage.
+    /// Follow the chosen parents without allocating an owned ID for every step.
+    pub(crate) fn node_path(&self, target: &str) -> Vec<Option<usize>> {
+        let mut cursor = target;
+        let mut path = Vec::new();
+        loop {
+            path.push(self.node_index(cursor));
+            let Some(parent) = self
+                .routes
+                .previous
+                .get(cursor)
+                .and_then(|p| p.node.as_deref())
+            else {
+                break;
+            };
+            cursor = parent;
+        }
+        path.reverse();
+        path
     }
 
     pub(super) fn update_line(&mut self, index: usize, node: &Value, revision: u64) -> bool {
@@ -433,6 +454,16 @@ impl Cache {
     }
 
     pub(super) fn synchronize(&mut self, story: &Value, revision: Option<u64>) -> bool {
+        self.synchronize_source(story, revision, true)
+    }
+
+    /// A screening player owns an immutable chapter and resets its cache when
+    /// restarting. It never needs a second copy for detecting partial edits.
+    pub(super) fn synchronize_playback(&mut self, story: &Value, revision: u64) -> bool {
+        self.synchronize_source(story, Some(revision), false)
+    }
+
+    fn synchronize_source(&mut self, story: &Value, revision: Option<u64>, editable: bool) -> bool {
         if revision.is_some() && revision == self.revision
             || self
                 .story
@@ -465,7 +496,8 @@ impl Cache {
         // A tracked import already has a document revision. Its checkpoints
         // rebuild on changes, so copying all the immutable source AST here
         // buys nothing and delays every edit on a large original chapter.
-        let remember_story = revision.is_none() || story.get("vanilla_import").is_none();
+        let remember_story =
+            editable && (revision.is_none() || story.get("vanilla_import").is_none());
         let chapter = text(story, "id").to_owned();
         let mut choices = if chapter == self.chapter {
             std::mem::take(&mut self.choices)
@@ -691,6 +723,21 @@ mod tests {
             super::super::simulate_until(story, target, false)
         );
         assert_eq!(actual.after, super::super::simulate(story, target));
+    }
+
+    #[test]
+    fn screening_uses_the_same_states_without_an_edit_snapshot() {
+        let story = json!({"start":"a","nodes":[
+            {"id":"a","type":"say","character":"player","text":"还没来。"},
+            {"id":"b","type":"music","name":"theme"},
+            {"id":"c","type":"say","character":"player","text":"到了！"}]});
+        let mut cache = Cache::default();
+        assert!(cache.synchronize_playback(&story, 1));
+        assert!(!cache.synchronize(&story, Some(1)));
+        assert_eq!(cache.node_path("c"), [Some(0), Some(1), Some(2)]);
+        assert!(cache.story.is_none());
+        assert_states(&mut cache, &story, "c");
+        assert_states(&mut cache, &story, "b");
     }
 
     #[test]

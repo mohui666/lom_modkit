@@ -109,9 +109,11 @@ output 省略时直接打开原输入，不自动保存。打开目标不存在�
 
 参数和编辑器「生成视频」共用后端。默认 scope=chapter，script 为作品入口章节；scope=project 从作品入口播放并沿章节连线继续，不能另填 script/node。scope=step 必须指定 script 和 node，从该步骤开始并继续沿连线播放；node 不用于 chapter 范围。默认 1920×1080、30 FPS；width/height 须同时指定，只支持 1280×720 或 1920×1080，fps 为30或60。auto_speed 为 game/slow/standard/fast，game 沿用游戏自动播放速度。choices 为 `章节ID/选项步骤ID → 从0开始的选项序号`，未指定的选项默认选首个可用项；choice_hold 为选项停留秒数，范围0～30、默认1.5。
 
+每次经过普通选项时按当前条件判断。若预设项有解锁条件且尚未解锁，改选原列表中首个可用项，保留原预设。完成结果的 `message` 用从 1 开始的项号提示改选。索引 `.lomvideo.json` 中的 `settings.choices` 保存预设，`visits[].selected_option` 保存本次实际选择，两者均按原列表从 0 编号。旧索引可能没有实际项号。例如预设为 0、第一次锁定而第二次解锁时，同一步骤两次的 `selected_option` 可以分别为 1 和 0。无可用项、预设越界或片段终点未到达时仍报错。
+
 `scope=segment` 需要当前章节的 `script`、起点 `node` 和终点 `end_node`。例如将请求中的范围设为 `"scope":"segment","script":"main","node":"greeting","end_node":"farewell"`。起止两步均录入成片，路径按实际剧情连线执行；提前结束或离开章节时返回错误。成功结果额外包含 `end_node`。
 
-output 为 `.mp4`，父目录须已存在；默认拒绝覆盖，明确填 overwrite=true 才允许成片完成后原子替换。失败不改写已有文件。路径相对请求 JSON 所在目录，runtime 省略时用内置 Host。
+output 为 `.mp4`，父目录须已存在。默认拒绝覆盖，明确填 `overwrite=true` 才允许替换。Windows 会在录制前和落盘前检查已有 MP4 与配套索引是否允许替换。文件持续被占用时会指出具体路径，可以改用新文件名。重录对比须在旧片所在目录另存。路径相对请求 JSON 所在目录，runtime 省略时用内置 Host。
 
 background 默认 true：在独立桌面中启动游戏原生渲染进程，不弹出窗口、不切换当前游戏，任务结束后自动退出；使用任务内的临时 Host、演出包和独立存档目录。后台模式只接受当前编辑器配套 Host，复用游戏文件与 BepInEx 核心，不复制整套游戏。仍消耗 CPU、GPU 与编码资源，运行时保持命令行进程即可。显式 background=false 使用原有前台游戏流程，需保持游戏运行，请勿最小化或调整游戏窗口。
 
