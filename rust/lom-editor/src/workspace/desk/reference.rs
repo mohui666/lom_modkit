@@ -26,40 +26,6 @@ struct Hit {
     place: String,
     time: String,
     hay: String,
-    signals: [u8; 3],
-}
-fn signals(e: &Excerpt, text: &str, cmd: &str) -> [u8; 3] {
-    let clue = |words: &[&str]| words.iter().any(|w| text.contains(w));
-    let fall = clue(&[
-        "倒地",
-        "倒下",
-        "摔倒",
-        "仆倒",
-        "跌倒",
-        "摔在地",
-        "昏倒",
-        "倒在地",
-        "倒了下去",
-    ]);
-    let clash = clue(&["对峙", "对视", "对望", "相持", "怒视", "相向", "剑拔弩张"]);
-    let sword = clue(&[
-        "拔剑",
-        "拔出长剑",
-        "抽剑",
-        "拔刀",
-        "出鞘",
-        "拔出剑",
-        "掣剑",
-        "抽出剑",
-    ]);
-    let rotation = cmd.contains("rotate ") && !cmd.contains("resetrotation");
-    let motion = cmd.contains("moveoffset") && cmd.contains(",-");
-    let fight = cmd.contains("sword_") || cmd.contains("swordfight") || cmd.contains("swordblock");
-    [
-        6 * fall as u8 + 2 * rotation as u8 + motion as u8,
-        6 * clash as u8 + 2 * e.opposed as u8 + (e.opposed && cmd.contains("show ")) as u8,
-        6 * sword as u8 + 2 * fight as u8,
-    ]
 }
 struct Index {
     rows: Vec<Hit>,
@@ -119,15 +85,7 @@ impl Index {
                     }
                 }
                 let text = norm(&e.text);
-                let actions = norm(&e.actions.join(" "));
-                let signals = signals(&e, &text, &actions);
-                let hay = format!(
-                    "{} {} {text} {actions} {actors} {} {}",
-                    script.to_lowercase(),
-                    e.key.to_lowercase(),
-                    norm(&place),
-                    norm(&time)
-                );
+                let hay = format!("{} {} {text}", norm(&script), norm(&e.key));
                 if !e.speaker.is_empty() {
                     index
                         .speakers
@@ -143,7 +101,6 @@ impl Index {
                     place,
                     time,
                     hay,
-                    signals,
                 });
             }
         }
@@ -368,12 +325,7 @@ impl Query {
     fn run(&self, index: &Index) -> (usize, Vec<usize>) {
         let [phrase, actor, place, time] =
             [&self.phrase, &self.actor, &self.where_, &self.time].map(|x| norm(x.trim()));
-        let intent = match phrase.as_str() {
-            "倒地" | "人物倒地" | "倒下" | "転倒" | "쓰러짐" => Some(0),
-            "对峙" | "两人对峙" | "対峙" | "대치" => Some(1),
-            "拔剑" | "突然拔剑" | "抜刀" | "발도" => Some(2),
-            _ => None,
-        };
+        let words: Vec<_> = phrase.split_whitespace().collect();
         let mut ranked = Vec::new();
         for (i, r) in index.rows.iter().enumerate() {
             if self.mode == 1 && r.e.speaker.is_empty() {
@@ -395,29 +347,21 @@ impl Query {
             {
                 continue;
             }
-            let score = if let Some(j) = intent.filter(|_| self.mode == 0) {
-                let signal = r.signals[j];
-                if signal == 0 {
-                    continue;
-                }
-                signal as usize
+            if !words.iter().all(|p| r.hay.contains(p)) {
+                continue;
+            }
+            let score = if self.mode == 2 {
+                usize::from(!r.place.trim().is_empty())
+                    + usize::from(!r.time.trim().is_empty())
+                    + usize::from(!r.e.actions.is_empty())
+                    + usize::from(!actor.is_empty() && norm(&r.who).contains(&actor))
             } else {
-                if !phrase.split_whitespace().all(|p| r.hay.contains(p)) {
-                    continue;
-                }
-                if self.mode == 2 {
-                    usize::from(!r.place.trim().is_empty())
-                        + usize::from(!r.time.trim().is_empty())
-                        + usize::from(!r.e.actions.is_empty())
-                        + usize::from(!actor.is_empty() && norm(&r.who).contains(&actor))
-                } else {
-                    usize::from(!phrase.is_empty() && r.e.text.contains(&phrase))
-                }
+                0
             };
             ranked.push((std::cmp::Reverse(score), i));
         }
-        ranked.sort_unstable();
         if self.mode == 2 {
+            ranked.sort_unstable();
             let mut scenes = BTreeSet::new();
             ranked.retain(|&(_, i)| {
                 let r = &index.rows[i];
@@ -430,6 +374,60 @@ impl Query {
         )
     }
 }
+/// Return original UTF-8 ranges even when case folding changes a character's byte length.
+fn matches_in(line: &str, phrase: &str) -> Vec<std::ops::Range<usize>> {
+    if phrase.trim().is_empty() {
+        return vec![];
+    }
+    let folded = norm(line);
+    let mut offsets = Vec::with_capacity(folded.len());
+    for (i, ch) in line.char_indices() {
+        let end = i + ch.len_utf8();
+        let bytes = ch.to_lowercase().map(char::len_utf8).sum();
+        offsets.extend(std::iter::repeat_n((i, end), bytes));
+    }
+    if offsets.len() != folded.len() {
+        return vec![];
+    }
+    let mut hits = Vec::new();
+    for word in norm(phrase).split_whitespace() {
+        for (at, _) in folded.match_indices(word) {
+            hits.push(offsets[at].0..offsets[at + word.len() - 1].1);
+        }
+    }
+    hits.sort_unstable_by_key(|hit| hit.start);
+    hits
+}
+
+fn show_line(ui: &mut egui::Ui, row: &Hit, phrase: &str) {
+    let line = &row.e.text;
+    let hits = matches_in(line, phrase);
+    if hits.is_empty() {
+        ui.strong(format!("{}  {line}", row.who));
+        return;
+    }
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let plain = egui::TextFormat::simple(font, ui.visuals().strong_text_color());
+    let mut marked = plain.clone();
+    marked.background = ui.visuals().selection.bg_fill;
+    marked.color = ui.visuals().selection.stroke.color;
+    marked.underline = egui::Stroke::new(1.0, marked.color);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&format!("{}  ", row.who), 0., plain.clone());
+    let mut pos = 0;
+    for hit in hits {
+        if hit.start > pos {
+            job.append(&line[pos..hit.start], 0., plain.clone());
+        }
+        if hit.end > pos {
+            job.append(&line[pos.max(hit.start)..hit.end], 0., marked.clone());
+            pos = hit.end;
+        }
+    }
+    job.append(&line[pos..], 0., plain);
+    ui.label(job);
+}
+
 pub(super) struct Browse {
     query: Query,
     cache: Option<(u64, Query)>,
@@ -475,14 +473,7 @@ impl Panel for Browse {
         let index = a.references.ready.as_ref().unwrap();
         ui.horizontal_wrapped(|ui| {
             ui.label(t("find"));
-            ui.add(egui::TextEdit::singleline(&mut self.query.phrase).desired_width(190.));
-            if self.query.mode == 0 {
-                for tag in ["fall", "opposed", "sword"] {
-                    if ui.button(t(tag)).clicked() {
-                        self.query.phrase = t(tag);
-                    }
-                }
-            }
+            ui.add(egui::TextEdit::singleline(&mut self.query.phrase).desired_width(300.));
             if ui.button(t("clear")).clicked() {
                 self.query = Query {
                     mode: self.query.mode,
@@ -552,7 +543,7 @@ impl Panel for Browse {
                 ui.strong(format!("{}  ·  {}  ·  L{}", r.script, r.e.key, r.e.line));
                 ui.label(format!("{}   {}", r.place, r.time));
                 ui.weak(index.neighbor(i, -1));
-                ui.strong(format!("{}  {}", r.who, r.e.text));
+                show_line(ui, r, &self.query.phrase);
                 ui.weak(index.neighbor(i, 1));
                 ui.separator();
                 if r.e.opposed {
@@ -593,14 +584,75 @@ impl Panel for Browse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn sample() -> Index {
+        let rows = [
+            "长剑出鞘。",
+            "拔剑！",
+            "二人相向。",
+            "倒地。",
+            "他倒下了。",
+            "剑在鞘中。",
+        ]
+        .into_iter()
+        .map(|text| Hit {
+            script: "S1".into(),
+            e: Excerpt {
+                text: text.into(),
+                actions: vec!["PlaySound Sword_001".into(), "Rotate a".into()],
+                opposed: true,
+                ..Default::default()
+            },
+            who: "小甲".into(),
+            actors: "小甲 小乙".into(),
+            place: "广场".into(),
+            time: "白天".into(),
+            hay: format!("s1 {}", norm(text)),
+        })
+        .collect();
+        Index {
+            rows,
+            speakers: BTreeMap::new(),
+            chapters: 1,
+        }
+    }
     #[test]
-    fn rank_literal_and_inferred_separately() {
-        let e = Excerpt {
-            opposed: true,
+    fn searches_literal_text_without_expanding_actions_or_synonyms() {
+        let idx = sample();
+        let run = |s: &str| {
+            Query {
+                phrase: s.into(),
+                ..Default::default()
+            }
+            .run(&idx)
+            .1
+        };
+        assert_eq!(run(" 剑出鞘 "), [0]);
+        assert_eq!(run("S1 劍出鞘"), [0]);
+        assert_eq!(run("拔剑"), [1]);
+        assert_eq!(run("倒地"), [3]);
+        assert!(run("对峙").is_empty());
+        assert!(run("突然拔剑").is_empty());
+        assert!(run("Sword_001").is_empty());
+        assert_eq!(run("剑 鞘"), [0, 5]);
+    }
+    #[test]
+    fn direct_search_respects_filters_and_marks_original_spelling() {
+        let idx = sample();
+        let mut q = Query {
+            phrase: "剑出鞘".into(),
+            actor: "小甲 小乙".into(),
+            where_: "广场".into(),
+            time: "白天".into(),
             ..Default::default()
         };
-        assert!(signals(&e, "拔剑", "")[2] > signals(&e, "", "playsound sword_001")[2]);
-        assert_eq!(signals(&Excerpt::default(), "", ""), [0, 0, 0]);
-        assert_eq!(signals(&e, "", "")[1], 2);
+        assert_eq!(q.run(&idx), (1, vec![0]));
+        q.time = "夜晚".into();
+        assert_eq!(q.run(&idx).0, 0);
+        let s = "先聽雲劍出鞘，後收劍。";
+        let words: Vec<_> = matches_in(s, "剑出鞘 收剑")
+            .into_iter()
+            .map(|i| &s[i])
+            .collect();
+        assert_eq!(words, ["劍出鞘", "收劍"]);
     }
 }

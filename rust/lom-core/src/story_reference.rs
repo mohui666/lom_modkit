@@ -142,12 +142,17 @@ pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerp
                     let op = atom(t, 2);
                     let args = t
                         .iter()
-                        .skip(6)
-                        .take_while(|x| x.value != ")")
+                        .skip(5)
+                        .take_while(|x| x.string || x.value != ")")
+                        .skip(1) // comma after the character ID, if present
                         .take(10)
                         .map(|v| v.value.as_str())
                         .collect::<String>();
-                    actions.push(format!("{op} {id} {args}"));
+                    actions.push(if args.is_empty() {
+                        format!("{op} {id}")
+                    } else {
+                        format!("{op} {id} {args}")
+                    });
                     participants.insert(id.to_owned());
                 }
             }
@@ -200,6 +205,21 @@ pub fn scan(source: &str, translations: &BTreeMap<String, String>) -> Vec<Excerp
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_argument_actions_end_before_the_next_call() {
+        let rows = scan(
+            r#"characters.RestoreRotation("a")
+               characters.Focus("a")
+               characters.GetPortrait("b", "normal")
+               say("line")"#,
+            &BTreeMap::new(),
+        );
+        assert_eq!(
+            rows[0].actions,
+            ["RestoreRotation a", "Focus a", "GetPortrait b normal"]
+        );
+    }
+
     #[test]
     fn literal_calls_and_branches_do_not_leak_stage_or_speaker() {
         let source = r#"

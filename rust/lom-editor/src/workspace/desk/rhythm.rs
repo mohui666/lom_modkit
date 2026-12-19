@@ -154,12 +154,12 @@ impl Rhythm {
     }
     fn start(&mut self, c: &str, record: bool) {
         self.elapsed = 0.;
-        self.last = Instant::now();
         self.held = None;
         self.record = record;
         self.play = true;
         self.audio.stop();
         self.audio.enter(c, &self.line);
+        self.last = Instant::now();
     }
     fn stop(&mut self) {
         self.play = false;
@@ -332,17 +332,20 @@ impl Panel for Rhythm {
         let end = self.voice.unwrap_or(0.).max(total).max(0.25);
         if self.play {
             let now = Instant::now();
-            let dt = now.duration_since(self.last).as_secs_f64();
-            self.last = now;
+            let buffering = self.audio.buffering();
             self.audio.update_at(
                 &a.project,
                 &a.tools_panel.game_directory(),
                 true,
                 self.elapsed + self.held.map_or(0., |start| start.elapsed().as_secs_f64()),
             );
-            if !self.audio.buffering() && self.held.is_none() {
-                self.elapsed += dt;
+            // Opening the Windows output stream can block for a full second.
+            // Measure playback from the moment the first sample is ready.
+            if !buffering && !self.audio.buffering() && self.held.is_none() {
+                self.elapsed += now.duration_since(self.last).as_secs_f64();
             }
+            let now = if buffering { Instant::now() } else { now };
+            self.last = now;
             if self.record {
                 use egui::Key;
                 if ui.input(|i| i.key_pressed(Key::Space))
