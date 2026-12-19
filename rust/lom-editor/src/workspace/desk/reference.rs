@@ -411,7 +411,7 @@ fn show_line(ui: &mut egui::Ui, row: &Hit, phrase: &str) {
     let mut marked = plain.clone();
     marked.background = ui.visuals().selection.bg_fill;
     marked.color = ui.visuals().selection.stroke.color;
-    marked.underline = egui::Stroke::new(1.0, marked.color);
+    marked.underline = egui::Stroke::new(1.0_f32, marked.color);
     let mut job = egui::text::LayoutJob::default();
     job.append(&format!("{}  ", row.who), 0., plain.clone());
     let mut pos = 0;
