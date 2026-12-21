@@ -16,6 +16,7 @@ const INSPECTION_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 const CONTENT_HASH: &str = "package-content.sha256";
 const STORY_HASH: &str = "story-lua.sha256";
 pub type Entries = BTreeMap<String, Vec<u8>>;
+pub mod shared_media;
 
 pub fn canonical_archive_name(name: &str) -> Result<String> {
     ensure!(
@@ -253,6 +254,7 @@ pub fn read_package(path: &Path) -> Result<Entries> {
     Ok(entries)
 }
 pub(crate) struct Documents {
+    pub(crate) media: Vec<(String, String)>,
     pub(crate) manifest: Value,
     pub(crate) scenario: Option<Value>,
     pub(crate) stories: BTreeMap<String, Value>,
@@ -273,13 +275,15 @@ fn validate_entries(entries: &Entries) -> Result<Documents> {
     let manifest = read_manifest(entries)?;
     validate::validate_manifest(&manifest)?;
     verify_integrity(entries)?;
-    let stories = verify_story_lua_pairs(entries, &manifest)?;
-    finish_documents(entries, manifest, stories)
+    let media = shared_media::validate(entries, &manifest)?;
+    let stories = verify_story_lua_pairs(entries, &manifest, &media)?;
+    finish_documents(entries, manifest, stories, media)
 }
 fn finish_documents(
     entries: &Entries,
     manifest: Value,
     stories: BTreeMap<String, Value>,
+    media: Vec<(String, String)>,
 ) -> Result<Documents> {
     let scenario = if crate::scenario::enabled(&manifest) {
         let config: Value =
@@ -294,6 +298,7 @@ fn finish_documents(
         None
     };
     Ok(Documents {
+        media,
         manifest,
         scenario,
         stories,
@@ -335,11 +340,12 @@ fn inspect(path: &Path, load_project: bool) -> Result<(Value, Option<crate::proj
         let documents = manifest.and_then(|manifest| {
             // Report the source comparison even if an independent check fails, but
             // keep the import error in its usual manifest/integrity/source order.
-            let stories = verify_story_lua_pairs(&entries, &manifest);
+            let media = shared_media::validate(&entries, &manifest)?;
+            let stories = verify_story_lua_pairs(&entries, &manifest, &media);
             source_lua_match = stories.is_ok();
             validate::validate_manifest(&manifest)?;
             integrity?;
-            finish_documents(&entries, manifest, stories?)
+            finish_documents(&entries, manifest, stories?, media)
         });
         let (rows, package_hash) = match worker {
             Some(h) => h
@@ -398,7 +404,7 @@ fn inspection_details(file: &File, entries: &Entries) -> Result<(Vec<Value>, Str
 /// Hashes establish byte consistency only. Independently compile the authored
 /// documents so rewriting both hashes cannot conceal substituted executable Lua.
 /// Bundled resources are confined to a disposable directory, never registered.
-fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMap<String, Value>> {
+fn verify_story_lua_pairs(entries: &Entries, manifest: &Value, media: &[(String,String)]) -> Result<BTreeMap<String, Value>> {
     let mut stories = BTreeMap::new();
     let declared_deltas = delta_ids(manifest)?;
     let mut actual_deltas = BTreeSet::new();
@@ -490,7 +496,7 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
     ensure!(overrides == declared, "原版章节补丁声明与 Story 不一致");
     let catalog =
         validate::extend_portrait_catalog(&content::archive_character_extensions(entries)?);
-    let resources = crate::codegen::CompileContent::Archive(entries, &catalog);
+    let resources = crate::codegen::CompileContent::Archive(entries, &catalog, media);
     for (path, packaged) in entries
         .iter()
         .filter(|(path, _)| path.starts_with("lua/") && path.ends_with(".lua"))
@@ -2554,7 +2560,7 @@ pub fn materialize_vanilla_deltas(request: &Value) -> Result<Value> {
     }
     let catalog =
         validate::extend_portrait_catalog(&content::archive_character_extensions(&entries)?);
-    let resources = crate::codegen::CompileContent::Archive(&entries, &catalog);
+    let resources = crate::codegen::CompileContent::Archive(&entries, &catalog, &[]);
     let mut stories = json!({});
     let mut scripts = json!({});
     let mut texts = json!({"base": {}});

@@ -42,6 +42,7 @@ fn dictionaries() -> &'static [Value; 4] {
             include_str!("../data/i18n/common.json"),
             include_str!("../data/i18n/workspace.json"),
             include_str!("../data/i18n/usability.json"),
+            include_str!("../data/i18n/compression.json"),
             include_str!("../data/i18n/quick_tools.i18n.json"),
             include_str!("../data/i18n/viewer.i18n.json"),
             include_str!("../data/i18n/presentation.i18n.json"),

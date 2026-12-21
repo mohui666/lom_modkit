@@ -236,6 +236,7 @@ namespace MortalModHost
                 TestStoryLuaIntegrity();
                 TestManifestIdentifiers();
                 TestPackageFingerprint();
+                TestSharedMedia();
                 TestPreviewPackagePrecedence();
                 TestCompatibilityBeforePackagePrecedence();
                 TestAtomicPackageIdentitySelection();
@@ -915,6 +916,34 @@ namespace MortalModHost
             {
                 Directory.Delete(modsDir, recursive: true);
             }
+        }
+
+        private static void TestSharedMedia()
+        {
+            string dir = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "lom_shared_" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                string path = Path.Combine(dir, "shared.lommod");
+                foreach (string source in new [] { "assets/user/image/demo.a/a.png", "lua/main.lua", "assets/user/image/demo.b/b.png" })
+                {
+                    WriteV3Zip(path,
+                        ("manifest.json", "{\"format\":3,\"package_format\":3,\"story_schema\":2,\"content_schema\":1,\"id\":\"sharing\",\"campaign_id\":\"sharing-campaign\",\"entry\":\"main\",\"min_host_version\":\"1.8.5\",\"campaign\":{\"new_game\":true}}"),
+                        ("lua/main.lua", "say(\"one\")"),
+                        ("assets/user/image/demo.a/a.png", "image"),
+                        ("assets/user/image/demo.b/content.json", "{\"schema\":1,\"id\":\"demo.b\",\"type\":\"image\",\"name\":\"B\",\"files\":{\"main\":\"b.png\"}}"),
+                        ("asset-aliases.json", "[[\"assets/user/image/demo.b/b.png\",\"" + source + "\"]]"));
+                    var warnings = new List<string>();
+                    var mods = ModLoader.ScanMods(dir, _ => { }, warnings.Add);
+                    if (source.EndsWith("/a.png"))
+                    {
+                        Assert(mods.Count == 1 && mods[0].UserContents.ContainsKey("demo.b"), string.Join("\n", warnings));
+                        Assert(ReferenceEquals(mods[0].UserContents["demo.b"].Bytes, mods[0].Assets[source]), "未共享图片");
+                    }
+                    else Assert(mods.Count == 0, "允许了非法共享素材来源 " + source);
+                    File.Delete(path);
+                }
+            }
+            finally { Directory.Delete(dir, true); }
         }
 
         private static void TestPackageFingerprint()

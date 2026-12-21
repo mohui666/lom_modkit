@@ -241,11 +241,13 @@ pub(crate) fn resolve_project_metadata(assets: &crate::project::Assets, kind: &s
     )
 }
 
-pub(crate) fn resolve_archive_metadata(entries: &crate::package::Entries, kind: &str, id: &str) -> Result<Value> {
+pub(crate) fn resolve_archive_metadata(entries: &crate::package::Entries, media: &[(String, String)], kind: &str, id: &str) -> Result<Value> {
     resolve_indexed_metadata(
         kind, id,
         |key| entries.get(key).map(|bytes| parse_content_json(bytes)).transpose(),
-        |key| Ok(entries.get(key).map(|bytes| bytes.len() as u64)),
+        |key| Ok(entries.get(key).or_else(|| {
+            media.iter().find(|(name, _)| name == key).and_then(|(_, source)| entries.get(source))
+        }).map(|bytes| bytes.len() as u64)),
     )
 }
 

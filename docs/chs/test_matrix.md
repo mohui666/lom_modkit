@@ -1,6 +1,12 @@
 # 测试入口与验证边界
 
-本版变化见 [1.8.4 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.4)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.8.5 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.5)。本页记录测试入口、观察结果和覆盖范围。
+
+## 智能压缩导出
+
+用立绘、背景、CG、GIF 和 WAV 对照普通导出和三档压缩。分别检查同一 ID 多次引用、不同 ID 使用相同文件和不同文件三种情况。无损包逐张比对像素，核对声音字节。有损包检查透明通道、图片尺寸和 OGG 解码。回读后编辑、普通导出并重开，检查原工程不变。用 Host 离线测试验证图片与音频共享，拒绝链式引用、脚本重定向和路径冲突。
+
+额外的大素材回归测试需将 `LOM_COMPRESSION_TEST_DIR` 设为尚不存在的临时目录，再运行 `cargo test --locked -p lom-editor --bin lom-editor bulk_compression -- --ignored --nocapture`。
 
 ## 秘籍目录
 

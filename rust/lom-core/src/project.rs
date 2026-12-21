@@ -250,6 +250,10 @@ impl Project {
             story_subdir: true,
             has_manifest: true,
         };
+        for (name, source) in documents.media {
+            let asset = project.assets.get(&source).context("共享素材源文件缺失")?.clone();
+            project.assets.insert(name, asset);
+        }
         for (id, story) in documents.stories {
             project.insert_story(story, PathBuf::from(format!("{id}.json")))?;
         }

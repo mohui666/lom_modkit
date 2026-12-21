@@ -12,6 +12,7 @@ mkdir -p "$APP/Contents/Resources/asset-extractor"
 cp "$ROOT/target/release/lom-asset-extractor" "$APP/Contents/Resources/asset-extractor/"
 cp "$ROOT/target/release/lom-editor" "$APP/Contents/MacOS/lom-editor"
 cp "$ROOT/target/release/lomc" "$APP/Contents/MacOS/lomc"
+cp "$ROOT/editor/assets/compression-licenses.txt" "$APP/Contents/Resources/"
 # Bundle an already built managed Host; this does not install or launch the game.
 HOST_INPUT=${HOST_RUNTIME_DIR:-"$ROOT/runtime/MortalModHost/bin/Release/net48"}
 if [ -f "$HOST_INPUT/MortalModHost.dll" ] && [ -f "$HOST_INPUT/NVorbis.dll" ]; then

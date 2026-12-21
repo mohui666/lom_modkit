@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 
 namespace MortalModHost
@@ -668,6 +669,51 @@ namespace MortalModHost
         /// 读取 assets/user/&lt;type&gt;/&lt;id&gt;/content.json 与主文件。
         /// 路径不合法、metadata 损坏或文件缺失只警告跳过，不拖垮整包。
         /// </summary>
+        private static bool IsSharedMedia(string path)
+        {
+            return path.StartsWith("assets/user/", StringComparison.Ordinal)
+                && path.Split('/').Length == 5
+                && (IsImageAsset(path) || path.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase)
+                    || path.EndsWith(".wav", StringComparison.OrdinalIgnoreCase));
+        }
+
+        // Resolve only verified, physical media entries. No redirected metadata,
+        // scripts, chained aliases or duplicate logical paths.
+        private static void LoadSharedMedia(ModPackage package, ZipArchive zip,
+            Dictionary<string, ZipArchiveEntry> entries)
+        {
+            var map = zip.GetEntry("asset-aliases.json");
+            if (map == null) return;
+            if (!RuntimeCompatibility.RequiresAtLeast(package.MinHostVersion, "1.8.5") || map.Length > 1024 * 1024)
+                throw new FormatException("共享素材要求 Host 1.8.5 且索引不得超过 1 MiB");
+            var pairs = MiniJson.Parse(ReadEntryText(map)) as List<object>;
+            if (pairs == null || pairs.Count == 0 || pairs.Count + zip.Entries.Count > MaxArchiveEntries)
+                throw new FormatException("共享素材索引为空或还原后条目过多");
+            var aliases = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+            foreach (var item in pairs)
+            {
+                var pair = item as List<object>;
+                if (pair == null || pair.Count != 2 || !(pair[0] is string) || !(pair[1] is string))
+                    throw new FormatException("共享素材索引格式错误");
+                string name = ValidateArchivePath((string)pair[0]);
+                string source = ValidateArchivePath((string)pair[1]);
+                var entry = zip.GetEntry(source);
+                if (entry == null || !IsSharedMedia(name) || !IsSharedMedia(source)
+                    || !ContentRef.IsSafePackageRelative(name) || !ContentRef.IsSafePackageRelative(source)
+                    || !string.Equals(Path.GetExtension(name), Path.GetExtension(source), StringComparison.OrdinalIgnoreCase)
+                    || aliases.ContainsKey(name))
+                    throw new FormatException("共享素材路径无效：" + name);
+                aliases.Add(name, entry);
+            }
+            ValidateArchivePaths(zip, aliases.Keys);
+            foreach (var pair in aliases)
+            {
+                entries.Add(pair.Key, pair.Value);
+                if (IsImageAsset(pair.Key))
+                    package.Assets[NormalizeAssetPath(pair.Key)] = package.Assets[NormalizeAssetPath(pair.Value.FullName)];
+            }
+        }
+
         private static void LoadUserContents(ModPackage package, ZipArchive zip, Action<string> logWarn)
         {
             var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
@@ -686,6 +732,8 @@ namespace MortalModHost
                 }
                 entries[path] = entry;
             }
+            LoadSharedMedia(package, zip, entries);
+            var audioBytes = new Dictionary<ZipArchiveEntry, byte[]>();
 
             foreach (var pair in entries)
             {
@@ -694,7 +742,7 @@ namespace MortalModHost
                 try
                 {
                     string json = ReadEntryText(pair.Value);
-                    UserContent content = ParseUserContent(package, pair.Key, json, entries, logWarn);
+                    UserContent content = ParseUserContent(package, pair.Key, json, entries, audioBytes, logWarn);
                     if (content != null)
                     {
                         if (content.Gameplay != null && ModDisclosurePolicy.IsDevelopmentPreviewPackage(package))
@@ -730,6 +778,7 @@ namespace MortalModHost
             string metaPath,
             string json,
             Dictionary<string, ZipArchiveEntry> entries,
+            Dictionary<ZipArchiveEntry, byte[]> audioBytes,
             Action<string> logWarn)
         {
             var root = MiniJson.Parse(json) as Dictionary<string, object>;
@@ -785,7 +834,7 @@ namespace MortalModHost
                 return new UserContent { Id = id, Type = type, Name = name, MainFile = mainFile,
                     Gameplay = CustomGameplayDefinition.Parse(root, type) };
             if (type == "audio")
-                return ParseAudioContent(package, expectedDir, id, name, mainFile, root, entries);
+                return ParseAudioContent(package, expectedDir, id, name, mainFile, root, entries, audioBytes);
             if (type == "character")
                 return ParseCharacterContent(package, expectedDir, id, name, mainFile, root, entries);
             if (type == "image")
@@ -819,7 +868,8 @@ namespace MortalModHost
             string name,
             string mainFile,
             Dictionary<string, object> root,
-            Dictionary<string, ZipArchiveEntry> entries)
+            Dictionary<string, ZipArchiveEntry> entries,
+            Dictionary<ZipArchiveEntry, byte[]> audioBytes)
         {
             string audioKind = GetString(root, "audio_kind", required: true);
             if (audioKind != "music" && audioKind != "sound" && audioKind != "env")
@@ -830,7 +880,12 @@ namespace MortalModHost
                 throw new FormatException("用户音频只支持 .ogg / .wav");
 
             string audioPath = expectedDir + "/" + mainFile;
-            byte[] bytes = ReadZipBytes(package, entries, audioPath, "音频");
+            ZipArchiveEntry entry;
+            if (!entries.TryGetValue(audioPath, out entry))
+                throw new FormatException("缺少音频文件 " + audioPath);
+            byte[] bytes;
+            if (!audioBytes.TryGetValue(entry, out bytes))
+                audioBytes[entry] = bytes = ReadZipBytes(package, entries, audioPath, "音频");
             return new UserContent
             {
                 Id = id,
@@ -1168,7 +1223,7 @@ namespace MortalModHost
             }
         }
 
-        private static void ValidateArchivePaths(ZipArchive zip)
+        private static void ValidateArchivePaths(ZipArchive zip, IEnumerable<string> aliases = null)
         {
             if (zip.Entries.Count > MaxArchiveEntries)
                 throw new FormatException("包内条目数超过 " + MaxArchiveEntries + " 上限");
@@ -1176,9 +1231,9 @@ namespace MortalModHost
             var foldedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var filePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var directoryPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in zip.Entries)
+            foreach (string name in zip.Entries.Select(e => e.FullName).Concat(aliases ?? Enumerable.Empty<string>()))
             {
-                string path = ValidateArchivePath(entry.FullName);
+                string path = ValidateArchivePath(name);
                 if (!exactPaths.Add(path))
                     throw new FormatException("包内存在重复路径：" + path);
                 string existing;
