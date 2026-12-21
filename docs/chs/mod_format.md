@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.8.4 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
+1.8.5 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -27,6 +27,7 @@ lua/<locale>/<id>.lua  # 本地化包必填，完整的 locale 专用编译产�
 texts/<locale>.json    # 本地化包必填，locale 专用已读文本表
 story-lua.sha256       # package_format=3 必填，Story/Lua 成对 SHA-256
 package-content.sha256 # 必填，压缩无关的逻辑包内容 SHA-256
+asset-aliases.json     # 可选，用户媒体共享索引（Host ≥1.8.5）
 assets/                # 可选，自定义资源
                        #   图片：结局插图 / 人物介绍图 PNG/JPG
                        #   用户音频：assets/user/audio/<content_id>/
@@ -51,6 +52,12 @@ assets/                # 可选，自定义资源
 - 读取已发布的 v3 包时，源码／Lua 校验识别当前及明确支持的历史生成结果，包括旧压暗／大图调用、大图隐藏淡出、震动等待、并行震动和旧 `stat_set.update` 输出。每条历史路径仍按包内结构化源码复编译、逐字节比较，不改写 `raw` 或放行任意 Lua；只重算完整性摘要不能使无关脚本合法。重新导出统一使用当前生成器，原工程与原包保持可编辑。
 - `package-content.sha256` 是 `lom-entry-sha256-v1` 记录：对除它自身外的全部条目按名称排序，以「名称长度 + UTF-8 名称 + 内容长度 + 原始内容」计算 SHA-256。它不依赖 ZIP 时间戳、权限或压缩结果，可由 `lomc.package_content_hash(path)` 复算；它是构建一致性校验，不是签名或官方认证，也不替代 Runtime 对整包原始字节计算的 Host 指纹。
 - 编辑器「发布 → 包检查与水印检测 → 检查 .lommod 包」以只读方式展示 Manifest、Story、Lua、Texts、资源、用户内容、大小和逐条目 SHA-256，同时检查版本兼容、格式错误、逻辑内容哈希及资源引用/打包差异。检查器不解包到磁盘、不执行 Lua，也不登记共享内容库。
+
+### 共享素材（可选）
+
+智能压缩导出可在 v3 包根目录写入 `asset-aliases.json`。每一行映射为 `[逻辑路径, 实体路径]`，例如 `[["assets/user/image/demo.b/b.png","assets/user/image/demo.a/a.png"]]`。存在映射时要求 `min_host_version` 至少为 `1.8.5`。清单中更早的已测试 Host 版本会从导出副本移除。普通导出仍直接写入每个文件。
+
+索引是非空 JSON 数组，最多 1 MiB。两端均须为 `assets/user/<类型>/<内容 ID>/<文件名>` 下扩展名相同的 PNG、JPG、JPEG、GIF、WAV 或 OGG。实体必须在 ZIP 内，禁止链式引用、覆盖实体路径、路径穿越、同名或大小写冲突。还原后总条目数不超过 2048。包内容摘要覆盖索引和实际条目，Story 与 Lua 仍按原规则校验。Host 在内存共享字节，编辑器打开时还原各自独立的可编辑路径。
 
 ### 1.1 Story 内容本地化（可选）
 

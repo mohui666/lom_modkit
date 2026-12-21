@@ -220,7 +220,7 @@ fn ret(id: &str) -> String {
 pub(crate) enum CompileContent<'a> {
     Directory(&'a Path),
     Project(&'a crate::project::Assets),
-    Archive(&'a crate::package::Entries, &'a Value),
+    Archive(&'a crate::package::Entries, &'a Value, &'a [(String, String)]),
 }
 
 impl CompileContent<'_> {
@@ -228,7 +228,7 @@ impl CompileContent<'_> {
         match self {
             Self::Directory(root) => crate::content::resolve_content(root, "character", id).map(|(meta, _)| meta),
             Self::Project(assets) => crate::content::resolve_project_metadata(assets, "character", id),
-            Self::Archive(entries, _) => crate::content::resolve_archive_metadata(entries, "character", id),
+            Self::Archive(entries, _, media) => crate::content::resolve_archive_metadata(entries, media, "character", id),
         }
     }
 }
@@ -2667,7 +2667,7 @@ fn compile_story_impl(
             &crate::content::character_extensions_at(root)?,
         )),
         Some(CompileContent::Project(assets)) => Cow::Owned(crate::validate::catalog_with_assets(assets)?),
-        Some(CompileContent::Archive(_, catalog)) => Cow::Borrowed(catalog),
+        Some(CompileContent::Archive(_, catalog, _)) => Cow::Borrowed(catalog),
         None => Cow::Borrowed(crate::validate::editor_data()),
     };
     let warnings = if previous_shock_wait {

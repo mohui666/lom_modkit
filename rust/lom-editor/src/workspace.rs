@@ -8,6 +8,7 @@ mod checkpoint_range;
 mod checkpoints;
 mod clipboard;
 mod clipboard_assets;
+mod compression;
 mod cues;
 mod desk;
 mod dialogs;
@@ -273,6 +274,7 @@ struct App {
     preflight_tracked: bool,
     problems_open: bool,
     usability: usability::Preferences,
+    compression: Option<compression::Dialog>,
     error_issues: Vec<lom_core::release::PreflightIssue>,
     needs_compile: bool,
     live_compile: Option<live_compile::Task>,
@@ -514,13 +516,14 @@ pub fn run() -> eframe::Result {
                             | "game"
                             | "native-library"
                             | "native-entry"
+                            | "compression"
                             | "scene-picker"
                             | "text-mod"
                             | "text-mod-novel"
                     )
                 {
                     eprintln!(
-                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -606,6 +609,7 @@ pub fn run() -> eframe::Result {
                 match screenshot_panel.as_deref() {
                     Some(page) if desk::known(page) => app.open_desk(page),
                     Some("preview-route") => app.route_picker_open = true,
+                    Some("compression") => app.compression = Some(compression::Dialog::default()),
                     Some("settings") => app.settings_open = true,
                     Some("text-mod") => app.text_mod.example(),
                     Some("text-mod-novel") => app.text_mod.novel(),
@@ -858,6 +862,7 @@ impl App {
             preflight_tracked: false,
             problems_open: false,
             usability,
+            compression: None,
             error_issues: vec![],
             needs_compile: true,
             live_compile: None,
@@ -1176,6 +1181,7 @@ impl eframe::App for App {
         self.extraction_dialog(ctx);
         self.compose_dialog(ctx);
         self.guided_export(ctx);
+        self.compression_dialog(ctx);
         self.video_export_dialog(ctx);
         self.font_conversion(ctx);
         self.dialogs(ctx);

@@ -155,6 +155,7 @@ foreach ($Name in @("LICENSE", "THIRD_PARTY_NOTICES.md", "THIRD_PARTY_LICENSES.t
     Copy-Item -LiteralPath (Join-Path $UnityDirectory $Name) -Destination (Join-Path $ComponentDirectory "licenses\unity-rs-$Name")
 }
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot "LICENSE") -Destination (Join-Path $ComponentDirectory "licenses\LICENSE")
+Copy-Item -LiteralPath (Join-Path $RepositoryRoot "editor\assets\compression-licenses.txt") -Destination (Join-Path $ComponentDirectory "licenses\compression-licenses.txt")
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot "runtime\MortalModHost\THIRD_PARTY_NOTICES.md") -Destination (Join-Path $ComponentDirectory "licenses\Host-NOTICES.md")
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot "editor\assets\doorstop\LICENSE.UnityDoorstop") -Destination (Join-Path $ComponentDirectory "licenses\LICENSE.UnityDoorstop")
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot "docs\chs\windows_quick_start.md") -Destination (Join-Path $BundleDirectory "README-Windows.md")

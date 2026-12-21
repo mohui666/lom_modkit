@@ -1,6 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.8.4**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.4/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.4)
+当前发布版为 **1.8.5**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.5/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.5)
+
+[智能压缩导出](chs/software_usage.md#智能压缩导出) · [重复素材与引用](chs/user_content.md#跨工程复制与素材核对) · [共享素材格式](chs/mod_format.md#共享素材可选)
 
 [发放与检定秘籍](chs/software_usage.md#发放与检定秘籍) · [决斗前的特效与续接](chs/software_usage.md#决斗前的特效与续接) · [连续试玩](chs/software_usage.md#连续试玩) · [直达 MOD 剧情](chs/software_usage.md#直达-mod-剧情) · [剧情修订、排演与校对](chs/story_editing.md) · [整段导入动态 CG](chs/user_content.md#整段导入动态-cg)
 

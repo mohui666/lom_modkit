@@ -138,6 +138,7 @@ impl App {
         }
         let mut close = false;
         let mut export = false;
+        let mut compress = false;
         let choice_id = egui::Id::new("guided-export-bundle");
         let mut bundle = ctx
             .data(|data| data.get_temp::<bool>(choice_id))
@@ -152,6 +153,10 @@ impl App {
                 crate::i18n::key("usability.export.configured"),
             );
             ui.small(crate::i18n::key("usability.export.configured_hint"));
+            if !bundle && ui.button(crate::i18n::key("compress.title")).clicked() {
+                compress = true;
+                close = true;
+            }
             ui.add_space(8.0);
             ui.radio_value(
                 &mut bundle,
@@ -171,7 +176,9 @@ impl App {
                 data.remove::<bool>(choice_id);
             });
         }
-        if export {
+        if compress {
+            self.request_compression();
+        } else if export {
             self.usability.export_bundle = bundle;
             self.save_usability_preferences();
             if bundle {

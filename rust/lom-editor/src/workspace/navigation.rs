@@ -372,6 +372,10 @@ impl App {
                                 ui.close();
                                 self.export();
                             }
+                            if ui.button(crate::i18n::key("compress.title")).clicked() {
+                                ui.close();
+                                self.request_compression();
+                            }
                             if ui.button(crate::i18n::key("editor.workspace.export_player")).clicked() {
                                 ui.close();
                                 self.export_play_bundle();
