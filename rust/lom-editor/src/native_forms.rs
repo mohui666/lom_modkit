@@ -1375,6 +1375,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_book_picker_includes_registered_books_without_story_grants() {
+        let options = resource_options("item", Some("book"));
+        assert!(options.iter().any(|(id, name)| id == "8002" && name.contains("破金策")));
+        assert!(options.iter().any(|(id, _)| id == "0000"));
+        assert_eq!(options, resource_options("items_book", None));
+    }
+
+    #[test]
     fn every_corpus_command_parameter_and_assignment_has_semantic_labels() {
         let inventory = instructions::inventory();
         let translations: Value =

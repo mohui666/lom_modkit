@@ -26,8 +26,6 @@ CSV_STAT = os.path.join(UNPACK_DIR, "output", "csv", "14_属性与Flag.csv")
 RAW_STAT = os.path.join(UNPACK_DIR, "raw", "Stat_zh-cn.txt")
 CSV_TALENT = os.path.join(UNPACK_DIR, "output", "csv", "08_天赋技能.csv")
 RAW_TALENT = os.path.join(UNPACK_DIR, "raw", "Talent_zh-cn.txt")
-CSV_BOOK = os.path.join(UNPACK_DIR, "output", "csv", "05_武学秘籍书籍.csv")
-RAW_BOOK = os.path.join(UNPACK_DIR, "raw", "ItemBook_zh-cn.txt")
 CSV_ITEM = os.path.join(UNPACK_DIR, "output", "csv", "10_物品.csv")
 RAW_MISC = os.path.join(UNPACK_DIR, "raw", "ItemMisc_zh-cn.txt")
 RAW_SPECIAL = os.path.join(UNPACK_DIR, "raw", "ItemSpecial_zh-cn.txt")
@@ -222,7 +220,6 @@ RE_DEATH = re.compile(r'ChangeScene\("GameOver",\s*"([^"]+)"')
 RE_ENDING = re.compile(r'ChangeScene\("End",\s*"([^"]+)"|endgamepanel\.Open\("([^"]+)"')
 RE_FLAG = re.compile(r'statmodifymanager\.(?:SetFlag|AddFlag)\("([^"]+)"')
 RE_TALENT = re.compile(r'AddTalent\("([^"]+)"')
-RE_BOOK = re.compile(r'AddBook\("([^"]+)"')
 RE_MISC = re.compile(r'AddMisc\("([^"]+)"')
 RE_SPECIAL = re.compile(r'AddSpecial\("([^"]+)"')
 RE_MESSAGE = re.compile(r'mainui\.DisplayMessage\("([^"]+)"')
@@ -482,6 +479,17 @@ def enrich_id_list(ids, ref_table):
     return [{"id": i, "name": ref_table.get(i, {}).get("name", i)} for i in sorted(ids)]
 
 
+def book_catalog(current):
+    # refresh_book_catalog.py reads ItemDatabase.Books. Rebuilding unrelated
+    # tables from an older script dump must not narrow the registered list.
+    if current.get("items_book"):
+        return {row["id"]: row["name"] for row in current["items_book"]}
+    # Bootstrap a missing editor_data.json from the bundled name table.
+    path = os.path.join(REPO_ROOT, "editor", "i18n", "terms", "chs.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["items_book"]
+
+
 def main():
     names = load_names()
     character_titles, character_intros = load_character_intro_data()
@@ -494,6 +502,7 @@ def main():
     # suggestions and direct chapter references, when rebuilding other catalogs.
     flag_metadata = {}
     effect_metadata = {}
+    current = {}
     if os.path.isfile(OUT_PATH):
         with open(OUT_PATH, encoding="utf-8") as f:
             current = json.load(f)
@@ -502,7 +511,7 @@ def main():
     talent_names = _load_prefixed_kv(CSV_TALENT, RAW_TALENT, "PlayerTalent/Name")
     talent_descs = _load_prefixed_kv(CSV_TALENT, RAW_TALENT, "PlayerTalent/Desc")
     combat_skills = load_combat_skills()
-    book_names = _load_prefixed_kv(CSV_BOOK, RAW_BOOK, "Book/Name")
+    book_names = book_catalog(current)
     misc_names = _load_prefixed_kv(CSV_ITEM, RAW_MISC, "Misc/Name")
     special_names = _load_prefixed_kv(CSV_ITEM, RAW_SPECIAL, "Special/Name")
     enemy_team_names = _load_prefixed_kv("", RAW_ENEMY_TEAM, "EnemyTeam")
@@ -533,7 +542,7 @@ def main():
     ending_ids = set()
     game_flags = set()
     talents = set()
-    items_book = set()
+    items_book = set(book_names)
     # Localized misc definitions include inventory-only items (notably tea) that
     # never appear as a literal AddMisc call in the extracted story scripts.
     items_misc = set(misc_names)
@@ -581,7 +590,6 @@ def main():
             ending_ids.add(a or b)
         game_flags.update(RE_FLAG.findall(text))
         talents.update(RE_TALENT.findall(text))
-        items_book.update(RE_BOOK.findall(text))
         items_misc.update(RE_MISC.findall(text))
         items_special.update(RE_SPECIAL.findall(text))
         messages.update(RE_MESSAGE.findall(text))

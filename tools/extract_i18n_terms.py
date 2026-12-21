@@ -681,6 +681,14 @@ def build_lang(unpack_lang: str, locale: str, ja_from_tw: dict | None = None) ->
 
     if EDITOR_DATA.is_file():
         ed = json.loads(EDITOR_DATA.read_text(encoding="utf-8"))
+        # A local unpack may predate the installed game's book collection.
+        previous = OUT_DIR / f"{locale}.json"
+        if previous.is_file():
+            known = json.loads(previous.read_text(encoding="utf-8"))["items_book"]
+            for book in ed.get("items_book", []):
+                key = book["id"]
+                if key in known:
+                    data.setdefault("items_book", {}).setdefault(key, known[key])
         views = {}
         for entry in ed.get("views") or []:
             vid = entry.get("id") if isinstance(entry, dict) else str(entry)
