@@ -2,9 +2,11 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.8.1 · Windows x64 · 只需一个 exe**
+**当前版本 1.8.2 · Windows x64 · 只需一个 exe**
 
-想直接玩附加剧情，在游戏标题画面选择「启程 → 原版＋MOD → [直达 MOD 剧情](docs/chs/software_usage.md#直达-mod-剧情)」，搜索作品、章节或事件，在空存档中开局。本版也修复了原版整章补丁中的骰子检定和返回自由模式后再次试玩的问题。
+本版修复了改完剧情再按 F5 退回自由模式、随后无法重新进入剧情的问题。请同步更新游戏 Host 到 1.8.2。详见[连续试玩](docs/chs/software_usage.md#连续试玩)。
+
+想直接玩附加剧情，在游戏标题画面选择「启程 → 原版＋MOD → [直达 MOD 剧情](docs/chs/software_usage.md#直达-mod-剧情)」，搜索作品、章节或事件，在空存档中开局。
 
 支持《活侠传》1.0.6001.5。按 F5 试玩，在游戏里试改一句对白、表情和站位，确认后写回工程。打开[剧情工具](docs/chs/story_editing.md)，还可以分栏校对修订稿、查原作台词、录制演出节奏和对照两版成片。
 
@@ -18,7 +20,7 @@
 
 [练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
 
-[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.1/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.1/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.1) · [全部文档](docs/README.md)
+[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.2/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.2/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.2) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -31,7 +33,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.1，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.2，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |

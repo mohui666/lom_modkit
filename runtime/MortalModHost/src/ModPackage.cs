@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace MortalModHost
 {
@@ -77,6 +78,20 @@ namespace MortalModHost
         /// 键 = 裸内容 ID（如 mohui.boss_theme），只含本包资源。
         /// </summary>
         public readonly Dictionary<string, UserContent> UserContents = new Dictionary<string, UserContent>();
+
+        internal bool HasSamePreviewGameplay(ModPackage next)
+        {
+            int count = 0;
+            foreach (var entry in UserContents)
+            {
+                if (entry.Value.Gameplay == null) continue;
+                UserContent replacement;
+                if (!next.UserContents.TryGetValue(entry.Key, out replacement)
+                    || !entry.Value.SamePreviewGameplay(replacement)) return false;
+                count++;
+            }
+            return count == next.UserContents.Values.Count(content => content.Gameplay != null);
+        }
 
         public readonly Dictionary<string, UserContent> CharacterExtensions =
             new Dictionary<string, UserContent>(System.StringComparer.Ordinal);

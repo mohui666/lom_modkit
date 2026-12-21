@@ -693,9 +693,12 @@ namespace MortalModHost
                     continue;
                 try
                 {
-                    UserContent content = ParseUserContent(package, pair.Key, ReadEntryText(pair.Value), entries, logWarn);
+                    string json = ReadEntryText(pair.Value);
+                    UserContent content = ParseUserContent(package, pair.Key, json, entries, logWarn);
                     if (content != null)
                     {
+                        if (content.Gameplay != null && ModDisclosurePolicy.IsDevelopmentPreviewPackage(package))
+                            content.PreviewGameplayJson = json;
                         UserContent existing;
                         if (package.UserContents.TryGetValue(content.Id, out existing))
                         {

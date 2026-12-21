@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.8.1";
+        public const string VERSION = "1.8.2";
 
         internal static Plugin Instance { get; private set; }
 
@@ -99,8 +99,6 @@ namespace MortalModHost
         private int _menuScreenWidth, _menuScreenHeight;
         private Vector2 _scroll;
         private float _nextPreviewPoll;
-        private PreviewRequest _loadedPreviewRequest;
-        private (long Length, long Created, long Written) _loadedPreviewPackage;
         private PreviewScan _pendingPreviewScan;
         private string _previewWaitingScene = "";
         private bool _showDebugger;
@@ -168,7 +166,9 @@ namespace MortalModHost
                 + (string.IsNullOrEmpty(Application.version) ? "<unknown>" : Application.version)
                 + "；扫描 mods 目录：" + modsDir);
 
-            ApplyModScan(ScanMods(modsDir, Application.version, null));
+            var initialScan = ScanMods(modsDir, Application.version, null);
+            LogScanMessages(initialScan);
+            ApplyModScan(initialScan);
 
             if (_enabled.Value)
             {
@@ -713,7 +713,7 @@ namespace MortalModHost
 
         private sealed class ModScan
         {
-            internal List<ModPackage> Packages;
+            internal ModRegistry Registry;
             internal readonly List<(LogLevel Level, string Message)> Messages =
                 new List<(LogLevel Level, string Message)>();
         }
@@ -728,7 +728,7 @@ namespace MortalModHost
         private static ModScan ScanMods(string modsDir, string gameVersion, IReadOnlyList<ModPackage> previous)
         {
             var scanned = new ModScan();
-            scanned.Packages = ModLoader.ScanMods(modsDir,
+            var packages = ModLoader.ScanMods(modsDir,
                 message => scanned.Messages.Add((LogLevel.Info, message)),
                 message => scanned.Messages.Add((LogLevel.Warning, message)),
                 package =>
@@ -741,18 +741,25 @@ namespace MortalModHost
                             + Path.GetFileName(package.PackagePath) + "）：" + compatibility.Error));
                     return compatibility.IsCompatible;
                 }, previous, Paths.GameRootPath);
+            scanned.Registry = ModRegistry.Prepare(packages,
+                message => scanned.Messages.Add((LogLevel.Warning, message)));
             return scanned;
+        }
+
+        private void LogScanMessages(ModScan scanned)
+        {
+            foreach (var message in scanned.Messages)
+                Logger.Log(message.Level, message.Message);
+            scanned.Messages.Clear();
         }
 
         /// <summary>只在主线程切换与清理游戏资源、脚本注册和 LeanLocalization。</summary>
         private void ApplyModScan(ModScan scanned)
         {
-            foreach (var message in scanned.Messages)
-                Logger.Log(message.Level, message.Message);
             CustomAudioPlayer.ReleaseAll();
             CustomCharacterRuntime.ClearAll();
             CustomImageRuntime.ClearAll();
-            LoadedMods = ModRegistry.Rebuild(scanned.Packages, msg => Logger.LogWarning(msg));
+            LoadedMods = scanned.Registry.Install();
             ReadTextRegistry.Rebuild(LoadedMods, msg => Logger.LogWarning(msg));
             try
             {
@@ -863,45 +870,13 @@ namespace MortalModHost
             string modsDir = Path.Combine(pluginDir, "mods");
             string previewPath = Path.Combine(modsDir, ModLoader.PreviewPackageFileName);
             var packageStamp = PreviewRequest.FileStamp(previewPath);
-            if (!request.IsSameFile(_loadedPreviewRequest) || _loadedPreviewPackage != packageStamp)
-            {
-                ModScan prepared = PreparePreviewScan(request, requestPath, modsDir, packageStamp);
-                if (prepared == null || PreviewRequest.FileStamp(previewPath) != packageStamp) return;
-                EventTestRuntime.Clear();
-                if (hotReload)
-                {
-                    Logger.LogInfo("收到新的 F5 试玩包，清理当前开发演出并从节点 " + request.NodeId + " 重启。");
-                    try
-                    {
-                        PlaytestReview.End("replaced");
-                        ModDisclosure.PrepareDevelopmentHotReload();
-                        RuntimeTrace.PrepareHotReload(request.NodeId);
-                        CleanupDevelopmentPlayback();
-                    }
-                    catch (Exception ex)
-                    {
-                        PlaytestStatusRuntime.Fail("F5 热重载清理失败：" + ex.Message, RuntimeTrace.CurrentStory, RuntimeTrace.CurrentNode);
-                        LuaManagerPatch.AbortActivePlayback(
-                            "F5 热重载清理失败", null, ex, "hot_reload");
-                        return;
-                    }
-                }
-                ApplyModScan(prepared);
-                _loadedPreviewRequest = request;
-                _loadedPreviewPackage = packageStamp;
-                _previewWaitingScene = "";
-            }
+            ModScan prepared = PreparePreviewScan(request, requestPath, modsDir, packageStamp);
+            if (prepared == null || PreviewRequest.FileStamp(previewPath) != packageStamp) return;
+            LogScanMessages(prepared);
 
-            if (!request.IsCurrent(requestPath) || PreviewRequest.FileStamp(previewPath) != packageStamp)
-                return;
-
-            ModPackage target = null;
-            foreach (var mod in LoadedMods)
-                if (string.Equals(mod.Id, request.ModId, StringComparison.Ordinal))
-                {
-                    target = mod;
-                    break;
-                }
+            // A rejected request must leave the current Lua environment, registry
+            // and scene resources intact so that playback and the next F5 still work.
+            ModPackage target = prepared.Registry.Packages.Find(mod => mod.Id == request.ModId);
             if (target == null || !string.Equals(target.Entry, request.ScriptId, StringComparison.Ordinal))
             {
                 VideoWorkerRuntime.RejectPreview("视频后台预览包未加载或入口不匹配");
@@ -914,15 +889,18 @@ namespace MortalModHost
                 Logger.LogWarning("试玩包尚未加载或入口不匹配，将继续等待：" + request.ModId + "/" + request.ScriptId);
                 return;
             }
-            if (!RuntimeTrace.IsDevelopmentPackage(target))
+            bool development = RuntimeTrace.IsDevelopmentPackage(target);
+            if (!development)
                 VideoWorkerRuntime.RejectPreview("视频后台只能执行固定的编辑器临时包");
-            if (RuntimeTrace.IsDevelopmentPackage(target) && target.CampaignId != target.Id)
+            if (development && (target.CampaignId != target.Id
+                || target.Campaign == null || !target.Campaign.NewGame || target.Campaign.Id != target.Id))
             {
                 PlaytestStatusRuntime.Fail("编辑器临时包的战役编号与试玩专用槽不匹配，请重新生成试玩包。", null, null);
                 DeleteCurrentPreviewRequest(requestPath, request, "错误的试玩隔离槽");
                 return;
             }
-            if (request.RequestId != null && !RuntimeTrace.IsDevelopmentPackage(target))
+            if ((request.RequestId != null || hotReload || request.VideoRenderId != null)
+                && !development)
             {
                 PlaytestStatusRuntime.Fail("试玩状态请求只能进入固定的编辑器临时包，当前加载的同名作品不是该包", null, null);
                 Logger.LogWarning("试玩状态请求拒绝进入非编辑器同名作品：" + target.PackagePath);
@@ -930,76 +908,94 @@ namespace MortalModHost
                 return;
             }
 
+            bool reloadCurrentPreview = hotReload && scene == "Story";
+            string slot = SaveSystem.Instance?.CurrentSlot;
+            bool reusePreview = !request.FreshCampaign && (reloadCurrentPreview || scene == "Free")
+                && ModPlayModeSession.OwnsPreviewSlot(target, slot);
+            if (reloadCurrentPreview && !reusePreview)
+            {
+                PlaytestStatusRuntime.Fail("当前存档不属于该试玩包，请返回标题后重新试玩。", null, null);
+                DeleteCurrentPreviewRequest(requestPath, request, "试玩槽不匹配的请求");
+                return;
+            }
+
             int videoReady = VideoRenderRuntime.Prepare(request);
             if (videoReady <= 0)
             {
                 if (videoReady < 0) DeleteCurrentPreviewRequest(requestPath, request, "无效视频生成请求");
+                else _pendingPreviewScan = new PreviewScan { Request = request, PackageStamp = packageStamp,
+                    Task = Task.FromResult(prepared) };
                 return;
             }
 
-            bool reloadCurrentPreview = ModDisclosurePolicy.CanHotReloadDevelopmentPreview(
-                    RuntimeTrace.Active,
-                    ModDisclosure.Active,
-                    ModDisclosure.ModId,
-                    target.Id)
-                && RuntimeTrace.IsDevelopmentPackage(target)
-                && scene == "Story";
-            PlaytestStatusRuntime.Dispatch();
-            PlaytestReview.Start(request);
+            if (!request.IsCurrent(requestPath) || PreviewRequest.FileStamp(previewPath) != packageStamp)
+                return;
+
             if (request.FreshCampaign)
             {
                 try { EventTestRuntime.Arm(target, request); }
                 catch (InvalidOperationException eventError)
                 {
-                    EventTestRuntime.Clear();
-                    NavigationFailed("事件测试未启动：" + eventError.Message);
+                    PlaytestStatusRuntime.Fail("事件测试未启动：" + eventError.Message, null, null);
+                    Logger.LogError("事件测试未启动：" + eventError.Message);
                     DeleteCurrentPreviewRequest(requestPath, request, "无效事件测试请求");
                     return;
                 }
-                StartCampaign(target);
-                if (LastNavigationError == null) CompletePreviewRequest(requestPath, request, target);
-                else { EventTestRuntime.Clear(); DeleteCurrentPreviewRequest(requestPath, request, "失败的事件测试请求"); }
             }
-            else if (reloadCurrentPreview)
+            else EventTestRuntime.Clear();
+
+            if (reloadCurrentPreview)
             {
-                Logger.LogInfo("F5 热重载：从节点 " + request.NodeId + " 重新载入 Story 场景");
+                try
+                {
+                    PlaytestReview.End("replaced");
+                    ModDisclosure.PrepareDevelopmentHotReload();
+                    RuntimeTrace.PrepareHotReload(request.NodeId);
+                    CleanupDevelopmentPlayback();
+                }
+                catch (Exception ex)
+                {
+                    PlaytestStatusRuntime.Fail("F5 热重载清理失败：" + ex.Message, RuntimeTrace.CurrentStory, RuntimeTrace.CurrentNode);
+                    DeleteCurrentPreviewRequest(requestPath, request, "清理失败的试玩请求");
+                    LuaManagerPatch.AbortActivePlayback("F5 热重载清理失败", null, ex, "hot_reload");
+                    return;
+                }
+            }
+
+            ApplyModScan(prepared);
+            _previewWaitingScene = "";
+            PlaytestStatusRuntime.Dispatch();
+            PlaytestReview.Start(request);
+            if (reusePreview)
+            {
+                DevelopmentNavigationRuntime.Clear();
+                ModPlayModeSession.RestartPreview(target, slot);
+                CustomGameplayRuntime.PreparePreviewReplay(target, slot);
+            }
+            if (reusePreview || (scene == "Free" && !development))
+            {
+                Logger.LogInfo(reloadCurrentPreview
+                    ? "F5 热重载：从节点 " + request.NodeId + " 重新载入 Story 场景"
+                    : "收到编辑器试玩请求：" + request.ScriptId + "/" + request.NodeId + "（自由场景直接演出）");
                 PlayMod(target);
-                CompletePreviewRequest(requestPath, request, target);
             }
-            else if (scene == "Free" && (!RuntimeTrace.IsDevelopmentPackage(target)
-                || ModPlayModeSession.OwnsPreviewSlot(target, SaveSystem.Instance?.CurrentSlot)))
+            else
             {
-                _previewWaitingScene = "";
-                Logger.LogInfo("收到编辑器试玩请求：" + request.ScriptId + "/" + request.NodeId + "（自由场景直接演出）");
-                PlayMod(target);
-                CompletePreviewRequest(requestPath, request, target);
-            }
-            else if (scene == "Title" || scene == "Free")
-            {
-                // A development package cannot play in an original, add-on or
-                // unrelated campaign save. Enter the isolated preview slot first.
-                _previewWaitingScene = "";
                 Logger.LogInfo("收到编辑器试玩请求：" + request.ScriptId + "/" + request.NodeId + "（隔离存档开局）");
                 StartCampaign(target);
-                CompletePreviewRequest(requestPath, request, target);
+                if (LastNavigationError != null)
+                {
+                    EventTestRuntime.Clear();
+                    DeleteCurrentPreviewRequest(requestPath, request, "失败的试玩请求");
+                    return;
+                }
             }
-            else if (!string.Equals(_previewWaitingScene, scene, StringComparison.Ordinal))
-            {
-                _previewWaitingScene = scene;
-                Logger.LogInfo("试玩请求正在等待 Title/Free 安全场景，当前场景：" + (scene.Length > 0 ? scene : "未就绪"));
-            }
-        }
 
-        private void CompletePreviewRequest(string requestPath, PreviewRequest request, ModPackage package)
-        {
             DeleteCurrentPreviewRequest(requestPath, request, "已完成试玩请求");
-            // A replacement editor request owns its own temporary file. Only
-            // remove the fixed path if it is still the one prepared above.
-            if (!File.Exists(requestPath) && package.Id == "lom_modkit_preview"
-                && string.Equals(Path.GetFileName(package.PackagePath), ModLoader.PreviewPackageFileName, StringComparison.OrdinalIgnoreCase)
-                && PreviewRequest.FileStamp(package.PackagePath) == _loadedPreviewPackage)
-                TryDelete(package.PackagePath, "编辑器临时试玩包");
-            _loadedPreviewRequest = null;
+            // A replacement editor request owns its own temporary file.
+            if (!File.Exists(requestPath) && development
+                && PreviewRequest.FileStamp(previewPath) == packageStamp)
+                TryDelete(previewPath, "编辑器临时试玩包");
         }
 
         private void DeleteCurrentPreviewRequest(string path, PreviewRequest request, string label)
@@ -1585,6 +1581,7 @@ namespace MortalModHost
         private static void CleanupDevelopmentPlayback()
         {
             LuaManagerPatch.StopActiveDevelopmentPlayback();
+            CustomShopSession.Restore();
             CharacterIntroSupport.Clear();
             ModOverlay.Clear();
             CustomAudioPlayer.ReleaseAll();

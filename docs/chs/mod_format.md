@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.8.1 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
+1.8.2 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -258,7 +258,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `talent_check` | `talent`, `op`, `value`, `success`, `failure` | Host 只读读取原版 `PlayerStatManagerData.Talents.Get(id).Level` |
 | `flag_check` | `source`=mod/condition/flag_value, `flag`, `success`, `failure`；布尔来源可选 `invert`，flag_value 必填 `op/value` | 分别读取 `modflags`、`checkpointmanager.Condition` 或 `tonumber(luamanager.GetFlagData)`；二分节点不允许额外 goto |
 | `activity` | `kind`=training/study/forge/alchemy/custom，`stat`,`op`,`value`,`success`,`failure`；可选 `message`,`time`=none/round/month、成功/失败奖励表 | 编译期组合现有系统提示、`GetStatData` 检定、`NextRound/NextMonth` 与 `reward` 原子接口，不引入新活动引擎 |
-| `mod_quest` | `quest`(安全 id), `op`=start/update/complete/fail；可选 `message` | 操作 Host 自有任务状态机；按包 id + 完整 SHA-256 隔离，不调用 `MissionManager`，不占用官方 Mission ID。当前是战役会话态，跨 Story/Free、但不跨重启/新战役 |
+| `mod_quest` | `quest`(安全 id), `op`=start/update/complete/fail；可选 `message` | 操作 Host 自有任务状态机，按包 id 和完整 SHA-256 隔离，不调用 `MissionManager`，不占用官方 Mission ID。同一轮跨章节及往返 Story/Free 时保留，重启或新开战役后清空。编辑器每次成功发起新的 F5 试玩时会清空试玩槽的任务。测试更新或结算时，请从开始任务的步骤跑起。 |
 | `quest_check` | `quest`,`state`=inactive/active/completed/failed,`success`,`failure` | 读取同包任务状态并二分；未知任务为 inactive，非法状态迁移在运行时拒绝 |
 | `persistent_var` | `key`(安全 id), `op`=set/add, `value`(Int32) | 设置或增减当前 MOD 隔离手动槽的 Host sidecar 整数变量。只允许 `SaveSystem.CurrentSlot` 属于当前 `campaign_id` 的 `mod_campaign_<campaign_id>` / `_sNNN` 命名空间；修改先留在内存，原版手动/自动存档成功返回后原子写入，不修改 GameSave schema |
 | `persistent_check` | `key`,`op`(>=/>/<=/</==),`value`(Int32),`success`,`failure` | 读取同一隔离手动槽 sidecar 后二分；缺失变量为 0。普通存档槽、F5 试玩槽、其他 MOD 槽一律拒绝访问 |

@@ -50,6 +50,7 @@ namespace MortalModHost
                 && !ModPlayModeSession.OwnsPreviewSlot(preview, ModSaveSlotPolicy.AddonManualSlot(1))
                 && !ModPlayModeSession.OwnsPreviewSlot(preview, CampaignIdentity.SaveSlot("other")),
                 "仅所属试玩槽可以在自由模式直接重播");
+            CheckPreviewReplay(preview, slot);
             ModPlayModeSession.Select(ModPlayModeKind.Addon);
             Require(!ModPlayModeSession.OwnsPreviewSlot(preview, slot), "附加玩法不能复用上一场试玩状态");
             var addon = new ModPackage { Id = "example", PlayMode = "addon", Entry = "patch17",
@@ -84,6 +85,59 @@ namespace MortalModHost
                 && !ModPlayModeSession.AllowsImportedDice(addon, source, "ch1_1", addon.Id),
                 "纯原版不得使用附加剧情入口和 MOD 骰子");
             ModRegistry.Rebuild(new ModPackage[0]);
+        }
+
+        private static void CheckPreviewReplay(ModPackage previous, string slot)
+        {
+            var next = new ModPackage { Id = previous.Id, CampaignId = previous.Id,
+                PackagePath = previous.PackagePath, PackageFingerprint = new string('B', 64) };
+            previous.PackageFingerprint = new string('A', 64);
+            Require(ModPlayModeSession.CanRefreshPreview(previous, next, slot)
+                && !ModPlayModeSession.CanRefreshPreview(previous, next, "001"),
+                "更换试玩包只允许复用当前试玩隔离槽");
+            next.PackagePath = "published.lommod";
+            Require(!ModPlayModeSession.CanRefreshPreview(previous, next, slot)
+                && !ModPlayModeSession.CanRefreshPreview(next, previous, slot),
+                "同名正式作品不能接管试玩注册，也不能被试玩包替换");
+
+            next.PackagePath = previous.PackagePath;
+            previous.Campaign = new CampaignConfig { Id = previous.Id, NewGame = true };
+            next.Campaign = new CampaignConfig { Id = next.Id, NewGame = true, DisableOfficialEvents = true };
+            ModPlayModeSession.RestartPreview(previous, slot);
+            ModQuestSession.Apply(previous, "quest", "start");
+            bool rejected = false;
+            try { ModPlayModeSession.RestartPreview(next, "001"); }
+            catch (InvalidOperationException) { rejected = true; }
+            Require(rejected && ModQuestSession.Read(previous, "quest") == "active"
+                && !ModCampaignState.DisableOfficialEvents, "错误槽请求不得清空当前试玩任务或改变事件开关");
+            ModPlayModeSession.RestartPreview(previous, slot);
+            Require(ModQuestSession.Read(previous, "quest") == "inactive", "同包重新试玩允许重新开始任务");
+            ModQuestSession.Apply(previous, "quest", "start");
+            ModPlayModeSession.RestartPreview(next, slot);
+            Require(ModQuestSession.Read(next, "quest") == "inactive" && ModCampaignState.DisableOfficialEvents,
+                "换包重试清除旧任务身份并采用本次试玩的事件开关");
+            ModQuestSession.Reset();
+
+            previous.UserContents["t"] = new UserContent { Type = "talent",
+                Gameplay = new CustomGameplayDefinition(), PreviewGameplayJson = "talent-v1" };
+            var talent = new UserContent { Type = "talent", Gameplay = new CustomGameplayDefinition(),
+                PreviewGameplayJson = "talent-v1" };
+            next.UserContents["t"] = talent;
+            next.UserContents["actor"] = new UserContent { Type = "character" };
+            next.LuaScripts["patch17"] = "return";
+            Require(previous.HasSamePreviewGameplay(next), "只改剧情和人物应保留已获得的天赋");
+            talent.PreviewGameplayJson = "talent-v2";
+            Require(!previous.HasSamePreviewGameplay(next), "修改玩法内容需要重新注册");
+            talent.PreviewGameplayJson = "talent-v1";
+            next.UserContents["skill"] = new UserContent { Type = "skill", Gameplay = new CustomGameplayDefinition(),
+                PreviewGameplayJson = "skill", Files = new System.Collections.Generic.Dictionary<string, byte[]>
+                    { { "frame.png", new byte[] { 1 } } } };
+            Require(!previous.HasSamePreviewGameplay(next) && !next.HasSamePreviewGameplay(previous),
+                "增删玩法定义需要重新注册");
+            previous.UserContents["skill"] = new UserContent { Type = "skill", Gameplay = new CustomGameplayDefinition(),
+                PreviewGameplayJson = "skill", Files = new System.Collections.Generic.Dictionary<string, byte[]>
+                    { { "frame.png", new byte[] { 2 } } } };
+            Require(!previous.HasSamePreviewGameplay(next), "招式帧文件同名换图需要重新注册");
         }
 
         private static void Require(bool condition, string message)
