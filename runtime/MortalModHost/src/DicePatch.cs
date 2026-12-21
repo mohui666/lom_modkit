@@ -23,7 +23,7 @@ namespace MortalModHost
         private static readonly List<DiceCheckAddition> Details = new List<DiceCheckAddition>();
         private static string _header = "";
         internal static bool HasDetails { get; private set; }
-        private static bool _active;
+        internal static bool Active { get; private set; }
 
         internal static int MeasureColumn(int sign, out int longest)
         {
@@ -40,7 +40,7 @@ namespace MortalModHost
 
         internal static bool IsLiteral(string key)
         {
-            if (!_active || !RenderingText || !DiceModSupport.IsModStoryActive()) return false;
+            if (!Active || !RenderingText) return false;
             if (key == _header) return true;
             foreach (var item in Details)
                 if (key == item.Name || key == item.Status) return true;
@@ -61,17 +61,22 @@ namespace MortalModHost
         }
 
         internal static void Prepare(
-            int maximum, string header, string encodedBounds, int bonus,
+            VanillaImportSource source, int maximum, string header, string encodedBounds, int bonus,
             string bonusName, string bonusStatus)
         {
-            Prepare(maximum, header, encodedBounds, new[] { Addition(bonus, bonusName, bonusStatus) }, false);
+            Prepare(source, maximum, header, encodedBounds, new[] { Addition(bonus, bonusName, bonusStatus) }, false);
         }
 
-        internal static void Prepare(int maximum, string header, string encodedBounds,
+        internal static void Prepare(VanillaImportSource source, int maximum, string header, string encodedBounds,
             IList<DiceCheckAddition> details, bool dynamic)
         {
             Clear();
-            if (!DiceModSupport.IsModStoryActive())
+            // LuaManager.SetCurrentStoryScript restores the original chapter name
+            // during an import. Only the verified source bound to this Lua closure
+            // may open a custom roll under that name.
+            if (!DiceModSupport.IsModStoryActive() && !ModPlayModeSession.AllowsImportedDice(
+                ModOverlay.CurrentPackage, source, PlayerStatManagerData.Instance?.CurrentStoryScript,
+                ModDisclosure.Active && !ModDisclosure.OriginalContent ? ModDisclosure.ModId : null))
                 throw new InvalidOperationException("自定义骰子只能在 MOD 剧情会话中使用");
             if (maximum < 1 || maximum > 9999)
                 throw new ArgumentOutOfRangeException("maximum");
@@ -104,13 +109,13 @@ namespace MortalModHost
             HasDetails = dynamic;
             foreach (var item in details)
                 if (item.Value != 0) Details.Add(item);
-            _active = true;
+            Active = true;
         }
 
         internal static bool TryEvaluate(string checkName, int random, out DiceCheckResult result)
         {
             result = null;
-            if (!_active || !string.Equals(checkName, CheckName, StringComparison.Ordinal))
+            if (!Active || !string.Equals(checkName, CheckName, StringComparison.Ordinal))
                 return false;
             if (random < -50 || random > Math.Max(150, _maximum))
                 throw new InvalidOperationException("原版骰子返回了越界点数");
@@ -132,7 +137,7 @@ namespace MortalModHost
 
         internal static void Clear()
         {
-            _active = false;
+            Active = false;
             _maximum = 0;
             _header = "";
             HasDetails = false;
@@ -326,13 +331,14 @@ namespace MortalModHost
     internal static class DiceModSupport
     {
         /// <summary>
-        /// 当前是否处于 mod 剧情：PlayerStatManagerData.CurrentStoryScript 以 "MOD_" 开头。
+        /// 只在自定义轮盘存续期间扩展原有的 MOD 脚本判断，保留同章原版检定的规则。
         /// Instance 拿不到/异常一律按 false（不影响官方）。
         /// </summary>
         internal static bool IsModStoryActive()
         {
             try
             {
+                if (CustomDiceSession.Active) return true;
                 PlayerStatManagerData stat = PlayerStatManagerData.Instance;
                 if (stat == null) return false;
                 string script = stat.CurrentStoryScript;

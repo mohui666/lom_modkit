@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.8.0";
+        public const string VERSION = "1.8.1";
 
         internal static Plugin Instance { get; private set; }
 
@@ -916,6 +916,12 @@ namespace MortalModHost
             }
             if (!RuntimeTrace.IsDevelopmentPackage(target))
                 VideoWorkerRuntime.RejectPreview("视频后台只能执行固定的编辑器临时包");
+            if (RuntimeTrace.IsDevelopmentPackage(target) && target.CampaignId != target.Id)
+            {
+                PlaytestStatusRuntime.Fail("编辑器临时包的战役编号与试玩专用槽不匹配，请重新生成试玩包。", null, null);
+                DeleteCurrentPreviewRequest(requestPath, request, "错误的试玩隔离槽");
+                return;
+            }
             if (request.RequestId != null && !RuntimeTrace.IsDevelopmentPackage(target))
             {
                 PlaytestStatusRuntime.Fail("试玩状态请求只能进入固定的编辑器临时包，当前加载的同名作品不是该包", null, null);
@@ -960,15 +966,18 @@ namespace MortalModHost
                 PlayMod(target);
                 CompletePreviewRequest(requestPath, request, target);
             }
-            else if (scene == "Free")
+            else if (scene == "Free" && (!RuntimeTrace.IsDevelopmentPackage(target)
+                || ModPlayModeSession.OwnsPreviewSlot(target, SaveSystem.Instance?.CurrentSlot)))
             {
                 _previewWaitingScene = "";
                 Logger.LogInfo("收到编辑器试玩请求：" + request.ScriptId + "/" + request.NodeId + "（自由场景直接演出）");
                 PlayMod(target);
                 CompletePreviewRequest(requestPath, request, target);
             }
-            else if (scene == "Title")
+            else if (scene == "Title" || scene == "Free")
             {
+                // A development package cannot play in an original, add-on or
+                // unrelated campaign save. Enter the isolated preview slot first.
                 _previewWaitingScene = "";
                 Logger.LogInfo("收到编辑器试玩请求：" + request.ScriptId + "/" + request.NodeId + "（隔离存档开局）");
                 StartCampaign(target);
@@ -1769,6 +1778,17 @@ namespace MortalModHost
             NavigateAddon(slot, null, true);
         }
 
+        internal void StartAddonAt(AddonQuickStart entry)
+        {
+            var saves = SaveSystem.Instance;
+            var scenes = SceneController.Instance;
+            if (saves == null || scenes == null || scenes.CurrentScene != "Title"
+                || ModPlayModeSession.Selected != ModPlayModeKind.Addon || !entry.IsAvailable())
+                throw new InvalidOperationException("此剧情入口已失效，请返回标题重新选择。");
+            string slot = AddonOriginalProgress.FindEmptySlot(saves, null);
+            NavigateAddon(slot, null, true, startScript: entry.StartScript);
+        }
+
         internal void LoadAddon(string slot)
         {
             NavigateAddon(slot, null, false);
@@ -1793,7 +1813,8 @@ namespace MortalModHost
             NavigateAddon(AddonOriginalProgress.FindEmptySlot(saves, originalSlot), null, false, snapshot);
         }
 
-        private void NavigateAddon(string slot, string autoKind, bool newGame, GameSave original = null)
+        private void NavigateAddon(string slot, string autoKind, bool newGame, GameSave original = null,
+            string startScript = null)
         {
             SaveSystem saves = SaveSystem.Instance;
             SceneController scenes = SceneController.Instance;
@@ -1853,6 +1874,16 @@ namespace MortalModHost
                 {
                     NewGameDataPatch.PendingCampaign = null;
                     saves.NewGameData();
+                    if (startScript != null)
+                    {
+                        // SaveSystem.NewGameData has already saved the prologue.
+                        // Persist both pointers so loading this slot replays the chosen chapter.
+                        var stat = PlayerStatManagerData.Instance;
+                        stat.SetStoryScript(startScript);
+                        stat.SetStartScript(startScript);
+                        saves.SaveGameData();
+                        Logger.LogInfo("直达 MOD 剧情：" + startScript + "（" + slot + "）");
+                    }
                     PersistentModState.FlushCurrent();
                     AddonSaveDependencies.Record(slot, LoadedMods);
                     scenes.LoadStory();

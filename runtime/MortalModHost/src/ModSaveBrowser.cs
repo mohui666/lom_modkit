@@ -49,6 +49,7 @@ namespace MortalModHost
         private InputButton _hostClose;
         private GameObject _previousFocus;
         private readonly List<ModPackage> _packages = new List<ModPackage>();
+        private List<AddonQuickStart> _quickEntries;
         private readonly List<Entry> _entries = new List<Entry>();
         private ModPackage _package;
         private Entry _selected;
@@ -144,6 +145,81 @@ namespace MortalModHost
             ModSaveBrowser browser = Create(false, true, true, null, null);
             browser._originalProgress = true;
             browser.Render();
+        }
+
+        internal static void ShowQuickStart()
+        {
+            ModNativeSaveBrowser.Close();
+            var browser = Create(false, true, true, null, null);
+            browser._quickEntries = Plugin.LoadedMods.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(AddonQuickStart.Entries).ToList();
+            browser._title.text = "直达 MOD 剧情";
+            browser._subtitle.text = "选择一段剧情，跳过此前的原版流程。";
+            browser.BuildAddonBackButton();
+            browser.BuildSearch();
+            browser.BuildList();
+            browser.BuildDetailPane();
+            Label(browser._pane, "已启用的附加剧情", 25, Gold, 32, 163, 730, 40);
+            Label(browser._detail, "从所选章节开局", 27, Paper, 30, 34, 590, 48);
+            Label(browser._detail, "使用「原版＋MOD」的空栏位，保留已有进度。角色属性、日期和物品按新游戏初始化。",
+                22, Muted, 30, 104, 588, 124);
+            Line(browser._detail, 30, 240, 588);
+            Label(browser._detail, "原版章节", 23, Gold, 30, 268, 584, 36);
+            Label(browser._detail, "从补丁所在章的开头进入，保留章内选项和条件。",
+                21, Muted, 30, 316, 588, 82);
+            Label(browser._detail, "附加事件", 23, Gold, 30, 414, 584, 36);
+            Label(browser._detail, "直接体验事件剧情，跳过触发条件。不会补齐前置任务或发放事件结算奖励。",
+                21, Muted, 30, 462, 588, 92);
+            browser.RenderQuickEntries();
+        }
+
+        private void BuildAddonBackButton()
+        {
+            Button back = Button(_pane, "← 返回 MOD 存档", 1190, 98, 254, 34, delegate
+            {
+                Close(false);
+                VanillaModCampaignPanel.OpenAddonMenu();
+            });
+            back.name = "BodyBack";
+        }
+
+        private void RenderQuickEntries()
+        {
+            ClearRows();
+            string query = _search.text.Trim();
+            int count = 0;
+            Button first = null;
+            foreach (var entry in _quickEntries)
+            {
+                string name = ModDisclosurePolicy.SafePackageName(entry.Package);
+                string detail = entry.Label + "  /  " + entry.Script;
+                if (!Contains(name + " " + detail + " " + entry.Package.Id, query)) continue;
+                Button row = Button(_rows, "", 0, count * 116, 714, 106, delegate
+                {
+                    Confirm("直达 MOD 剧情？", name + "\n" + detail, delegate
+                    {
+                        if (_busy) return;
+                        _busy = true;
+                        Plugin.Instance.StartAddonAt(entry);
+                        Close();
+                    }, false);
+                });
+                row.name = "QuickEntry_" + entry.Package.Id + "_" + entry.Script;
+                if (first == null) first = row;
+                Label(row.transform, ModDisclosurePolicy.SanitizeDisplayText(entry.Label, 25),
+                    24, Paper, 20, 12, 630, 36);
+                Label(row.transform, ModDisclosurePolicy.SanitizeDisplayText(name + "  /  " + entry.Script, 32),
+                    19, Muted, 20, 56, 630, 42);
+                Label(row.transform, "→", 25, Gold, 660, 32, 42, 42);
+                count++;
+            }
+            _rows.sizeDelta = new Vector2(730, Math.Max(454, count * 116 - 10));
+            _scroll.verticalNormalizedPosition = 1f;
+            _status.text = "共 " + count + " 个剧情入口";
+            if (count == 0)
+                Label(_rows, _quickEntries.Count == 0 ? "暂无附加剧情。请先安装并启用原版附加作品。" : "没有匹配的剧情。",
+                    21, Muted, 22, 26, 680, 80);
+            if (first != null && !InputHasFocus()) first.Select();
         }
 
         internal static void ShowSave(SaveGamePanel owner, ModPackage package, bool addon)
@@ -249,17 +325,14 @@ namespace MortalModHost
             BuildDetailPane();
             if (_originalProgress)
             {
-                Button back = Button(_pane, "← 返回 MOD 存档", 1190, 98, 254, 34, delegate
-                {
-                    Close(false);
-                    VanillaModCampaignPanel.OpenAddonMenu();
-                });
-                back.name = "BodyBack";
+                BuildAddonBackButton();
             }
             else if (_fromTitle && !_saving)
             {
                 if (_addon)
                 {
+                    Button quick = Button(_pane, "直达 MOD 剧情", 710, 98, 210, 34, ShowQuickStart);
+                    quick.name = "BodyQuickStart";
                     Button resume = Button(_pane, "从原版存档继续", 936, 98, 236, 34, ShowAddonOriginal);
                     resume.name = "BodyResumeOriginal";
                 }
@@ -335,7 +408,8 @@ namespace MortalModHost
 
         private void BuildSearch()
         {
-            _search = Input(_pane, !_addon && _package == null ? "搜索作品名称或简介…"
+            _search = Input(_pane, _quickEntries != null ? "搜索作品、事件或章节…"
+                : !_addon && _package == null ? "搜索作品名称或简介…"
                 : "搜索备注、日期或章节…", 32, 216, 730, 43, false);
             _search.name = "BodySearch";
             _search.characterLimit = 80;
@@ -491,6 +565,7 @@ namespace MortalModHost
         private void RenderRows()
         {
             if (_rows == null) return;
+            if (_quickEntries != null) { RenderQuickEntries(); return; }
             if (!_addon && _package == null) { RenderCampaigns(); return; }
             float scroll = _resetScroll ? 1f : _scroll.verticalNormalizedPosition;
             ClearRows();
