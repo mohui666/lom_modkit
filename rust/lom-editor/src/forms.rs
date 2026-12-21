@@ -5168,6 +5168,20 @@ mod tests {
         assert_eq!(node, original, "searching must not change the step");
     }
     #[test]
+    fn registered_books_are_selectable_for_items_and_checks() {
+        let catalog = Catalog::new();
+        for node in [
+            json!({"type":"item","kind":"book"}),
+            json!({"type":"item_check","category":"book"}),
+        ] {
+            let options = catalog.options("item", &node, &[], &[]);
+            assert!(options.iter().any(|(id, title)| id == "8002" && title == "破金策"));
+            assert!(options.iter().any(|(id, _)| id == "0000"));
+            assert!(options.iter().any(|(id, _)| id == "9002"));
+        }
+    }
+
+    #[test]
     fn simplified_resource_options_keep_titles_and_raw_values() {
         let mut catalog = Catalog::new();
         catalog.data["characters"].as_array_mut().unwrap().extend([

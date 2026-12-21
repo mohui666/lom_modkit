@@ -2,7 +2,7 @@
 
 当前工具端由 Rust 编译器、核心库与 egui 编辑器组成；C# `MortalModHost` 保留游戏接入。日常编辑见 [软件使用](software_usage.md)，构建和 CLI 见 [Rust 工具端](rust.md)，验证层次见 [测试矩阵](test_matrix.md)。旧 Python／Qt／PyInstaller 入口已经退役，不作为本手册操作入口。
 
-当前版本为 1.8.3。各版更新说明保存在 GitHub Release。 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.3) · [测试矩阵](test_matrix.md)
+当前版本为 1.8.4。各版更新说明保存在 GitHub Release。 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.4) · [测试矩阵](test_matrix.md)
 
 ## 编辑器入口与设置
 
@@ -57,6 +57,7 @@
 
 ## 章节、模板与素材
 
+- 游戏更新后，在装有 UnityPy 和 TypeTreeGeneratorAPI 的维护环境运行 `python tools/refresh_book_catalog.py --game-dir "游戏根目录"`。工具只读访问游戏，按 `ItemDatabase.Books` 中实际注册的编号补齐秘籍和四语名称，保留已有译名。更新后重新构建编辑器。一般的剧情数据提取会沿用这份目录。
 - 章节旁“＋”先选择新建或复制，再填写章节名称。标识自动生成；复制保留完整剧情内容及显式跳转目的地。内部标识改名位于“编辑 → 高级”，会同步相关引用。
 - “文件 → 新建项目 → 从模板新建”含空项目、线性对白、分支剧情、自定义人物展示、用户内容展示、自由模式剧情六种模板。`user:template.*` 是待替换占位引用，导出前换成真实素材。
 - 打开“素材管理 → 作品素材”，再点“导入素材…”；先选类型与文件，再确认可读名称。标识自动生成，取消不会导入，现有内容不会被同名文件静默覆盖。

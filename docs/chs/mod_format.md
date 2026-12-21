@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.8.3 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
+1.8.4 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -577,6 +577,8 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 ```
 
 ## 5. data/editor_data.json — 编辑器数据契约（schema 3）
+
+`items_book` 收录原版 `ItemDatabase.Books` 注册的秘籍，包含未在剧情里直接发放的书籍。发放和持有检定共用此目录，编号按字符串保存。例如《破金策》使用 `"8002"`，与同编号的天赋分属不同类别。
 
 由 `tools/extract_editor_data.py` 生成。schema 2 起 `characters`/`stats`/`positions`/`views`/`music`/`sounds`/`env_sounds`/`free_positions` 均为 `{id, name}` 对象数组（characters 另有 portraits，并在原版有资料时带 `title` 与 `intro`）。人物介绍字段严格对应原版 `CharacterIntroPanel` 读取的 `CharacterTitle/<id>` 与 `CharacterIntro0/<id>`；`sounds` 与 `env_sounds` 分别从原版脚本的 `PlaySound` / `PlayEnvSound` 调用提取。schema 3 新增 `dice_meta`（骰子检查点元数据：`{check: {max, bands: [{text, cond}]}}`，bands 按官方展示顺序）与 `death_ids`/`ending_ids` 富化对象数组（name 取自 `data/ref/death_ending_ids.json`，见下方「死亡/结局 id 约定」）。**dice_meta 仅含故事场景检查点**：旅行系统检查点（Travel_*）在故事场景的 CheckPointManager 查不到会崩，提取时已剔除；`dice_checks` 是全名清单，保留全部调用点（含旅行）：
 

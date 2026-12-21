@@ -2,9 +2,9 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.8.3 · Windows x64 · 只需一个 exe**
+**当前版本 1.8.4 · Windows x64 · 只需一个 exe**
 
-修复了原版整章在决斗前播放闪光、震动后跳回自由模式的问题。可以保留这些特效，用新版编辑器重新试玩或重新导出旧包。详见[决斗前的特效与续接](docs/chs/software_usage.md#决斗前的特效与续接)。
+秘籍目录已补齐到 102 本。在「物品」步骤选择「秘籍」，即可找到《破金策》《醉拳》等此前缺少的 11 本书。详见[发放与检定秘籍](docs/chs/software_usage.md#发放与检定秘籍)。
 
 想直接玩附加剧情，在游戏标题画面选择「启程 → 原版＋MOD → [直达 MOD 剧情](docs/chs/software_usage.md#直达-mod-剧情)」，搜索作品、章节或事件，在空存档中开局。
 
@@ -20,7 +20,7 @@
 
 [练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
 
-[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.3/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.3/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.3) · [全部文档](docs/README.md)
+[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.4/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.4/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.4) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -33,7 +33,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.3，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.4，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |
