@@ -539,6 +539,14 @@ fn verify_story_lua_pairs(entries: &Entries, manifest: &Value) -> Result<BTreeMa
         let matches_compiled =
             |lua: &str| crate::codegen::matches_compiled_lua(story, lua, packaged);
         let matches = generated.as_ref().is_ok_and(|lua| matches_compiled(lua))
+            || (crate::vanilla_import::uses_duel_continuation(story)
+                && crate::codegen::compile_story_previous_duel_effects(
+                    story,
+                    Some(manifest),
+                    Some(&source),
+                    resources,
+                )
+                .is_ok_and(|lua| matches_compiled(&lua)))
             || crate::codegen::compile_story_previous_think_mask(
                 story,
                 Some(manifest),

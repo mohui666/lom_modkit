@@ -98,6 +98,17 @@ pub(crate) fn uses_duel_continuation(story: &Value) -> bool {
             .any(|node| node["type"] == "combat")
 }
 
+pub(crate) fn native_operations<'a>(
+    node: &'a Value,
+    unchanged_origin: Option<&'a Origin>,
+) -> Option<&'a [Value]> {
+    if node["type"] == "native_action" {
+        node["operations"].as_array().map(Vec::as_slice)
+    } else {
+        unchanged_origin?.operations.as_deref()
+    }
+}
+
 pub fn resume_index(story: &Value, from: usize) -> Option<usize> {
     if story["vanilla_import"]["schema"] == 2 {
         if let Some(target) = story["nodes"][from]["resume_node"].as_str() {

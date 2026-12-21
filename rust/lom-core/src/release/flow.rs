@@ -79,8 +79,40 @@ pub(super) fn flow_issues(stories: &Stories) -> Vec<PreflightIssue> {
             })
             .collect();
         let reached = walk(&graph, [text(story, "start").to_owned()]);
+        let reversed = reverse(&graph);
+        if crate::vanilla_import::uses_duel_continuation(story) {
+            if let Ok(Some(imported)) = crate::vanilla_import::parse(story) {
+                let steps = nodes(story);
+                let before_duel = walk(
+                    &reversed,
+                    steps
+                        .iter()
+                        .filter(|n| n["type"] == "combat")
+                        .map(|n| text(n, "id").to_owned()),
+                );
+                for (node, origin) in steps.iter().zip(imported.associations(steps)) {
+                    let nid = text(node, "id");
+                    if !reached.contains(nid) || !before_duel.contains(nid) {
+                        continue;
+                    }
+                    let original =
+                        origin.filter(|o| crate::vanilla_import::Imported::unchanged(o, node));
+                    if crate::vanilla_import::native_operations(node, original).is_some_and(|ops| {
+                        crate::native_flow::duel_effect_keys(ops, true).is_none()
+                    }) {
+                        issues.push(PreflightIssue::new(
+                            "warning",
+                            "duel_untracked_write",
+                            sid,
+                            nid,
+                            format!("story/{sid}.json 的步骤 {nid} 写入了决斗续接无法保存的全局变量或场景对象。经过此步骤再进入决斗会中断剧情，请将写入移到决斗之后，或用局部变量保存临时数据。"),
+                        ));
+                    }
+                }
+            }
+        }
         let can_finish = walk(
-            &reverse(&graph),
+            &reversed,
             nodes(story)
                 .iter()
                 .filter(|n| terminal(n))

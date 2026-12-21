@@ -62,6 +62,100 @@ statmodifymanager.SetFlag("ORIGINAL_FLAG", 1)
 }
 
 #[test]
+fn duel_carries_only_known_effect_settings_and_warns_on_each_reachable_write() {
+    use lom_core::{native_instructions::preset, release};
+
+    let fixture = fixture();
+    let mut story = vanilla_import::import(
+        fixture["source"].as_str().unwrap(),
+        "main",
+        "Duel effects",
+        "DEMO",
+        &serde_json::from_value(fixture["translations"].clone()).unwrap(),
+    )
+    .unwrap();
+    let mut steps = Vec::new();
+    for key in ["flash", "shake", "shock", "vshock", "view_white"] {
+        let mut node = preset(&format!("block:{key}")).unwrap();
+        node["id"] = json!(key);
+        steps.push(node);
+    }
+    let mut last = preset("block:shake").unwrap();
+    last["id"] = json!("last");
+    last["operations"][0]["value"]["value"] = json!(1.0);
+    steps.push(last);
+    let start = story["start"].clone();
+    let duel_index = steps.len();
+    steps.push(json!({"id":"duel","type":"combat","character":"brother3",
+        "win":start,"lose":start}));
+    story["start"] = json!("flash");
+    story["nodes"].as_array_mut().unwrap().splice(0..0, steps);
+    let mut project = Project::new_vanilla_patch("DEMO").unwrap();
+    project.manifest["entry"] = json!("main");
+    let lua = codegen::compile_story(&story, Some(&project.manifest), None, None).unwrap();
+    assert!(!lua.contains("__lom_duel_untracked_step = "));
+    for key in [
+        "FlashName",
+        "FlashDuration",
+        "ShakeDuration",
+        "ShockPosition",
+        "ShockDuration",
+    ] {
+        assert!(lua.contains(&format!("__lom_effect_keys[\"{key}\"] = true")));
+    }
+    assert_eq!(
+        lua.matches("__lom_effect_keys[\"ShakeDuration\"] = true")
+            .count(),
+        2
+    );
+    assert!(lua.contains("state.effects[key] = getvar(flowcharts.common, key).value"));
+    assert!(lua.contains("getvar(flowcharts.common, key).value = value"));
+    assert_eq!(
+        lua.matches("runblock(flowcharts.common, \"shake\")")
+            .count(),
+        2
+    );
+
+    let write = |id: &str| {
+        json!({"id":id,"type":"native_action","operations":[{
+            "kind":"assign","target":{"kind":"name","name":"campaign_temp"},
+            "value":{"kind":"literal","value":2}
+        }]})
+    };
+    let nodes = story["nodes"].as_array_mut().unwrap();
+    nodes.insert(duel_index + 1, write("after"));
+    nodes[duel_index]["lose"] = json!("after");
+    nodes[0]["goto"] = json!("first");
+    nodes.insert(1, write("unreachable"));
+    nodes.insert(2, write("first"));
+    nodes.insert(4, write("second"));
+    let mut invalid = preset("block:flash").unwrap();
+    invalid["id"] = json!("mixed");
+    invalid["operations"][1]["target"]["object"]["args"][1]["value"] = json!("OtherDuration");
+    nodes.insert(5, invalid);
+    let mut nested = preset("block:shake").unwrap();
+    nested["id"] = json!("nested");
+    let target = &mut nested["operations"][0]["target"];
+    *target = json!({"kind":"member","object":target,"field":"value"});
+    nodes.insert(6, nested);
+    let lua = codegen::compile_story(&story, Some(&project.manifest), None, None).unwrap();
+    for id in ["first", "second", "mixed", "nested"] {
+        assert!(lua.contains(&format!("__lom_duel_untracked_step = \"{id}\"")));
+    }
+    project.stories.insert("main".into(), story);
+    for profile in [release::Profile::Editing, release::Profile::Release] {
+        let issues = release::run_preflight(&project, profile, env!("CARGO_PKG_VERSION"));
+        let mut warned = issues
+            .iter()
+            .filter(|issue| issue.code == "duel_untracked_write")
+            .map(|issue| issue.node_id.as_str())
+            .collect::<Vec<_>>();
+        warned.sort_unstable();
+        assert_eq!(warned, ["first", "mixed", "nested", "second"]);
+    }
+}
+
+#[test]
 fn structured_original_duel_emits_owned_resume_without_replaying_the_start() {
     let fixture = fixture();
     assert!(vanilla_import::check_inserted_gameplay(&fixture["story"], "combat").is_err());

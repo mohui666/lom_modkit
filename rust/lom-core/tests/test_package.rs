@@ -797,6 +797,16 @@ fn imported_duel_helper_line_endings_keep_exact_story_ownership() {
     project.manifest["entry"] = json!("main");
     project.export(&current).unwrap();
     assert_helper_line_endings(&current, include_str!("../data/vanilla_duel.lua"));
+
+    let mut shake = lom_core::native_instructions::preset("block:shake").unwrap();
+    shake["id"] = json!("shake");
+    project.stories.get_mut("main").unwrap()["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .insert(1, shake);
+    let effects = dir.path().join("duel-effects.lommod");
+    project.export(&effects).unwrap();
+    assert_helper_line_endings(&effects, include_str!("../data/vanilla_duel.lua"));
 }
 
 fn assert_helper_line_endings(current: &Path, template: &str) {

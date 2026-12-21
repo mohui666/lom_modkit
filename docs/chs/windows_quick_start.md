@@ -1,8 +1,8 @@
-# Windows 快速开始 · 1.8.2
+# Windows 快速开始 · 1.8.3
 
 ## 下载并打开
 
-从[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.2/lom-editor.exe)或 [GitHub 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.2) 下载 `lom-editor.exe`，双击运行。文件里已包含提取器、音频解码器、Host、导出助手和加载器，不需要另装 Python。首次启动会把组件和授权说明放到 `%LOCALAPPDATA%\lom_modkit\components`。
+从[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.3/lom-editor.exe)或 [GitHub 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.3) 下载 `lom-editor.exe`，双击运行。文件里已包含提取器、音频解码器、Host、导出助手和加载器，不需要另装 Python。首次启动会把组件和授权说明放到 `%LOCALAPPDATA%\lom_modkit\components`。
 
 选中一句对白，打开顶栏「剧情工具」。[从改一句台词到实机复测](story_editing.md)介绍如何对照原稿、录停顿和调整人物站位。
 
@@ -23,9 +23,11 @@
 3. 等「工程最低 Host」显示版本号，再比较「游戏已安装 Host 版本」。需要同步时点「更新游戏 Host」。需要修复加载器等组件时点「重新配置游戏环境」。同步会保留较新的 Host，后台视频使用随包版本。
 4. 启动游戏，回到编辑器点「重新检查」。若「游戏已加载 Host」仍是旧版，请确认已经退出旧进程，并核对编辑器里选中的游戏目录。
 
-更新到 Host 1.8.2 后，在编辑器里改完台词可以直接按 F5 [重新试玩](software_usage.md#连续试玩)。如果游戏已回到自由模式，选中目标步骤再按 F5 即可。已有 v3 工程和作品包无需转换或重新导出。
+如果原版整章在闪光或震动后的决斗处跳回自由模式，请用 1.8.3 打开工程或旧包，保留特效并重新导出，替换游戏中的旧包。只更新 Host 无法改写旧包中的脚本。
 
-如果游戏更新到 1.0.6001.5 后读档时提示 `MissionManagerData.UpdateCheckMissions()`，先按上面的步骤更新游戏 Host 到 1.8.2 并重启。旧 MOD 不需要为此重做，保留原存档即可。
+更新到 Host 1.8.3 后，在编辑器里改完台词可以直接按 F5 [重新试玩](software_usage.md#连续试玩)。如果游戏已回到自由模式，选中目标步骤再按 F5 即可。已有 v3 工程和作品包无需转换或重新导出。
+
+如果游戏更新到 1.0.6001.5 后读档时提示 `MissionManagerData.UpdateCheckMissions()`，先按上面的步骤更新游戏 Host 到 1.8.3 并重启。旧 MOD 不需要为此重做，保留原存档即可。
 
 ![游戏与 MOD 页面中的版本信息和更新入口](../assets/releases/v1.7.4/game.png)
 
@@ -92,7 +94,7 @@
 - `F5` 从当前步骤试玩，`Ctrl+F5` 从章首开始。试玩中按 `Shift+F6` 暂停并标记，回编辑器打开「试玩记录与反馈」。`F7` 打开流程图，查看实际经过和改稿后待复测的路线。
 - 视频生成后保留 MP4 和同名 `.lomvideo.json`。在「视频校对」打开成片，双击画面回到原步骤。另存后可以和上一版对照。
 
-完整操作与配图见[创作工具](https://github.com/mohui666/lom_modkit/blob/v1.8.2/docs/chs/author_tools.md)。
+完整操作与配图见[创作工具](https://github.com/mohui666/lom_modkit/blob/v1.8.3/docs/chs/author_tools.md)。
 
 ## 游戏内 F8 工坊
 
@@ -102,7 +104,7 @@
 
 ## 本版功能与验证范围
 
-从「文件 → 原版剧情 → 原版路线图…」打开路线图，游戏中按 `Ctrl+F6` 标记后，可用「打开最近游戏标记」定位。原版整章结构化编辑、路线连线、四语界面和旧格式导入见软件使用指南。 [软件使用](software_usage.md) · [1.8.2 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.2) · [测试入口](test_matrix.md)
+从「文件 → 原版剧情 → 原版路线图…」打开路线图，游戏中按 `Ctrl+F6` 标记后，可用「打开最近游戏标记」定位。原版整章结构化编辑、路线连线、四语界面和旧格式导入见软件使用指南。 [软件使用](software_usage.md) · [1.8.3 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.3) · [测试入口](test_matrix.md)
 
 编辑器二维预览、离线模拟、原生视频和实际游戏试玩分别覆盖不同范围，不能用模拟通过代替画面检查。功能限制见 [当前能力](current_capabilities.md)。
 
