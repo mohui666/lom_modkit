@@ -7,18 +7,21 @@ namespace MortalModHost
     /// 注册名（MOD_&lt;modid&gt;_&lt;scriptid&gt;）→ Lua 源码 的查找表（纯静态、无 BepInEx/Unity 依赖，可离线单测）。
     /// 扫描完成后由 Plugin 重建一次，Harmony patch 按名命中，契约见 docs/chs/mod_format.md §6.2。
     /// </summary>
-    internal static class ModRegistry
+    internal sealed class ModRegistry
     {
-        private static readonly Dictionary<string, string> _luaByRegisteredName = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> _luaByRegisteredName = new Dictionary<string, string>();
 
-        private static readonly Dictionary<string, ModPackage> _packageByRegisteredName = new Dictionary<string, ModPackage>();
-        private static readonly Dictionary<string, string> _scriptIdByRegisteredName = new Dictionary<string, string>();
-        private static readonly Dictionary<string, List<string>> _vanillaOverrides = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, ModPackage> _packageByRegisteredName = new Dictionary<string, ModPackage>();
+        private readonly Dictionary<string, string> _scriptIdByRegisteredName = new Dictionary<string, string>();
+        private readonly Dictionary<string, List<string>> _vanillaOverrides = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        private static ModRegistry _current = new ModRegistry();
+        internal readonly List<ModPackage> Packages = new List<ModPackage>();
 
         /// <summary>已注册脚本总数（日志/自检用）。</summary>
         public static int Count
         {
-            get { return _luaByRegisteredName.Count; }
+            get { return _current._luaByRegisteredName.Count; }
         }
 
         /// <summary>
@@ -28,13 +31,27 @@ namespace MortalModHost
         /// </summary>
         public static List<ModPackage> Rebuild(IEnumerable<ModPackage> mods, Action<string> logWarn = null)
         {
-            _luaByRegisteredName.Clear();
-            _vanillaOverrides.Clear();
-            _packageByRegisteredName.Clear();
-            _scriptIdByRegisteredName.Clear();
+            return Prepare(mods, logWarn).Install();
+        }
+
+        // Build a complete candidate without touching the running script registry.
+        internal static ModRegistry Prepare(IEnumerable<ModPackage> mods, Action<string> logWarn = null)
+        {
+            var candidate = new ModRegistry();
+            candidate.Register(mods, logWarn);
+            return candidate;
+        }
+
+        internal List<ModPackage> Install()
+        {
+            _current = this;
+            return Packages;
+        }
+
+        private void Register(IEnumerable<ModPackage> mods, Action<string> logWarn)
+        {
             var registeredIds = new HashSet<string>(StringComparer.Ordinal);
             var campaignOwners = new Dictionary<string, string>(StringComparer.Ordinal);
-            var loaded = new List<ModPackage>();
             foreach (var mod in mods)
             {
                 if (mod == null || string.IsNullOrEmpty(mod.Id) || mod.LuaScripts.Count == 0) continue;
@@ -89,20 +106,19 @@ namespace MortalModHost
                     candidates.Add(mod.GetRegisteredScriptName(patch.Value));
                 }
                 if (!string.IsNullOrEmpty(mod.CampaignId)) campaignOwners.Add(mod.CampaignId, mod.Id);
-                loaded.Add(mod);
+                Packages.Add(mod);
             }
-            return loaded;
         }
 
         internal static bool TryGetVanillaOverride(string original, Func<ModPackage, bool> allows, out string registered)
         {
             registered = null;
             List<string> candidates;
-            if (original == null || !_vanillaOverrides.TryGetValue(original, out candidates)) return false;
+            if (original == null || !_current._vanillaOverrides.TryGetValue(original, out candidates)) return false;
             foreach (string candidate in candidates)
             {
                 ModPackage package;
-                if (_packageByRegisteredName.TryGetValue(candidate, out package) && allows(package))
+                if (_current._packageByRegisteredName.TryGetValue(candidate, out package) && allows(package))
                 {
                     registered = candidate;
                     return true;
@@ -117,7 +133,7 @@ namespace MortalModHost
             foreach (var pair in package.LuaScripts)
             {
                 ModPackage owner;
-                if (!_packageByRegisteredName.TryGetValue(package.GetRegisteredScriptName(pair.Key), out owner)
+                if (!_current._packageByRegisteredName.TryGetValue(package.GetRegisteredScriptName(pair.Key), out owner)
                     || !object.ReferenceEquals(owner, package))
                     return false;
             }
@@ -134,13 +150,13 @@ namespace MortalModHost
             }
             ModPackage package;
             string scriptId;
-            if (_packageByRegisteredName.TryGetValue(registeredName, out package) &&
-                _scriptIdByRegisteredName.TryGetValue(registeredName, out scriptId))
+            if (_current._packageByRegisteredName.TryGetValue(registeredName, out package) &&
+                _current._scriptIdByRegisteredName.TryGetValue(registeredName, out scriptId))
             {
                 lua = package.GetLuaScript(scriptId, I18n.StoryLocale);
                 return lua != null;
             }
-            return _luaByRegisteredName.TryGetValue(registeredName, out lua);
+            return _current._luaByRegisteredName.TryGetValue(registeredName, out lua);
         }
 
         /// <summary>
@@ -154,7 +170,7 @@ namespace MortalModHost
                 package = null;
                 return false;
             }
-            return _packageByRegisteredName.TryGetValue(registeredName, out package);
+            return _current._packageByRegisteredName.TryGetValue(registeredName, out package);
         }
     }
 }

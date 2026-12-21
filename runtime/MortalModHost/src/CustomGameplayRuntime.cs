@@ -25,6 +25,21 @@ namespace MortalModHost
         private static readonly Dictionary<string, string> Texts = new Dictionary<string, string>(StringComparer.Ordinal);
         internal static ItemDatabase Database { get { return _database; } }
 
+        // Only an accepted editor replay may replace the registration. Ordinary
+        // package loads still require an exact fingerprint in EnsurePackage.
+        internal static void PreparePreviewReplay(ModPackage next, string slot)
+        {
+            ModPackage previous;
+            if (Packages.Count != 1 || !Packages.TryGetValue(next.Id, out previous)
+                || previous.PackageFingerprint == next.PackageFingerprint
+                || !ModPlayModeSession.CanRefreshPreview(previous, next, slot)) return;
+
+            if (previous.HasSamePreviewGameplay(next))
+                Packages[next.Id] = next; // Keep live item counts and acquired talents.
+            else
+                Clear(); // EnsurePackage will rebuild from the new definitions on Story entry.
+        }
+
         internal static void EnsurePackage(ModPackage package)
         {
             if (package == null) throw new ArgumentNullException(nameof(package));

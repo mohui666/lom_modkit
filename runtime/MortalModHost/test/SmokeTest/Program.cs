@@ -1087,6 +1087,15 @@ namespace MortalModHost
             Assert(loaded.Count == 2 && loaded.Contains(later) && ModRegistry.IsPackageFullyRegistered(later),
                 "重复 mod id 被拒绝后，不能继续占用其 campaign_id 并阻挡正常包");
 
+            var candidate = ModRegistry.Prepare(new[] { rejected, later });
+            Assert(candidate.Packages.Count == 1 && candidate.Packages[0] == rejected
+                && ModRegistry.IsPackageFullyRegistered(first) && ModRegistry.IsPackageFullyRegistered(later)
+                && !ModRegistry.IsPackageFullyRegistered(rejected),
+                "准备新试玩包时须先处理冲突，保留当前演出的注册表直到请求通过校验");
+            candidate.Install();
+            Assert(ModRegistry.IsPackageFullyRegistered(rejected) && !ModRegistry.IsPackageFullyRegistered(first)
+                && !ModRegistry.IsPackageFullyRegistered(later), "切换后只允许使用本次已确认的包");
+
             first.Id = "a_b";
             first.Entry = "c";
             first.LuaScripts.Clear(); first.LuaScripts["c"] = "-- first";

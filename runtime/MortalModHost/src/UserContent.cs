@@ -44,6 +44,33 @@ namespace MortalModHost
         public Dictionary<string, string> CombatFrames;
         public Dictionary<string, byte[]> Files;
         public CustomGameplayDefinition Gameplay;
+        // Keep the exact definition for F5 comparisons, independent of story edits.
+        internal string PreviewGameplayJson;
+
+        internal bool SamePreviewGameplay(UserContent other)
+        {
+            if (other == null || other.Gameplay == null || Type != other.Type
+                || PreviewGameplayJson == null || PreviewGameplayJson != other.PreviewGameplayJson
+                || !SameBytes(Bytes, other.Bytes)) return false;
+            if (Files == null || other.Files == null) return Files == other.Files;
+            if (Files.Count != other.Files.Count) return false;
+            foreach (var file in Files)
+            {
+                if (file.Key == MainFile) continue; // Already compared as Bytes.
+                byte[] bytes;
+                if (!other.Files.TryGetValue(file.Key, out bytes) || !SameBytes(file.Value, bytes)) return false;
+            }
+            return true;
+        }
+
+        private static bool SameBytes(byte[] left, byte[] right)
+        {
+            if (left == right) return true;
+            if (left == null || right == null || left.Length != right.Length) return false;
+            for (int i = 0; i < left.Length; i++)
+                if (left[i] != right[i]) return false;
+            return true;
+        }
     }
 
     internal sealed class CharacterBiographyPage
