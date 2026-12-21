@@ -232,10 +232,13 @@ pub fn operations(values: &[Value]) -> Result<String> {
         .join("\n"))
 }
 
-pub(crate) fn duel_has_untracked_writes(operations: &[Value]) -> bool {
-    operations.iter().any(|op| {
+// None marks a write that cannot be carried across Combat. For a portable
+// step, return the common effect parameters to snapshot on this route.
+pub(crate) fn duel_effect_keys(operations: &[Value], track_effects: bool) -> Option<Vec<&str>> {
+    let mut keys = Vec::new();
+    for op in operations {
         if op["kind"] != "assign" {
-            return false;
+            continue;
         }
         let target = &op["target"];
         let mut root = target;
@@ -246,23 +249,42 @@ pub(crate) fn duel_has_untracked_writes(operations: &[Value]) -> bool {
             || (root["kind"] == "name"
                 && matches!(text(root, "name"), "modflags" | "modvars" | "sayoptions"))
         {
-            return false;
+            continue;
         }
-        // The standard background selector is rebuilt with the view on return.
-        let args = &root["args"];
-        !(target["kind"] == "member"
-            && target["field"] == "value"
-            && root["kind"] == "call"
-            && root["function"]["kind"] == "name"
-            && root["function"]["name"] == "getvar"
-            && args.as_array().is_some_and(|args| args.len() == 2)
-            && args[0]["kind"] == "member"
-            && args[0]["object"]["kind"] == "name"
-            && args[0]["object"]["name"] == "flowcharts"
-            && args[0]["field"] == "view"
-            && args[1]["kind"] == "literal"
-            && args[1]["value"] == "ViewName")
-    })
+        let args = root["args"].as_array()?;
+        if target["kind"] != "member"
+            || target["field"] != "value"
+            || root["kind"] != "call"
+            || root["function"]["kind"] != "name"
+            || root["function"]["name"] != "getvar"
+            || args.len() != 2
+            || args[0]["kind"] != "member"
+            || args[0]["object"]["kind"] != "name"
+            || args[0]["object"]["name"] != "flowcharts"
+            || args[1]["kind"] != "literal"
+        {
+            return None;
+        }
+        let key = args[1]["value"].as_str()?;
+        // Older compilers checked the root alone for ViewName. Only a
+        // direct getvar(...).value is actually restored by the new helper.
+        if track_effects && target["object"]["kind"] != "call" {
+            return None;
+        }
+        if args[0]["field"] == "view" && key == "ViewName" {
+            continue;
+        }
+        if !track_effects
+            || args[0]["field"] != "common"
+            || !["flash", "shake", "shock", "vshock"]
+                .iter()
+                .any(|block| crate::native_instructions::block_variables(block).contains(&key))
+        {
+            return None;
+        }
+        keys.push(key);
+    }
+    Some(keys)
 }
 
 fn precedence(op: &str) -> Option<u8> {
