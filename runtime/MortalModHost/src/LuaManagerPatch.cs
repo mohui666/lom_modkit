@@ -43,6 +43,7 @@ namespace MortalModHost
         private static bool Prefix(LuaManager __instance, out string __state)
         {
             __state = null;
+            CustomDiceSession.Clear();
             string scriptName = __instance.ScriptName;
             VanillaBookmarkCapture.Begin(scriptName);
             string replacementName;
@@ -235,6 +236,7 @@ namespace MortalModHost
         internal static void StopActiveDevelopmentPlayback(bool preserveSceneCoroutines = false)
         {
             if (!RuntimeTrace.Active) return;
+            CustomDiceSession.Clear();
             DialogueWritingPatch.Clear();
             GameplaySceneTransition.Reset();
             BattleNamedCharacterPatch.ClearNamedTemplates();
@@ -304,6 +306,7 @@ namespace MortalModHost
             string registeredName = null)
         {
             bool firstAttempt = string.IsNullOrEmpty(_pendingAbortReason);
+            CustomDiceSession.Clear();
             DialogueWritingPatch.Clear();
             VideoRenderRuntime.Fail(reason);
             PlaytestStatusRuntime.RuntimeFailed(reason, RuntimeTrace.CurrentStory, RuntimeTrace.CurrentNode);
@@ -416,6 +419,7 @@ namespace MortalModHost
 
         internal static void CleanupRuntimeState()
         {
+            CustomDiceSession.Clear();
             RuntimeDebugControl.Continue();
             GameplaySceneTransition.Reset();
             ReleaseActiveModEnvironment(true, "Runtime 禁用或卸载", false);
@@ -1080,7 +1084,7 @@ namespace MortalModHost
                 }, "mod_gameplay_prepare");
                 script.Globals["mod_dice_prepare"] = new CallbackFunction((ctx, args) =>
                 {
-                    CustomDiceSession.Prepare(
+                    CustomDiceSession.Prepare(importedSource,
                         RequireArgInt(args, 0), ArgString(args, 1), ArgString(args, 2),
                         RequireArgInt(args, 3), ArgString(args, 4), ArgString(args, 5));
                     return DynValue.Nil;
@@ -1092,7 +1096,7 @@ namespace MortalModHost
                     var entries = new System.Collections.Generic.List<Mortal.Story.DiceCheckAddition>();
                     for (int i = 3; i < args.Count; i += 3)
                         entries.Add(CustomDiceSession.Addition(RequireArgInt(args, i), ArgString(args, i + 1), ArgString(args, i + 2)));
-                    CustomDiceSession.Prepare(RequireArgInt(args, 0), ArgString(args, 1), ArgString(args, 2), entries, true);
+                    CustomDiceSession.Prepare(importedSource, RequireArgInt(args, 0), ArgString(args, 1), ArgString(args, 2), entries, true);
                     return DynValue.Nil;
                 }, "mod_dice_details");
                 script.Globals["mod_dice_clear"] = new CallbackFunction((ctx, args) =>

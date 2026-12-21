@@ -17,6 +17,21 @@ namespace MortalModHost
             Selected = mode;
         }
 
+        internal static bool AllowsImportedDice(ModPackage package, VanillaImportSource source,
+            string currentScript, string disclosedId)
+        {
+            return source != null && source.OriginalVerified && source.Target == currentScript
+                && Allows(package) && package.Id == disclosedId && package.VanillaImports.ContainsValue(source);
+        }
+
+        internal static bool OwnsPreviewSlot(ModPackage package, string slot)
+        {
+            return ModDisclosurePolicy.IsDevelopmentPreviewPackage(package)
+                && Selected == ModPlayModeKind.Campaign && Allows(package)
+                && package.CampaignId == ModCampaignState.ActiveCampaignId
+                && CampaignIdentity.OwnsSlot(package.CampaignId, slot);
+        }
+
         internal static bool Allows(ModPackage package)
         {
             if (package == null || Selected == ModPlayModeKind.Original) return false;

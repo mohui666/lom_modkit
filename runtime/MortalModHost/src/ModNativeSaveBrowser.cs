@@ -118,7 +118,7 @@ internal class ModNativeSaveBrowser : MonoBehaviour
     private Scope _scope;
     private CommonPanel _host;
     private Text _ownerLabel;
-    private Button _resumeOriginal;
+    private Button _resumeOriginal, _quickStart;
     private bool _navigating, _detaching;
     private static int _sortOrder;
     private readonly Dictionary<CanvasGroup, (float Alpha, bool Interactable, bool Blocks)> _hidden =
@@ -243,7 +243,19 @@ internal class ModNativeSaveBrowser : MonoBehaviour
             rect.sizeDelta = new Vector2(260, 42);
             _resumeOriginal.onClick.AddListener(ModSaveBrowser.ShowAddonOriginal);
         }
-        _resumeOriginal.gameObject.SetActive(_scope.Addon && _scope.FromTitle && _isLoad);
+        if (_quickStart == null || _quickStart.transform.parent != _root)
+        {
+            _quickStart = TextButton(_root, "直达 MOD 剧情");
+            _quickStart.name = "MortalModHost_QuickStart";
+            var rect = (RectTransform)_quickStart.transform;
+            rect.anchorMin = rect.anchorMax = rect.pivot = Vector2.one;
+            rect.anchoredPosition = new Vector2(-332, -100);
+            rect.sizeDelta = new Vector2(230, 42);
+            _quickStart.onClick.AddListener(ModSaveBrowser.ShowQuickStart);
+        }
+        bool addonTitle = _scope.Addon && _scope.FromTitle && _isLoad;
+        _resumeOriginal.gameObject.SetActive(addonTitle);
+        _quickStart.gameObject.SetActive(addonTitle);
     }
 
     private void CheckSlot(string slot, bool saving)

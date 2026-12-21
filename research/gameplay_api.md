@@ -1,5 +1,11 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-21 附加剧情直达与整章检定
+
+定向核对已安装的 `Mortal.Core.SaveSystem.NewGameData()`，它会初始化角色、任务、物品、日期并将默认序章写入当前槽。直达沿用附加玩法的空槽选择和依赖记录，在初始化后调用 `PlayerStatManagerData.SetStoryScript/SetStartScript` 和 `SaveSystem.SaveGameData()`，再 `SceneController.LoadStory()`。补丁保留原版章节名，由原有注册表决定生效的覆盖。附加事件仅播放对应脚本，不建立待结算事件。
+
+`Mortal.Story.LuaManager.ScriptName` 读取 `PlayerStatManagerData.CurrentStoryScript`。整章导入通过 `SetCurrentStoryScript` 恢复原版章节名。自定义检定需核对当前包、已验证的导入来源和正在执行的章节。`DiceMenuDialog.ExecuteRoll` 在 `Roll` 内再次调用 `CheckPointManager.Dice(string,int)`，本次检定状态一直保留到读取结果。切章、重试或异常中止时清理。隔离副本实测覆盖补丁投骰、分支对白、返回 Free、跨玩法 F5 和附加事件存档重读。
+
 ## 2026-12-19 Windows 剧情联调与演出
 
 本次定向核对 Windows 已安装游戏的 Story、Core 与 Fungus 接口。在隔离试玩副本中验证了对白暂停、恢复、移动和音乐过渡。

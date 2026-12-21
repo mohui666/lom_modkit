@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.8.0**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.0/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.0)
+当前发布版为 **1.8.1**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.1/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.1)
 
-[剧情修订、排演与校对](chs/story_editing.md) · [整段导入动态 CG](chs/user_content.md#整段导入动态-cg)
+[直达 MOD 剧情](chs/software_usage.md#直达-mod-剧情) · [剧情修订、排演与校对](chs/story_editing.md) · [整段导入动态 CG](chs/user_content.md#整段导入动态-cg)
 
 [给选项加解锁条件](chs/author_tools.md#给选项加解锁条件) · [选择预览路线](chs/software_usage.md#选择预览路线) · [文本生成 MOD](chs/software_usage.md#文本生成-mod) · [小说示例](../samples/text-mod/山门来信.txt) · [界面主题与预览进度条](chs/software_usage.md#界面主题与预览进度条) · [自定义旗标与开门分支](chs/software_usage.md#自定义旗标) · [检查遮罩和短时演出](chs/software_usage.md#检查遮罩和短时演出) · [编辑原版对白](chs/author_tools.md#居中旁白换字体) · [切换背景预览](chs/author_tools.md#人物背景图片和声音) · [决斗效果与脚本援助](chs/author_tools.md#决斗效果与脚本援助) · [预览字号](chs/software_usage.md#预览字号) · [死亡画面编号](chs/author_tools.md#死亡画面编号) · [差量包契约](chs/mod_format.md#1-包结构)
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | [Windows 快速开始](chs/windows_quick_start.md) | 安装、升级、配置游戏和提取素材 |
 | [软件使用](chs/software_usage.md) | 章节编辑、F5 试玩、预览和导出 |
-| [剧情修订、排演与校对](chs/story_editing.md) | 1.8.0的逐句改稿、原作衔接、演出录制和视频对照 |
+| [剧情修订、排演与校对](chs/story_editing.md) | 1.8.1的逐句改稿、原作衔接、演出录制和视频对照 |
 | [创作工具](chs/author_tools.md) | [居中字体](chs/author_tools.md#居中旁白换字体)、演出、检定、改稿、原版插入、试玩与视频 |
 | [组合援助](chs/user_content.md#脚本援助host-172) | 套用共舞、设置独立概率、合并常驻援助与自定义效果 |
 | [游戏更新后读档报错](chs/windows_quick_start.md#升级到本版) | 核对游戏实际加载的 Host，处理 UpdateCheckMissions 报错 |
