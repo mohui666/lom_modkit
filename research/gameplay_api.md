@@ -621,6 +621,8 @@ Steam Build 27232455 复核了上述回合结算序列。`CombatEventConditionRo
 
 ## 2026-12-01 决斗第三人和原版支援
 
+本机 `CombatManager.LoadCombatLevelAsset()` 将 `CombatLevel.PlayerTalking` 传入 `CombatStatController.SetTalkingDialog(CombatTalkingDialog)`。`CreateTalking()` 先复制 NormalTalk，按 Karma 加入 GoodTalk 或 BadTalk。`TalkActionHandle` 优先使用连续嘴攻提供的台词，否则调用 `GetTalkingDialog()` 后由攻击者 `Say`。列表为空时返回空串。已核对本机 397 个原版关卡中 389 个使用 `Player_台詞_通用`，其余使用特定剧情台词。自定义决斗每场只克隆通用表，保留独立的对手空表，禁用原版 TalkingEvent。
+
 本机 `CombatDialogItem.Action(CombatManager)` 将双方第三人的对白交给 `CombatManager.FriendSay(string,string,Sprite)` 和 `EnemySay(string,string,Sprite)`。两者调用各自的 `CombatDialogUI.Say`，等待 `WaitNextInput()` 后隐藏对白框。Host 复用这两个入口，官方人物姓名使用 `StoryCharacterData.NameKey` 确认的 `Character/<ID>`。
 
 原版决斗头像来自已加载的 `CombatEventActionDialog._dialogs`。对白项的 `_characterKey.Value` 是人物 ID，`_characterImage` 是原版作者为该对白指定的 Sprite。Host 在一次决斗中复用能按人物 ID 唯一确定的第三人头像。有多个原版头像或没有可确定的头像时，沿用 `PortraitResourceList` 的默认立绘。原版对白项和 Sprite 均为只读引用。

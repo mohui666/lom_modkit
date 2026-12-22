@@ -6,7 +6,10 @@ use std::{
 };
 #[derive(Default)]
 pub struct Player {
+    #[cfg(not(windows))]
     child: Option<Child>,
+    #[cfg(windows)]
+    playback: Option<(rodio::Sink, rodio::OutputStream)>,
     preparation: Option<Preparation>,
     workspace: Option<tempfile::TempDir>,
     description: Option<String>,
@@ -44,6 +47,11 @@ impl Player {
             let _ = preparation.child.kill();
             let _ = preparation.child.wait();
         }
+        #[cfg(windows)]
+        if let Some((sink, _stream)) = self.playback.take() {
+            sink.stop();
+        }
+        #[cfg(not(windows))]
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -115,6 +123,18 @@ impl Player {
             self.description = description;
             self.workspace = Some(preparation.workspace);
         }
+        self.poll_playback()
+    }
+    #[cfg(windows)]
+    fn poll_playback(&mut self) -> Result<()> {
+        if self.playback.as_ref().is_some_and(|(sink, _)| sink.empty()) {
+            self.playback = None;
+            self.workspace = None;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    fn poll_playback(&mut self) -> Result<()> {
         let Some(child) = self.child.as_mut() else {
             return Ok(());
         };
@@ -137,7 +157,11 @@ impl Player {
         Ok(())
     }
     pub fn playing(&self) -> bool {
-        self.child.is_some() || self.preparing()
+        #[cfg(windows)]
+        let active = self.playback.is_some();
+        #[cfg(not(windows))]
+        let active = self.child.is_some();
+        active || self.preparing()
     }
     pub fn preparing(&self) -> bool {
         self.preparation.is_some()
@@ -202,8 +226,11 @@ impl Player {
     ) -> Result<()> {
         let id = reference.strip_prefix("user:").context("音频引用无效")?;
         let root = format!("assets/user/audio/{id}/");
-        let meta = project.assets.get(&format!("{root}content.json"))
-            .context("找不到作品音频")?.json()?;
+        let meta = project
+            .assets
+            .get(&format!("{root}content.json"))
+            .context("找不到作品音频")?
+            .json()?;
         let file = meta["files"]["main"].as_str().context("音频缺少主文件")?;
         let data = project
             .assets
@@ -215,7 +242,8 @@ impl Player {
             .join(Path::new(file).file_name().context("音频文件名无效")?);
         anyhow::ensure!(!data.is_empty(), "音频素材为空：{file}");
         data.copy_to(&mut std::fs::File::create(&destination)?)?;
-        self.play(&destination)?;
+        self.play(&destination)
+            .with_context(|| format!("音频试听失败：作品音频“{reference}”"))?;
         self.workspace = Some(workspace);
         self.description = Some(format!("作品音频“{reference}”"));
         Ok(())
@@ -233,19 +261,27 @@ impl Player {
             self.prepared_file = Some(path.to_path_buf());
             return Ok(());
         }
+        self.start_playback(path, &ext)
+    }
+
+    #[cfg(windows)]
+    fn start_playback(&mut self, path: &Path, _ext: &str) -> Result<()> {
+        let source = rodio::Decoder::try_from(std::fs::File::open(path)?)
+            .context("无法解码试听音频，请检查 WAV 或 OGG 文件")?;
+        let mut stream =
+            rodio::OutputStreamBuilder::open_default_stream().context("无法打开音频输出设备")?;
+        stream.log_on_drop(false);
+        let sink = rodio::Sink::connect_new(stream.mixer());
+        sink.append(source);
+        self.playback = Some((sink, stream));
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn start_playback(&mut self, path: &Path, ext: &str) -> Result<()> {
         let mut command = if cfg!(target_os = "macos") && ext == "wav" {
             let mut c = Command::new("/usr/bin/afplay");
             c.arg(path);
-            c
-        } else if cfg!(windows) && ext == "wav" {
-            let mut c = Command::new("powershell.exe");
-            c.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $ErrorActionPreference = 'Stop'; $p = New-Object System.Media.SoundPlayer $env:LOM_PREVIEW_AUDIO; $p.PlaySync()",
-            ])
-            .env("LOM_PREVIEW_AUDIO", path);
             c
         } else {
             let player = std::env::var_os("LOM_FFPLAY")
@@ -262,11 +298,6 @@ impl Player {
                 .arg(path);
             c
         };
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
         self.child = Some(
             command
                 .stdin(Stdio::null())
@@ -385,16 +416,51 @@ mod tests {
         let path = dir.path().join("损坏 音频.wav");
         std::fs::write(&path, b"not a wave file").unwrap();
         let mut player = Player::default();
-        player.play(&path).unwrap();
-        player.description = Some("作品音频“user:test.invalid”".into());
-        let error = wait_for_completion(&mut player).unwrap_err();
-        let detail = crate::error_ui::capture(error);
-        assert!(detail.contains("音频试听失败"));
-        assert!(detail.contains("exit code: 1"));
-        assert!(detail.contains("PlaySync"), "{detail}");
-        assert!(detail.contains("user:test.invalid"), "{detail}");
+        let error = player.play(&path).unwrap_err();
+        assert!(format!("{error:#}").contains("无法解码试听音频"));
         assert!(!player.playing());
         player.update().unwrap();
+    }
+
+    #[test]
+    fn windows_float_wav_plays_without_rewriting_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("浮点 试听.wav");
+        let mut writer = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 44100,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for _ in 0..8820 {
+            writer.write_sample(0.0f32).unwrap();
+        }
+        writer.finalize().unwrap();
+        let original = std::fs::read(&path).unwrap();
+        // WAVE_FORMAT_EXTENSIBLE used to fail in SoundPlayer.PlaySync.
+        assert_eq!(&original[20..22], &0xfffe_u16.to_le_bytes());
+        let mut project = lom_core::project::Project::new();
+        let root = "assets/user/audio/lys001.audio1";
+        project.assets.insert(
+            format!("{root}/content.json"),
+            serde_json::to_vec(&serde_json::json!({"files":{"main":"浮点 试听.wav"}})).unwrap(),
+        );
+        let key = format!("{root}/浮点 试听.wav");
+        project.assets.insert(key.clone(), original.clone());
+        let mut player = Player::default();
+        player.play_content(&project, "user:lys001.audio1").unwrap();
+        let cache = player.workspace.as_ref().unwrap().path().to_owned();
+        assert!(player.playing());
+        wait_for_completion(&mut player).unwrap();
+        assert!(!cache.exists());
+        assert_eq!(
+            project.assets.read(&key).unwrap().unwrap().as_ref(),
+            original
+        );
     }
 
     #[test]

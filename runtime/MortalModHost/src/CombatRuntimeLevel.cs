@@ -16,7 +16,7 @@ namespace MortalModHost
     /// <summary>
     /// 为每次 MOD 决斗即时创建隔离的 CombatLevel。原版 CL 不再作为本场人物、
     /// 背景、数值、事件或结果的配置来源；只从一个可运行条目保留引擎必须的音效/
-    /// 音乐对象引用。官方人物身份通过 Name 与冻结的 Story normal 肖像关系独立绑定。
+    /// 音乐对象引用。赵活台词独立取通用表，不继承特定剧情对白。
     /// </summary>
     [HarmonyPatch(typeof(CombatLevelConfig), "Get")]
     internal static class CombatRuntimeLevelPatch
@@ -25,6 +25,7 @@ namespace MortalModHost
         private static CombatLevel _runtimeLevel;
         private static CombatStat _runtimeStat;
         private static CombatTalkingDialog _emptyDialog;
+        private static CombatTalkingDialog _playerDialog;
 
         private static bool Prefix(CombatLevelConfig __instance, string name, ref CombatLevel __result)
         {
@@ -83,6 +84,7 @@ namespace MortalModHost
             _emptyDialog.StopAction = EmptyStrings();
             _emptyDialog.StopTalk = EmptyStrings();
             _emptyDialog.TalkAttacked = EmptyStrings();
+            _emptyDialog.Coward = EmptyStrings();
             _emptyDialog.AutoAttack = EmptyStrings();
             _emptyDialog.NoAction = EmptyStrings();
 
@@ -94,7 +96,19 @@ namespace MortalModHost
             fields.Field("_deadLibrary").SetValue(null);
             fields.Field("_enemyStat").SetValue(_runtimeStat);
             fields.Field("_enemyTalking").SetValue(_emptyDialog);
-            fields.Field("_playerTalking").SetValue(_emptyDialog);
+            // LoadCombatLevelAsset calls SetTalkingDialog before the first action.
+            // The chosen enemy's level can use a story-specific player dialogue.
+            foreach (CombatLevel level in config.List)
+            {
+                var dialog = level == null ? null : level.PlayerTalking;
+                if (dialog == null || dialog.name != "Player_台詞_通用"
+                    || dialog.NormalTalk == null || dialog.NormalTalk.Length == 0) continue;
+                _playerDialog = UnityObject.Instantiate(dialog);
+                break;
+            }
+            if (_playerDialog == null)
+                Debug.LogWarning("[MortalModHost] 找不到赵活通用台词，当前决斗将跳过嘴功语录");
+            fields.Field("_playerTalking").SetValue(_playerDialog != null ? _playerDialog : _emptyDialog);
             fields.Field("_talkingEvent").SetValue(null);
             fields.Field("_winResult").SetValue(new CombatResultFlag[0]);
             fields.Field("_loseResult").SetValue(new CombatResultFlag[0]);
@@ -173,9 +187,11 @@ namespace MortalModHost
             if (_runtimeLevel != null) UnityObject.Destroy(_runtimeLevel);
             if (_runtimeStat != null) UnityObject.Destroy(_runtimeStat);
             if (_emptyDialog != null) UnityObject.Destroy(_emptyDialog);
+            if (_playerDialog != null) UnityObject.Destroy(_playerDialog);
             _runtimeLevel = null;
             _runtimeStat = null;
             _emptyDialog = null;
+            _playerDialog = null;
         }
     }
 
