@@ -513,6 +513,7 @@ pub fn run() -> eframe::Result {
                             | "tabs"
                             | "video"
                             | "support"
+                            | "audio"
                             | "game"
                             | "native-library"
                             | "native-entry"
@@ -523,7 +524,7 @@ pub fn run() -> eframe::Result {
                     )
                 {
                     eprintln!(
-                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/game/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/audio/game/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -616,10 +617,11 @@ pub fn run() -> eframe::Result {
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("game") => app.open_tool_page(ToolPage::Game),
-                    Some("support") => {
+                    Some(kind @ ("support" | "audio")) => {
                         app.center = Center::Assets;
+                        let prefix = format!("assets/user/{kind}/");
                         if let Some(path) = app.project.assets.keys().find(|path|
-                            path.starts_with("assets/user/support/") && path.ends_with("/content.json")) {
+                            path.starts_with(&prefix) && path.ends_with("/content.json")) {
                             app.asset_selection = path.clone();
                         }
                     }
