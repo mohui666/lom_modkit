@@ -88,7 +88,7 @@ namespace MortalModHost
 
         public bool IsPlaying { get { return _video != null ? _video.IsPlaying : _playing && !_stopping; } }
 
-        public void Play(byte[] encoded, string extension, bool loop)
+        public void Play(byte[] encoded, string extension, bool loop, Action<string> onError = null)
         {
             if (encoded == null || encoded.Length == 0)
                 throw new ArgumentException("音频数据为空");
@@ -103,7 +103,7 @@ namespace MortalModHost
             _loop = loop;
             _stopping = false;
             _playing = true;
-            _thread = new Thread(Worker)
+            _thread = new Thread(() => Worker(onError))
             {
                 IsBackground = true,
                 Name = "lom-waveOut"
@@ -148,7 +148,7 @@ namespace MortalModHost
             Stop();
         }
 
-        private void Worker()
+        private void Worker(Action<string> onError)
         {
             ISampleSource source = null;
             GCHandle pin0 = default(GCHandle);
@@ -218,9 +218,14 @@ namespace MortalModHost
                     }
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 _playing = false;
+                if (!_stopping && onError != null)
+                {
+                    try { onError(ex.Message); }
+                    catch { /* A logging failure must not escape the playback thread. */ }
+                }
             }
             finally
             {
@@ -290,9 +295,16 @@ namespace MortalModHost
             ApplyGain(buf, n, source.Channels);
             hdr.dwBufferLength = (uint)n;
             hdr.dwFlags = 0;
-            waveOutPrepareHeader(_wave, hdrPtr, hdrSize);
-            waveOutWrite(_wave, hdrPtr, hdrSize);
+            Submit(hdrPtr, hdrSize);
             return true;
+        }
+
+        private void Submit(IntPtr hdrPtr, uint hdrSize)
+        {
+            int result = waveOutPrepareHeader(_wave, hdrPtr, hdrSize);
+            if (result != MMSYSERR_NOERROR) throw new InvalidOperationException("waveOutPrepareHeader 失败：" + result);
+            result = waveOutWrite(_wave, hdrPtr, hdrSize);
+            if (result != MMSYSERR_NOERROR) throw new InvalidOperationException("waveOutWrite 失败：" + result);
         }
 
         private bool TryLoopPrime(ISampleSource source, byte[] buf, WaveHeader hdr, IntPtr hdrPtr, uint hdrSize)
@@ -325,8 +337,7 @@ namespace MortalModHost
             ApplyGain(buf, n, source.Channels);
             hdr.dwBufferLength = (uint)n;
             hdr.dwFlags = 0;
-            waveOutPrepareHeader(_wave, hdrPtr, hdrSize);
-            waveOutWrite(_wave, hdrPtr, hdrSize);
+            Submit(hdrPtr, hdrSize);
             return true;
         }
 
@@ -421,29 +432,48 @@ namespace MortalModHost
                     throw new InvalidOperationException("不是 RIFF/WAVE");
                 int offset = 12;
                 int channels = 0, rate = 0, bits = 0, tag = 0, pos = -1, len = 0;
-                while (offset + 8 <= data.Length)
+                while (offset <= data.Length - 8)
                 {
                     string chunk = ReadFour(data, offset);
                     int size = BitConverter.ToInt32(data, offset + 4);
-                    if (size < 0 || offset + 8 + size > data.Length)
+                    if (size < 0 || size > data.Length - offset - 8)
                         break;
                     if (chunk == "fmt ")
                     {
-                        tag = BitConverter.ToInt16(data, offset + 8);
+                        if (size < 16) throw new InvalidOperationException("WAV fmt 数据不完整");
+                        tag = BitConverter.ToUInt16(data, offset + 8);
                         channels = BitConverter.ToInt16(data, offset + 10);
                         rate = BitConverter.ToInt32(data, offset + 12);
                         bits = BitConverter.ToInt16(data, offset + 22);
+                        if (tag == 0xfffe)
+                        {
+                            int fmt = offset + 8;
+                            if (size < 40 || BitConverter.ToUInt16(data, fmt + 16) < 22
+                                || BitConverter.ToUInt16(data, fmt + 16) > size - 18
+                                || BitConverter.ToUInt16(data, fmt + 18) > bits)
+                                throw new InvalidOperationException("WAV 扩展格式数据不完整");
+                            // Match the entire KSDATAFORMAT subtype, not just its low word.
+                            byte[] subtype = new byte[16];
+                            Buffer.BlockCopy(data, fmt + 24, subtype, 0, 16);
+                            Guid format = new Guid(subtype);
+                            if (format == new Guid("00000001-0000-0010-8000-00aa00389b71")) tag = 1;
+                            else if (format == new Guid("00000003-0000-0010-8000-00aa00389b71")) tag = 3;
+                            else throw new InvalidOperationException("不支持的 WAV 子格式：" + format);
+                        }
+                        if (BitConverter.ToUInt16(data, offset + 20) != channels * (bits / 8))
+                            throw new InvalidOperationException("WAV 帧宽与声道、位深不符");
                     }
                     else if (chunk == "data")
                     {
                         pos = offset + 8;
                         len = size;
                     }
-                    offset += 8 + size + (size & 1);
+                    offset += 8 + size;
+                    if (offset < data.Length) offset += size & 1;
                 }
                 if (pos < 0 || channels <= 0 || rate <= 0 || len <= 0)
                     throw new InvalidOperationException("WAV 缺少 fmt/data");
-                if (!((tag == 1 && (bits == 8 || bits == 16)) || ((tag == 1 || tag == 3) && bits == 32)))
+                if (!((tag == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) || (tag == 3 && bits == 32)))
                     throw new InvalidOperationException("不支持的 WAV 格式 tag=" + tag + " bits=" + bits);
                 Channels = channels;
                 SampleRate = rate;
@@ -479,6 +509,21 @@ namespace MortalModHost
                     return bytes;
                 }
                 int samples = frames * Channels;
+                if (_formatTag == 1 && _bytesPerSample > 2)
+                {
+                    // Integer PCM is little-endian and valid bits are left-aligned.
+                    // The native four-byte conversion is exclusively for IEEE float.
+                    if (dest == null || offset < 0 || offset > dest.Length - samples * 2)
+                        throw new ArgumentOutOfRangeException(nameof(offset));
+                    int high = src + _bytesPerSample - 2;
+                    for (int i = 0; i < samples; i++, high += _bytesPerSample)
+                    {
+                        dest[offset++] = _data[high];
+                        dest[offset++] = _data[high + 1];
+                    }
+                    _cursor += samples * _bytesPerSample;
+                    return samples * 2;
+                }
                 int written = NativePcmConvert.WavToPcm16(_data, src, samples,
                     _bytesPerSample, dest, offset);
                 _cursor += samples * _bytesPerSample;

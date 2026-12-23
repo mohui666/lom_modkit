@@ -10,8 +10,8 @@ using UnityEngine.UI;
 namespace MortalModHost
 {
     /// <summary>
-    /// 包内 user:image 的舞台背景层。只挂在当前官方 Stage 的 PortraitCanvas，
-    /// 不注册或替换原版 View 资源；换章、换场景时由宿主统一销毁。
+    /// 包内 user:image 的背景由 Story 的背景相机绘制。舞台 Image 管理淡入淡出、
+    /// 显式跨层排序和无背景相机时的显示，不替换原版 View 资源。
     /// </summary>
     internal static class CustomImageRuntime
     {
@@ -125,6 +125,7 @@ namespace MortalModHost
             RenderPriorityRuntime.TrackUi(root, "background");
             float duration = Mathf.Max(0f, seconds);
             SetAlpha(image, duration > 0f ? 0f : 1f);
+            root.AddComponent<StoryBackgroundLayer>().Bind(stage, image);
             if (_host != null && duration > 0f)
                 _fade = _host.StartCoroutine(FadeTo(1f, duration, false));
             if (Log != null) Log.LogInfo("显示自定义背景：" + raw);
@@ -534,7 +535,11 @@ namespace MortalModHost
 
         private static void DestroyVisual()
         {
-            if (_root != null) UnityEngine.Object.Destroy(_root);
+            if (_root != null)
+            {
+                _root.SetActive(false);
+                UnityEngine.Object.Destroy(_root);
+            }
             if (_sprite != null) UnityEngine.Object.Destroy(_sprite);
             if (_texture != null) UnityEngine.Object.Destroy(_texture);
             _root = null;

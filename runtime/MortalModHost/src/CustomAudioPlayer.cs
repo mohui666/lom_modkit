@@ -262,7 +262,9 @@ namespace MortalModHost
                     StopCoroutine(ref _envFade);
                 string ext = System.IO.Path.GetExtension(content.MainFile ?? "");
                 player.SetVolume(blend ? 0f : GameVolume(isMusic || player == _env));
-                player.Play(content.Bytes, ext, loop);
+                string reference = parsed.Raw;
+                player.Play(content.Bytes, ext, loop, reason =>
+                    Log?.LogWarning("自定义音频播放失败 " + reference + "：" + reason));
                 if (isMusic && !blend) _currentMusic = parsed.Raw;
                 else if (player == _voice) _currentVoice = parsed.Raw;
                 if (Log != null)

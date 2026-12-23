@@ -53,7 +53,7 @@ namespace MortalModHost
                 random[i] = FromBits(state);
             }
             FloatCase("deterministic complete-range float bit patterns", random, random.Length);
-            WavCase("WAV32 keeps float interpretation for tags 1 and 3", FloatBytes(random), 4);
+            WavCase("WAV IEEE float32", FloatBytes(random), 4);
             WavCase("WAV32 special floats, unaligned source", FloatBytes(special.ToArray()), 4);
             var pcm8 = new byte[256];
             for (int i = 0; i < pcm8.Length; i++) pcm8[i] = (byte)i;
@@ -149,8 +149,7 @@ namespace MortalModHost
             else
             {
                 int src = 3, written = 0;
-                // Independent original WavSource sample loop. PCM32 tag 1 was
-                // already read as float, which this migration must preserve.
+                // The low-level four-byte native input is IEEE float only.
                 for (int i = 0; i < count; i++)
                 {
                     float sample;
@@ -199,12 +198,24 @@ namespace MortalModHost
 
         private static void WavFramesAndCursors()
         {
-            foreach (int width in new[] { 1, 2, 4 })
+            foreach (bool extended in new[] { false, true })
+            foreach (int width in new[] { 1, 2, 3, 4 })
             foreach (int tag in width == 4 ? new[] { 1, 3 } : new[] { 1 })
             {
                 byte[] payload;
                 if (width == 1) payload = new byte[] { 0, 1, 127, 128, 254, 255, 64 };
                 else if (width == 2) payload = new byte[] { 0, 0, 0, 128, 255, 127, 255, 255, 1, 0, 52, 18, 247, 255, 42 };
+                else if (tag == 1)
+                {
+                    payload = new byte[7 * width];
+                    int pos = 0;
+                    foreach (short value in new short[] { -32768, 32767, 0, -1, 12345, -12345, 99 })
+                    {
+                        pos += width - 2;
+                        payload[pos++] = (byte)value;
+                        payload[pos++] = (byte)(value >> 8);
+                    }
+                }
                 else
                 {
                     byte[] floats = FloatBytes(new[] { FromBits(0xbf7fbfff), float.NaN,
@@ -212,11 +223,12 @@ namespace MortalModHost
                     payload = new byte[floats.Length + 3];
                     Buffer.BlockCopy(floats, 0, payload, 0, floats.Length);
                 }
-                byte[] encoded = Wave(payload, width, tag), original = (byte[])encoded.Clone();
+                byte[] encoded = Wave(payload, width, tag, extended), original = (byte[])encoded.Clone();
                 byte[] expected = Sentinel(20);
                 for (int i = 0; i < 6; i++)
                 {
-                    if (width == 2) { expected[3 + i * 2] = payload[i * 2]; expected[4 + i * 2] = payload[i * 2 + 1]; }
+                    if (tag == 1 && width >= 2)
+                        Buffer.BlockCopy(payload, (i + 1) * width - 2, expected, 3 + i * 2, 2);
                     else
                     {
                         float sample = width == 1 ? (payload[i] - 128) / 128f : BitConverter.ToSingle(payload, i * 4);
@@ -247,20 +259,33 @@ namespace MortalModHost
                     Equal(expectedReplay, replay, "WAV replay must retain complete sample bytes");
                 }
                 Equal(original, encoded, "WAV encoded source stays unchanged");
+                if (extended)
+                {
+                    encoded[59] ^= 1;
+                    bool rejected = false;
+                    try { using (NativePcmPlayer.OpenSource(encoded, ".wav")) { } }
+                    catch (InvalidOperationException) { rejected = true; }
+                    Check(rejected, "Unknown extensible GUID must not decode as PCM");
+                }
                 _cases++;
                 _samples += 6;
             }
         }
 
-        private static byte[] Wave(byte[] payload, int width, int tag)
+        private static byte[] Wave(byte[] payload, int width, int tag, bool extended)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
             {
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); writer.Write(36 + payload.Length + (payload.Length & 1));
-                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); writer.Write(16);
-                writer.Write((ushort)tag); writer.Write((ushort)2); writer.Write(8000);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF")); writer.Write((extended ? 60 : 36) + payload.Length + (payload.Length & 1));
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt ")); writer.Write(extended ? 40 : 16);
+                writer.Write((ushort)(extended ? 0xfffe : tag)); writer.Write((ushort)2); writer.Write(8000);
                 writer.Write(8000 * 2 * width); writer.Write((ushort)(2 * width)); writer.Write((ushort)(width * 8));
+                if (extended)
+                {
+                    writer.Write((ushort)22); writer.Write((ushort)(width * 8)); writer.Write(3);
+                    writer.Write(new Guid(tag, 0, 16, 128, 0, 0, 170, 0, 56, 155, 113).ToByteArray());
+                }
                 writer.Write(System.Text.Encoding.ASCII.GetBytes("data")); writer.Write(payload.Length); writer.Write(payload);
                 if ((payload.Length & 1) != 0) writer.Write((byte)0);
                 writer.Flush();
