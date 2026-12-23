@@ -65,8 +65,7 @@ pub unsafe extern "C" fn lom_pcm_f32_to_i16_v1(
 /// Convert an exact span of WAV samples to little-endian PCM16. Supported
 /// sample widths are 1 (unsigned PCM8), 2 (unchanged PCM16), and 4 (float32),
 /// using Unity Mono's double intermediate for the PCM16 scale multiplication.
-/// WAV tag 1 with 32-bit samples intentionally keeps the historical float
-/// interpretation; RIFF parsing and frame-tail truncation belong to the caller.
+/// The caller handles integer PCM24/32, RIFF parsing and frame-tail truncation.
 /// Returns the byte count, or -1 without writing for invalid lengths/formats.
 ///
 /// # Safety

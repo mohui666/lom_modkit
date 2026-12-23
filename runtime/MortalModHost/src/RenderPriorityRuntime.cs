@@ -38,6 +38,11 @@ namespace MortalModHost
         private static bool _active, _dirty;
         private static int _sequence;
 
+        // Only bring the background into stage sorting if a rule can put
+        // another visual behind it. Otherwise it belongs to BackCamera.
+        internal static bool NeedsStageBackground => _active &&
+            (Priority("background", "") > 0 || Rules.Exists(r => r.Enabled && r.Target != "background" && r.Order < 0));
+
         internal static int Priority(string target, string key, string tag = "")
         {
             for (int i = Rules.Count - 1; i >= 0; i--)
@@ -154,8 +159,8 @@ namespace MortalModHost
                 if (c != 0) return c;
                 // Native stage UI follows sibling/focus order. Effects retain
                 // their native sorting order relative to the stage canvas.
-                int an = a.Canvas != null ? a.Sibling : NaturalEffectOrder(a);
-                int bn = b.Canvas != null ? b.Sibling : NaturalEffectOrder(b);
+                int an = a.Target == "background" ? int.MinValue : a.Canvas != null ? a.Sibling : NaturalEffectOrder(a);
+                int bn = b.Target == "background" ? int.MinValue : b.Canvas != null ? b.Sibling : NaturalEffectOrder(b);
                 c = an.CompareTo(bn);
                 return c != 0 ? c : a.Sequence.CompareTo(b.Sequence);
             });

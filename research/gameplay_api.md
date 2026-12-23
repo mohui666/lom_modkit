@@ -547,7 +547,9 @@ Windows 实机还确认 `Mortal.Core.CharacterIntroPanel` 同时提供 `IEnumera
 
 ### 2026-11-15 预览分辨率与人物容器坐标
 
-实时读取本机 Story 场景及 `Fungus.PortraitController`、`Fungus.View`、`Fungus.CameraManager`、`UnityEngine.UI.CanvasScaler/Image`：共享 ViewSize 为 5.4，原版背景 SpriteRenderer 通过 BackCamera 的固定可视高度投影；人物 CanvasScaler 使用 Shrink，即 `max(W/1920,H/1080)`，36 个站位锚点为顶部居中，holder pivot 为底部居中。因此人物坐标应以画面顶部换算，不能对所有图层统一拉伸或居中 Cover。自定义背景由已有 `CustomImageRuntime.ShowBackground` 的 `AspectRatioFitter.EnvelopeParent` 覆盖父区域。
+实时读取本机 Story 场景及 `Fungus.PortraitController`、`Fungus.View`、`Fungus.CameraManager`、`UnityEngine.UI.CanvasScaler/Image`：共享 ViewSize 为 5.4，原版背景 SpriteRenderer 通过 BackCamera 的固定可视高度投影；人物 CanvasScaler 使用 Shrink，即 `max(W/1920,H/1080)`，36 个站位锚点为顶部居中，holder pivot 为底部居中。因此人物坐标应以画面顶部换算，不能对所有图层统一拉伸或居中 Cover。自定义背景通过 `StoryBackgroundLayer` 等比铺满背景相机可视区域。
+
+本机 `Mortal.Story.CommonFlowchartController.Awake()` 把 `_shakeCamera.gameObject` 写入 `ShakeCamera`。Story 场景的该字段引用 BackCamera，common 的 shake 块用 `Fungus.ShakePosition` 驱动它。BackCamera 渲染第 0 层，StageCamera 渲染第 18 层。`StoryViewImage.Awake()` 读取同物体的 SpriteRenderer。`ViewFlowchartController.ShowView(string)` 在纯色切换时会停用这个物体。Host 在同一 View 父节点下创建独立 SpriteRenderer，沿用原版背景的相机层和排序，避免人物画布遮住特效。显式跨层排序需要把其他对象放在背景后面时，使用舞台 Image 并投影背景相机的位移。
 
 `PortraitController.SetRectTransform` 复制实际槽尺寸，`CreatePortraitObject` 的 Image 拉满 holder 并 preserveAspect。BC1 槽为 1920×1920，BC2/BCB2 为 3500×1920，Talk 为 1920×1245，其余为 1920×1080。官方普通移动通过 stage.show 的 from 槽创建容器，移动只改变位置；并行独立位移保留既有容器，自定义人物移动结束后重新适配目标槽。预览在内存记录 holder 槽，F5 临时前置节点使用已有 show/move 恢复它；不新增作品字段。此处是本机接口与布局数据核对，不能替代对第三方截图所用工程和窗口状态的实机复现。
 

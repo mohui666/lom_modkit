@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.8.6**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.6/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.6)
+当前发布版为 **1.8.7**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.7/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.7)
 
-Windows 编辑器可直接试听扩展格式的浮点 WAV 和 OGG。自定义决斗沿用赵活的原版通用嘴功语录。退出游戏，在「游戏与 MOD」点击「更新游戏 Host」并重启游戏，已有作品无需重新导出。
+游戏内可播放扩展格式 WAV、24 位和 32 位整数 PCM。自定义背景跟随镜头震动，屏幕特效可在背景上显示。退出游戏，在「游戏与 MOD」点击「更新游戏 Host」并重启游戏，已有作品无需重新导出。
 
 [智能压缩导出](chs/software_usage.md#智能压缩导出) · [重复素材与引用](chs/user_content.md#跨工程复制与素材核对) · [共享素材格式](chs/mod_format.md#共享素材可选)
 
