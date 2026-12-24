@@ -287,15 +287,62 @@ fn stopped_user_audio_still_requires_referenced_content() {
 }
 
 #[test]
-fn writer_rejects_too_many_entries_and_explicit_directory_records() {
+fn writer_accepts_many_entries_and_rejects_explicit_directory_records() {
     let dir = tempfile::tempdir().unwrap();
     let many: Entries = (0..2048).map(|i| (format!("{i}.bin"), vec![])).collect();
-    assert!(package::write_package(many, &dir.path().join("many.lommod")).is_err());
+    package::write_package(many, &dir.path().join("many.lommod")).unwrap();
     assert!(package::write_package(
         Entries::from([("folder/".into(), vec![])]),
         &dir.path().join("folder.lommod")
     )
     .is_err());
+}
+
+#[test]
+fn project_reopens_large_shared_index_and_many_physical_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("many.lommod");
+    let mut project = lom_core::project::Project::new();
+    project.manifest["min_host_version"] = json!("1.8.5");
+    project.export(&path).unwrap();
+    let mut entries = package::read_package(&path).unwrap();
+    entries.remove("package-content.sha256");
+    for i in 0..2500 {
+        entries.insert(format!("assets/test{i}.bin"), vec![1]);
+    }
+    let source = "assets/user/image/demo.a/a.png";
+    entries.insert(source.into(), vec![1]);
+    let pairs: Vec<_> = (0..16000)
+        .map(|i| (format!("assets/user/image/demo.b/alias{i}.png"), source))
+        .collect();
+    let index = serde_json::to_vec(&pairs).unwrap();
+    assert!(index.len() > 1024 * 1024);
+    entries.insert("asset-aliases.json".into(), index);
+    package::write_package(entries, &path).unwrap();
+    let reopened = lom_core::project::Project::open(&path).unwrap();
+    assert_eq!(reopened.assets.len(), 18501);
+    assert_eq!(reopened.assets[&pairs.last().unwrap().0].read().unwrap().as_ref(), &[1u8]);
+}
+
+#[test]
+#[ignore = "writes a large temporary archive"]
+fn loose_streams_over_one_gib_and_thousands_of_entries() {
+    use lom_core::legacy_sources::Sources;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("source");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("StringTable.csv"), "Story/A,Test").unwrap();
+    let size=1024 * 1024 * 1024 + 1;
+    fs::File::create(root.join("probe.png")).unwrap().set_len(size).unwrap();
+    let mut sources=Sources::open(&root).unwrap();
+    for i in 0..9000 { sources.replace(format!("meta/{i}.json"),b"{}".to_vec()); }
+    let path = dir.path().join("out.zip");
+    sources.save(&path).unwrap();
+    let opened=Sources::open(&path).unwrap();
+    assert_eq!(opened.files["probe.png"], size);
+    assert_eq!(opened.files.len(),9002);
+    let mut zip=zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    assert_eq!(std::io::copy(&mut zip.by_name("probe.png").unwrap(),&mut std::io::sink()).unwrap(),size);
 }
 
 #[test]

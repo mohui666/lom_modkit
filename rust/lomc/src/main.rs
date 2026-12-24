@@ -165,7 +165,11 @@ fn run() -> Result<i32> {
                 "view_substitutions":draft.view_substitutions})
         }
         "export" => {
-            let project = Project::open(&path)?;
+            let project = if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z")) {
+                lom_core::legacy_sources::Sources::open(&path)?.convert()?
+            } else {
+                Project::open(&path)?
+            };
             let output = project.export(&output.context("export 需要 -o .lommod 输出路径")?)?;
             json!({"ok":true,"output":output})
         }

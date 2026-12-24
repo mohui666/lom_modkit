@@ -201,7 +201,6 @@ pub fn install_mod(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf>
     std::io::copy(&mut fs::File::open(source)?, &mut snapshot)?;
     let entries = package::read_package(snapshot.path())?;
     let manifest: Value = serde_json::from_slice(&entries["manifest.json"])?;
-    drop(entries);
     let installed = matching_installed_mod(root, &manifest)?;
     let (name, enabled) = if let Some(row) = &installed {
         (
@@ -246,7 +245,8 @@ pub fn install_mod(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf>
         );
         ensure_same_mod_identity(&manifest, &previous, &target)?;
     }
-    crate::project::atomic_write_from(&target, snapshot.reopen()?)?;
+    let install = || crate::project::atomic_write_from(&target, snapshot.reopen()?);
+    if enabled {crate::hrs::change(root,&entries,true,install)?;} else {install()?;}
     Ok(target)
 }
 
@@ -334,7 +334,11 @@ pub fn remove_mod(root: &Path, source: &Path) -> Result<()> {
         in_mod_directory && fs::symlink_metadata(&source)?.file_type().is_file(),
         "只能删除当前游戏 MOD 列表中的普通 .lommod 文件"
     );
-    fs::remove_file(&source).with_context(|| format!("无法删除 MOD：{}", source.display()))
+    let remove=||fs::remove_file(&source).with_context(|| format!("无法删除 MOD：{}",source.display()));
+    if parent == plugin_dir(root).join("mods").canonicalize().unwrap_or_default() && plugin_dir(root).join("hrs-132.installed").exists() && crate::hrs::declared(&source) {
+        return crate::hrs::change(root,&package::read_package(&source)?,false,remove);
+    }
+    remove()
 }
 pub fn set_enabled(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf> {
     validate_root(root)?;
@@ -355,13 +359,13 @@ pub fn set_enabled(root: &Path, source: &Path, enabled: bool) -> Result<PathBuf>
             .join(source.file_name().unwrap()),
     )?;
     ensure!(!target.exists(), "目标目录已经有同名文件");
+    let entries=if enabled || crate::hrs::declared(source) {package::read_package(source).context("MOD 包校验失败")?} else {package::Entries::new()};
     if enabled {
-        let entries = package::read_package(source).context("损坏或不符合契约的包不能启用")?;
         let manifest: Value = serde_json::from_slice(&entries["manifest.json"])?;
         matching_installed_mod(root, &manifest)?;
     }
     fs::create_dir_all(target.parent().unwrap())?;
-    fs::rename(source, &target)?;
+    crate::hrs::change(root,&entries,enabled,|| Ok(fs::rename(source,&target)?))?;
     Ok(target)
 }
 pub fn install_runtime(root: &Path, bundle: &Path) -> Result<Value> {

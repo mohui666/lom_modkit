@@ -15,6 +15,9 @@ pub fn new_node(kind: &str, id: &str) -> Result<Value> {
     let defaults =
         D.get_or_init(|| serde_json::from_str(include_str!("../data/node-defaults.json")).unwrap());
     let mut node = defaults.get(kind).context("未知节点类型")?.clone();
+    if kind == "develop" && !id.is_empty() && id.len() <= 48 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+        node["key"] = json!(id);
+    }
     node["id"] = json!(id);
     Ok(node)
 }

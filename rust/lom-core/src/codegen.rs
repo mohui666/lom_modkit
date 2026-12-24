@@ -611,7 +611,12 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
         "sound" => {
             if sd(node, "op", "play") == "fadeout" {
                 let d = n(node, "seconds", json!(1));
-                out.push(call("luamanager.FadeOutEnvSound", &[d.clone()]));
+                if node["kind"] == "sound" {
+                    out.push("\tif not mod_sound_fadeout then error(\"音效淡出需要更新游戏 Host\") end".into());
+                    out.push(call("mod_sound_fadeout", &[d.clone()]));
+                } else {
+                    out.push(call("luamanager.FadeOutEnvSound", &[d.clone()]));
+                }
                 out.push(wait(d));
             } else {
                 out.push(call(
@@ -886,6 +891,10 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                 },
                 &[c],
             ));
+        }
+        "develop" => {
+            out.push("\tif not mod_unlock_develop then error(\"自定义开发项目需要更新游戏 Host\") end".into());
+            out.push(call("mod_unlock_develop", &[q(node,"key")]));
         }
         "character_profile" => {
             out.push("\tif mod_character_profile == nil then error(\"人物认识与传记解锁需要 Host 1.5.10，请更新游戏 Host\") end".into());

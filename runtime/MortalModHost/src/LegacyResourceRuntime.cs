@@ -32,6 +32,16 @@ namespace MortalModHost
             }
         }
 
+        internal static string PictureKey(string key)
+        {
+            var resources = ModOverlay.CurrentPackage?.LegacyResources;
+            LegacySprite picture;
+            if (resources != null && !string.IsNullOrEmpty(key) &&
+                resources.Sprites.TryGetValue("Picture/pic_" + key + ".png", out picture) &&
+                picture.Frames.Count == 1) return picture.Frames[0].Image;
+            return key;
+        }
+
         internal static Sprite ResolveSprite(ModPackage package, string legacyPath)
         {
             if (package == null || package.LegacyResources == null || legacyPath == null) return null;
@@ -108,7 +118,9 @@ namespace MortalModHost
         {
             var package = CurrentPackage;
             text = null;
-            return package != null && package.LegacyResources != null && key != null && package.LegacyResources.Strings.TryGetValue(key, out text);
+            if (key == null) return false;
+            if (package?.LegacyResources != null && package.LegacyResources.Strings.TryGetValue(key, out text)) return true;
+            return LegacyOriginalContext.TrySupplementalString(key, out text);
         }
 
         internal static void ApplyAvatar(Image image, string character)
@@ -259,7 +271,7 @@ namespace MortalModHost
         private static bool Prefix(string name, bool replaceTokens, ref string __result)
         {
             string text;
-            if (!LegacyResourceRuntime.TryString(name, out text)) return true;
+            if (!DevelopmentProjects.Text(name, out text) && !LegacyResourceRuntime.TryString(name, out text)) return true;
             __result = replaceTokens ? LeanTranslation.FormatText(text) : text;
             return false;
         }

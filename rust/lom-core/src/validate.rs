@@ -1488,6 +1488,14 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
         user_ref(c, "character")?;
     }
     match ntype {
+        "develop" => {
+            let key = s(n, "key");
+            ensure!(!key.is_empty() && key.len() <= 48 && key.bytes().all(|c|c.is_ascii_alphanumeric() || c == b'_'), "项目编号请使用 1～48 位英文字母、数字或下划线");
+            ensure!(nonblank(&n["name"]), "开发项目名称不能为空");
+            for k in ["points","money","sect"] {
+                ensure!(n[k].as_i64().is_some_and(|x| x >= if k=="money" {0} else {1} && x <= i32::MAX as i64), "开发项目 {k} 需为有效整数，点数和门派规模至少为 1，花费不能为负");
+            }
+        }
         "character_profile" => crate::character_profile::validate_node(n)?,
         "character_title" => {
             ensure!(nonblank(&n["character"]), "称号人物不能为空");
@@ -1763,9 +1771,10 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             }
             if ntype == "sound" && text(n, "op", "play") == "fadeout" {
                 ensure!(
-                    text(n, "kind", "sound") == "env",
-                    "op=\"fadeout\" 仅支持 kind=\"env\""
+                    matches!(n["kind"].as_str(), Some("env" | "sound")),
+                    "淡出时请选择音效或环境音声道"
                 );
+                ensure!(n["seconds"].as_f64().unwrap_or(1.0) >= 0.0,"淡出秒数不能为负");
             }
         }
         "message" => ensure!(nonblank(&n["text"]), "字段 \"text\" 不能为空"),

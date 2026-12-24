@@ -760,14 +760,6 @@ namespace MortalModHost
             Directory.CreateDirectory(modsDir);
             try
             {
-                string tooMany = Path.Combine(modsDir, "too_many.lommod");
-                using (var stream = File.Create(tooMany))
-                using (var zip = new ZipArchive(stream, ZipArchiveMode.Create))
-                {
-                    for (int i = 0; i < 2049; i++)
-                        zip.CreateEntry("empty/" + i);
-                }
-
                 string hugeText = Path.Combine(modsDir, "huge_text.lommod");
                 string largeLua = "return nil --" + new string(' ', 4 * 1024 * 1024);
                 WriteZip(hugeText,
@@ -784,8 +776,7 @@ namespace MortalModHost
                 var warnings = new List<string>();
                 var mods = ModLoader.ScanMods(modsDir, _ => { }, warnings.Add);
                 Assert(mods.Count == 1 && mods[0].LuaScripts["main"] == largeLua, "应完整读取大文本条目");
-                Assert(warnings.Count == 2, "包结构限制应各产生一条警告：" + string.Join(" | ", warnings));
-                Assert(warnings.Any(x => x.Contains("条目数超过")), "应报告条目数上限");
+                Assert(warnings.Count == 1, "嵌套过深应产生一条警告：" + string.Join(" | ", warnings));
                 Assert(warnings.Any(x => x.Contains("JSON 嵌套层数超过")), "应报告 JSON 嵌套上限");
             }
             finally
@@ -924,6 +915,21 @@ namespace MortalModHost
             try
             {
                 string path = Path.Combine(dir, "shared.lommod");
+                var large = new List<(string name, string content)> {
+                    ("manifest.json", "{\"format\":3,\"package_format\":3,\"story_schema\":2,\"content_schema\":1,\"id\":\"sharing\",\"campaign_id\":\"sharing-campaign\",\"entry\":\"main\",\"min_host_version\":\"1.8.5\",\"campaign\":{\"new_game\":true}}"),
+                    ("lua/main.lua", "say(\"one\")"),
+                    ("assets/user/image/demo.a/a.png", "image")
+                };
+                for (int i = 0; i < 2500; ++i) large.Add(("assets/probe" + i + ".png", "image"));
+                string map = "[" + string.Join(",", Enumerable.Range(0, 16000).Select(i =>
+                    "[\"assets/user/image/demo.b/alias" + i + ".png\",\"assets/user/image/demo.a/a.png\"]")) + "]";
+                Assert(map.Length > 1024 * 1024, "共享索引测试未覆盖旧容量限制");
+                large.Add(("asset-aliases.json", map));
+                WriteV3Zip(path, large.ToArray());
+                var diagnostics = new List<string>();
+                var loaded = ModLoader.ScanMods(dir, _ => { }, diagnostics.Add);
+                Assert(loaded.Count == 1 && loaded[0].Assets.ContainsKey("assets/user/image/demo.b/alias15999.png"), string.Join("\n", diagnostics));
+                File.Delete(path);
                 foreach (string source in new [] { "assets/user/image/demo.a/a.png", "lua/main.lua", "assets/user/image/demo.b/b.png" })
                 {
                     WriteV3Zip(path,

@@ -172,7 +172,7 @@ namespace MortalModHost
         private static bool Prefix(StoryMainUI __instance, string key, ref IEnumerator __result)
         {
             IEnumerator routine;
-            if (!CustomPictureRuntime.TryShow(__instance, "_picture", key, out routine)) return true;
+            if (!CustomPictureRuntime.TryShow(__instance, "_picture", LegacyResourceRuntime.PictureKey(key), out routine)) return true;
             __result = routine;
             return false;
         }

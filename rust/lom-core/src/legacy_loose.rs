@@ -62,6 +62,9 @@ impl LegacyMod {
     /// A saved copy uses the current package contract and retains the old script keys.
     /// Its entry is the first valid CustomStory row, matching the old story menu order.
     pub fn into_project(self) -> Result<crate::project::Project> {
+        if self.scripts.len() == 768 && self.scripts.contains_key("hh_bst_4f") {
+            return crate::hhg::create(self);
+        }
         self.require_supported()?;
         let entry = self
             .entries
@@ -283,6 +286,7 @@ pub fn read(root: &Path) -> Result<LegacyMod> {
     let mut files = Vec::new();
     collect_files(&root, &root, &mut files)?;
     files.sort();
+    let hhg = files.iter().any(|f| f.file_name().is_some_and(|n| n == "hh_bst_4f.lua"));
     let resources = resources::Resources::read(&root, &files)?;
     let extensions = crate::legacy_extensions::read(&root)?;
     let handled_files: std::collections::BTreeSet<_> = resources
@@ -348,7 +352,9 @@ pub fn read(root: &Path) -> Result<LegacyMod> {
             }
             result.scripts.insert(key.to_owned(), source);
         } else if lower == "stringtable.csv" {
-            for row in csv_rows(&read_text(&path)?)? {
+            let text = read_text(&path)?;
+            let rows = if hhg { crate::legacy_sources::table(&text, true)?.0 } else { csv_rows(&text)? };
+            for row in rows {
                 if row.first().is_none_or(|key| key.is_empty()) {
                     continue;
                 }
@@ -419,6 +425,9 @@ fn is_readme(path: &str) -> bool {
 
 fn read_text(path: &Path) -> Result<String> {
     let bytes = fs::read(path).with_context(|| format!("无法读取 {}", path.display()))?;
+    decode_text(&bytes, path)
+}
+pub(crate) fn decode_text(bytes: &[u8], path: &Path) -> Result<String> {
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         ensure!(
             (bytes.len() - 2) % 2 == 0,
@@ -437,12 +446,12 @@ fn read_text(path: &Path) -> Result<String> {
             .collect::<std::result::Result<String, _>>()
             .with_context(|| format!("旧 MOD 的 UTF-16 编码无效：{}", path.display()));
     }
-    let text = std::str::from_utf8(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+    let text = std::str::from_utf8(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes))
         .with_context(|| format!("旧 MOD 文件需要 UTF-8 编码：{}", path.display()))?;
     Ok(text.into())
 }
 
-fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
         let kind = entry.file_type()?;
@@ -462,7 +471,7 @@ fn collect_files(root: &Path, directory: &Path, files: &mut Vec<PathBuf>) -> Res
 }
 
 /// Standard comma-separated records. Quoted fields retain embedded newlines and commas.
-fn csv_rows(source: &str) -> Result<Vec<Vec<String>>> {
+pub(crate) fn csv_rows(source: &str) -> Result<Vec<Vec<String>>> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();

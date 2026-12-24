@@ -533,8 +533,6 @@ impl App {
         meta = lom_core::content::content_metadata_payload(&checked);
         let key = format!("{prefix}/content.json");
         payload.insert(key.clone(), lom_core::project::Asset::from(lom_core::stable_json(&meta)?));
-        let additions = payload.keys().filter(|name| !self.project.assets.contains_key(*name)).count();
-        lom_core::project::check_local_asset_count(self.project.assets.len() + additions)?;
         self.project.assets.extend(payload);
         self.asset_selection = key;
         self.asset_dirty = true;

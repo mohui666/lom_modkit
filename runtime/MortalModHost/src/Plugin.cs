@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.8.7";
+        public const string VERSION = "1.8.8";
 
         internal static Plugin Instance { get; private set; }
 
@@ -106,6 +106,15 @@ namespace MortalModHost
         private Vector2 _debugScroll;
         private GameObject _debugInputCanvas;
         private RectTransform _debugInputRect;
+
+        private bool _adaptersReady;
+        private void Start()
+        {
+            _adaptersReady = true;
+            HhgStoryCompatibility.Apply(LoadedMods, Logger);
+            try { HrsCoffeeCompatibility.Install(Logger); }
+            catch (Exception error) { Logger.LogWarning("HRS 联用处理未完整应用：" + error); }
+        }
 
         private void Awake()
         {
@@ -760,6 +769,7 @@ namespace MortalModHost
             CustomCharacterRuntime.ClearAll();
             CustomImageRuntime.ClearAll();
             LoadedMods = scanned.Registry.Install();
+            if (_adaptersReady) HhgStoryCompatibility.Apply(LoadedMods, Logger);
             ReadTextRegistry.Rebuild(LoadedMods, msg => Logger.LogWarning(msg));
             try
             {
@@ -1086,6 +1096,7 @@ namespace MortalModHost
             DevelopmentNavigationRuntime.Clear();
             VanillaModCampaignPanel.Remove();
             CustomGameplayRuntime.Clear();
+            DevelopmentProjects.Clear();
             ModPlayModeSession.Select(mode);
             VanillaStorySwitch.Enabled = false;
             _showMenu = false;

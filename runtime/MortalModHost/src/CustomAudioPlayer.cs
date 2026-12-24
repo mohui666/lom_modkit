@@ -61,6 +61,7 @@ namespace MortalModHost
                 if (_music != null) _music.Stop();
                 _currentMusic = "";
                 if (_env != null) _env.Stop();
+                OfficialSounds.Clear();
                 foreach (NativePcmPlayer sound in Sounds) sound.Dispose();
                 Sounds.Clear();
             }
@@ -112,6 +113,50 @@ namespace MortalModHost
             // 先掐掉本通道残留（含 fade），再停官方 BGM，避免两轨叠在一起。
             StopMusicImmediate();
             return PlayKeyed(name, _music, package, loop: true, isMusic: true);
+        }
+
+        // Only track one-shots requested through the current MOD's LuaManager.
+        // IDs are instance-specific, so a subsequent replay is not faded.
+        private static readonly List<uint> OfficialSounds = new List<uint>();
+        internal static bool PlayOfficialSound(string key)
+        {
+            if (SoundManager.Instance == null) return false;
+            OfficialSounds.RemoveAll(id => AkSoundEngine.GetEventIDFromPlayingID(id) == 0);
+            uint playing = AkSoundEngine.PostEvent("Sound_" + key, SoundManager.Instance.gameObject);
+            if (playing == 0) return false;
+            OfficialSounds.Add(playing);
+            return true;
+        }
+
+        internal static void FadeOutSounds(float seconds)
+        {
+            if (float.IsNaN(seconds) || float.IsInfinity(seconds) || seconds < 0)
+                throw new ArgumentException("淡出秒数必须是非负有限值");
+            int ms = (int)Math.Min(int.MaxValue, Math.Round(seconds * 1000.0));
+            foreach (uint playing in OfficialSounds)
+                if (AkSoundEngine.GetEventIDFromPlayingID(playing) != 0)
+                    AkSoundEngine.StopPlayingID(playing, ms);
+            OfficialSounds.Clear();
+            CollectFinishedSounds();
+            foreach (var player in Sounds.ToArray())
+            {
+                if (seconds <= 0 || _host == null) player.Stop();
+                else _host.StartCoroutine(FadeSound(player, seconds));
+            }
+        }
+
+        private static IEnumerator FadeSound(NativePcmPlayer player, float seconds)
+        {
+            float start = player.Volume;
+            float elapsed = 0;
+            while (Sounds.Contains(player) && player.IsPlaying)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                if (elapsed >= seconds) { player.Stop(); yield break; }
+                // Overlapping fades must never turn a fading sound back up.
+                player.SetVolume(Mathf.Min(player.Volume, Mathf.Lerp(start, 0, elapsed / seconds)));
+                yield return null;
+            }
         }
 
         public static bool PlaySound(string name)

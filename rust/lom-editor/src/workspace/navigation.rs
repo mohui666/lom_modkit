@@ -208,7 +208,7 @@ impl App {
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::O)) {
             if let Some(path) = self
                 .project_dialog()
-                .add_filter("剧情、Lua 或 Mod 包", &["json", "lua", "lommod"])
+                .add_filter("剧情、Lua、Mod 包或旧 MOD ZIP / 7z", &["json", "lua", "lommod", "zip", "7z"])
                 .pick_file()
             {
                 self.request(Pending::Open(path), ctx);
@@ -289,11 +289,11 @@ impl App {
                                 self.request(Pending::Open(path), ctx);
                             }
                         }
-                        if ui.add(egui::Button::new(tr("打开 JSON / Mod 包…"))
+                        if ui.add(egui::Button::new(tr("打开 JSON / Mod 包 / ZIP / 7z…"))
                             .shortcut_text(shortcut(egui::Modifiers::COMMAND, egui::Key::O))).clicked() {
                             ui.close();
                             if let Some(path) = self.project_dialog()
-                                .add_filter("剧情、Lua 或 Mod 包", &["json", "lua", "lommod"])
+                                .add_filter("剧情、Lua、Mod 包或旧 MOD ZIP / 7z", &["json", "lua", "lommod", "zip", "7z"])
                                 .pick_file()
                             {
                                 self.request(Pending::Open(path), ctx);
@@ -592,6 +592,7 @@ impl App {
                         {
                             self.request_export(ctx);
                         }
+                        studio::holiday_lights(ui);
                     });
                 });
             });

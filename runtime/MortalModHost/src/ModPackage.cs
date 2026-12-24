@@ -12,6 +12,7 @@ namespace MortalModHost
         public int PackageFormatVersion { get; set; } = 1;
         /// <summary>mod 唯一 id（manifest.id），注册脚本时用作前缀防冲突。</summary>
         public string Id;
+        internal Dictionary<string, object> DevelopmentProjects;
 
         /// <summary>顶层 manifest.campaign_id；v3 包必填且不能回退为 manifest.id。</summary>
         public string CampaignId;

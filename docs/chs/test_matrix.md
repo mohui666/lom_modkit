@@ -1,6 +1,6 @@
 # 测试入口与验证边界
 
-本版变化见 [1.8.7 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.7)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.8.8 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8)。本页记录测试入口、观察结果和覆盖范围。
 
 ## 智能压缩导出
 

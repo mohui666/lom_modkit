@@ -118,7 +118,7 @@ fn channels(node: &Value) -> Vec<String> {
         "mood" if character.is_empty() => result.push("全场气泡".into()),
         // Native music changes can also stop the environment-sound channel.
         "music" => result.extend(["背景音乐".into(), "环境音".into()]),
-        "sound" if node["kind"] == "env" || node["op"] == "fadeout" => result.push("环境音".into()),
+        "sound" if node["kind"] == "env" => result.push("环境音".into()),
         // The official shock flowchart has one shared Character/Duration pair.
         _ => {}
     }

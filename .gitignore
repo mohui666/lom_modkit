@@ -24,6 +24,8 @@ editor/dist/
 # .NET 构建产物
 runtime/MortalModHost/bin/
 runtime/MortalModHost/obj/
+runtime/MortalModHost/test/CoffeeConflictReview/bin/
+runtime/MortalModHost/test/CoffeeConflictReview/obj/
 runtime/MortalModHost/test/SmokeTest/bin/
 runtime/MortalModHost/test/SmokeTest/obj/
 runtime/MortalModHost/test/DialogueVoiceWait/bin/

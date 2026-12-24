@@ -806,6 +806,16 @@ namespace MortalModHost
                         return DynValue.Nil;
                     }, "restore_dialogue_mood");
                 }, "mod_dialogue_mood");
+                script.Globals["mod_sound_fadeout"] = new CallbackFunction((ctx, args) =>
+                {
+                    CustomAudioPlayer.FadeOutSounds(ArgFloat(args, 0, 1f));
+                    return DynValue.Nil;
+                }, "mod_sound_fadeout");
+                script.Globals["mod_unlock_develop"] = new CallbackFunction((ctx, args) =>
+                {
+                    DevelopmentProjects.Unlock(ModOverlay.CurrentPackage, ArgString(args, 0));
+                    return DynValue.Nil;
+                }, "mod_unlock_develop");
                 script.Globals["mod_music_crossfade"] = new CallbackFunction((ctx, args) =>
                 {
                     CustomAudioPlayer.Crossfade(ArgString(args, 0), ArgFloat(args, 1, 0f));

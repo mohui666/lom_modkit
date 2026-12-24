@@ -12,7 +12,7 @@ use std::{
 mod stories;
 pub use stories::Stories;
 mod assets;
-pub use assets::{check_local_asset_count, Asset, Assets, MAX_LOCAL_ASSET_FILES};
+pub use assets::{Asset, Assets};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
@@ -194,6 +194,8 @@ impl Project {
             };
             collect_assets(root, &root.join("assets"), &mut project.assets)?;
         }
+        crate::hhg::validate_project(&project)?;
+        crate::hrs::validate_project(&project)?;
         ensure!(!project.stories.is_empty(), "项目没有剧情章节");
         project.saved_assets = project.assets.clone();
         // Use the exact document we opened, including any on-disk schema
@@ -330,6 +332,8 @@ impl Project {
     }
 
     pub fn save_to_with_removals(&mut self, target: &Path, removals: &[PathBuf]) -> Result<()> {
+        crate::hhg::validate_project(self)?;
+        crate::hrs::validate_project(self)?;
         self.save_documents(target, removals, None)?;
         self.unsplit_story_hashes.clear();
         Ok(())
@@ -393,7 +397,6 @@ impl Project {
     }
 
     fn save_documents(&mut self, target: &Path, removals: &[PathBuf], recovery: Option<&Value>) -> Result<()> {
-        check_local_asset_count(self.assets.len())?;
         if target.extension().and_then(|s| s.to_str()) == Some("lommod") {
             ensure!(removals.is_empty(), "导出作品包不能删除工程文件");
             self.export(target)?;
@@ -539,7 +542,7 @@ impl Project {
             writes.push((dest, FileContents::Asset(asset)));
         }
         // Unowned files already in the destination will be visible on reopen.
-        // Include them in the same path and file count checks.
+        // Include them in the same path collision checks.
         if let Some(canonical) = &canonical {
             for name in existing.keys() {
                 let path = canonical.join(name);
@@ -547,7 +550,6 @@ impl Project {
                     if !self.assets.contains_key(name) {
                         ensure!(effective.insert(package::folded(name)), "本地作品素材路径冲突：{name}");
                     }
-                    assets::check_local_asset_count(effective.len())?;
                 }
             }
         }
@@ -781,7 +783,6 @@ fn collect_assets(root: &Path, dir: &Path, out: &mut Assets) -> Result<()> {
                 let name = format!("assets/{relative}");
                 package::canonical_archive_name(&name)?;
                 ensure!(names.insert(package::folded(&name)), "本地作品素材路径冲突：{name}");
-                assets::check_local_asset_count(out.len() + 1)?;
                 let asset = Asset::local(root, path, &name)?;
                 out.insert(name, asset);
             }
@@ -793,12 +794,6 @@ fn collect_assets(root: &Path, dir: &Path, out: &mut Assets) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn local_asset_budget_still_limits_file_count() {
-        assert!(check_local_asset_count(MAX_LOCAL_ASSET_FILES).is_ok());
-        assert!(check_local_asset_count(MAX_LOCAL_ASSET_FILES + 1).is_err());
-    }
 
     #[test]
     fn large_local_project_keeps_assets_on_disk_and_rebinds_after_save_as() {

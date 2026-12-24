@@ -2179,7 +2179,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "lom-assets"
-version = "1.8.7"
+version = "1.8.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2197,7 +2197,7 @@ dependencies = [
 
 [[package]]
 name = "lom-core"
-version = "1.8.7"
+version = "1.8.8"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -2206,6 +2206,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sevenz-rust2",
  "sha2",
  "symphonia 0.5.5",
  "tempfile",
@@ -2219,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "lom-editor"
-version = "1.8.7"
+version = "1.8.8"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2251,7 +2252,7 @@ dependencies = [
 
 [[package]]
 name = "lom-host-native"
-version = "1.8.7"
+version = "1.8.8"
 dependencies = [
  "hmac",
  "image",
@@ -2264,7 +2265,7 @@ dependencies = [
 
 [[package]]
 name = "lomc"
-version = "1.8.7"
+version = "1.8.8"
 dependencies = [
  "anyhow",
  "lom-core",
@@ -2290,6 +2291,12 @@ name = "lzma-rust2"
 version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fde178a3caf126c440fa15628147772d8ee590a39477d711353fbe2e58a73a5b"
+
+[[package]]
+name = "lzma-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20067898f0c218545f6e00c366a15d9e266ef4214de13dd68923f4d57a62ce9f"
 
 [[package]]
 name = "mach2"
@@ -3618,6 +3625,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sevenz-rust2"
+version = "0.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efc3f083f72b3e6eb599b32659a3fad0297d5b0eb36ba219c56c7143c3fc768d"
+dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2 0.27.0",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4330,7 +4349,7 @@ dependencies = [
  "jpeg-encoder",
  "lewton",
  "lz4_flex",
- "lzma-rust2",
+ "lzma-rust2 0.21.0",
  "qoi",
  "ruopus",
  "serde",

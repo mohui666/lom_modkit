@@ -1,6 +1,6 @@
 # 当前能力与边界
 
-下文记录 **1.8.7** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.8.7 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.7) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+下文记录 **1.8.8** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.8.8 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
 
 [智能压缩导出](software_usage.md#智能压缩导出)提供三种压缩档位。只有包内使用共享素材索引时，才会因该功能要求 Host 1.8.5。普通导出、F5 和安装包沿用原来的打包方式。
 
