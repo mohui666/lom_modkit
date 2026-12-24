@@ -37,6 +37,10 @@ namespace MortalModHost
     /// </summary>
     internal static class GameplaySession
     {
+        // Keep the keys used by ChangeScene and by add-on save validation in sync.
+        internal const string ModCombatKey = "MORTALMODHOST_RUNTIME";
+        internal const string ModBattleKey = "0000";
+
         private static readonly Regex Segment = new Regex(
             "^[A-Za-z0-9_-]{1,64}$", RegexOptions.CultureInvariant);
 

@@ -1843,6 +1843,8 @@ namespace MortalModHost
                 throw new InvalidOperationException("存档不属于原版＋MOD模式");
             long? originalBattleTick = original != null && AddonOriginalProgress.IsBattle(original)
                 ? original.TimeTick : (long?)null;
+            ModPackage owner = null;
+            GameplayCheckpoint checkpoint = null;
             if (!newGame && original == null)
             {
                 if (autoKind == null) selectedSave = saves.GetSaveData(slot);
@@ -1854,6 +1856,10 @@ namespace MortalModHost
                 if (missing.Count != 0)
                     throw new InvalidOperationException("此存档缺少 MOD：" + string.Join("、", missing)
                         + "。请重新安装或启用后再读取，原存档已保留。");
+                checkpoint = GameplayCheckpointStore.ResolveAddonLoad(saveSlot,
+                    autoKind != null ? slot : null, LoadedMods, selectedSave.CurrentScene,
+                    selectedSave.CurrentSceneKey, AddonOriginalProgress.HasModScript(selectedSave),
+                    originalBattleTick == selectedSave.TimeTick, out owner);
             }
             ModSaveIsolation.BeforeEnterModSlot(saves.CurrentSlot);
             string previousOfficialSlot = ModSaveIsolation.LastOfficialSlot;
@@ -1910,19 +1916,7 @@ namespace MortalModHost
                     else saves.AutoLoadGameData(saveSlot);
                     if (MissionManagerData.Instance != null)
                         MissionRefresh<MissionManagerData>.Run(MissionManagerData.Instance, fromLoad: true);
-                    ModPackage owner;
-                    GameplayCheckpoint checkpoint;
-                    if (GameplayCheckpointStore.TryLoadAddon(saveSlot, LoadedMods, out owner, out checkpoint))
-                        RestoreGameplayForLoadedSave(owner, saveSlot, false,
-                            autoKind != null ? slot : null);
-                    else
-                    {
-                        string loadedScene = PlayerStatManagerData.Instance.CurrentScene;
-                        bool nativeBattle = originalBattleTick.HasValue && selectedSave.TimeTick == originalBattleTick.Value
-                            && AddonOriginalProgress.IsBattle(selectedSave);
-                        if ((loadedScene == "Combat" || loadedScene == "Battle") && !nativeBattle)
-                            throw new InvalidOperationException("战斗存档缺少附加 MOD 上下文");
-                    }
+                    if (checkpoint != null) RestoreGameplayCheckpoint(owner, checkpoint);
                     scenes.LoadCurrentScene();
                 }
                 _showMenu = false;
@@ -2178,6 +2172,11 @@ namespace MortalModHost
                     StringComparison.Ordinal))
                 throw new InvalidOperationException(
                     "Gameplay 上下文与原版自动档所属手动槽不一致：" + saveSlot);
+            RestoreGameplayCheckpoint(mod, checkpoint);
+        }
+
+        private void RestoreGameplayCheckpoint(ModPackage mod, GameplayCheckpoint checkpoint)
+        {
             GameplaySession.RestoreCheckpoint(mod, checkpoint);
             CustomGameplayRuntime.ValidateSupports(mod);
             CustomCombatSkillRuntime.Validate(mod);
@@ -2186,7 +2185,7 @@ namespace MortalModHost
             if (GameplaySession.PendingCombat)
                 CombatBackgroundOverridePatch.Capture();
             Logger.LogInfo("已恢复 MOD Gameplay 上下文：" + checkpoint.Kind + "/"
-                + checkpoint.Story + "/" + checkpoint.Node + "（" + saveSlot + "）");
+                + checkpoint.Story + "/" + checkpoint.Node + "（" + checkpoint.SaveSlot + "）");
         }
 
         /// <summary>

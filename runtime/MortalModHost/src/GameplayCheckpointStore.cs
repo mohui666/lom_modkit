@@ -146,6 +146,42 @@ namespace MortalModHost
             return false;
         }
 
+        // Run before changing CurrentSlot or replacing the live game state. A native
+        // fight in an add-on run has neither an imported timestamp nor a checkpoint.
+        internal static GameplayCheckpoint ResolveAddonLoad(string saveSlot, string sourceSlot,
+            IEnumerable<ModPackage> packages, string scene, string sceneKey, bool modStory,
+            bool importedBattle, out ModPackage owner)
+        {
+            GameplayCheckpoint checkpoint;
+            bool combat = scene == "Combat";
+            bool battle = scene == "Battle";
+            bool found = TryLoadAddon(saveSlot, packages, out owner, out checkpoint);
+            if (found && sourceSlot != null && checkpoint.SourceSlot != sourceSlot)
+                throw new InvalidOperationException(
+                    "Gameplay 上下文与原版自动档所属手动槽不一致：" + saveSlot);
+            if (!combat && !battle) return checkpoint;
+
+            // A checkpoint may contain just the custom story background. It does
+            // not provide the scene configuration for a Host-created fight.
+            if (found && !string.IsNullOrEmpty(checkpoint.Kind))
+            {
+                if (checkpoint.Kind != (combat ? "combat" : "battle"))
+                    throw new InvalidOperationException("战斗存档与附加 MOD 上下文类型不一致：" + saveSlot);
+                return checkpoint;
+            }
+
+            // Never treat a damaged or different package's checkpoint as absent.
+            // BL_0000 is shared with the Host, so an unmarked save is ambiguous.
+            if (!found && File.Exists(PathFor(saveSlot)))
+                throw new InvalidOperationException("战斗存档的附加 MOD 上下文损坏或与当前 MOD 不匹配：" + saveSlot);
+            bool nativeAuto = saveSlot == ModSaveSlotPolicy.AddonAutoSlot("auto_battle")
+                && !modStory && !string.IsNullOrWhiteSpace(sceneKey)
+                && sceneKey != (combat ? GameplaySession.ModCombatKey : GameplaySession.ModBattleKey);
+            if (!nativeAuto && !importedBattle)
+                throw new InvalidOperationException("战斗存档缺少附加 MOD 上下文：" + saveSlot);
+            return checkpoint;
+        }
+
         internal static void ClearAddonManualSlot(string slot)
         {
             if (!ModSaveSlotPolicy.IsAddonManualSlot(slot))
