@@ -309,7 +309,6 @@ pub fn merge(destination: &mut Project, incoming: &Project) -> Result<MergeRepor
         merged.stories.insert(new_id.clone(), story);
     }
     let mut asset_names: BTreeSet<_> = merged.assets.keys().map(|path| path.to_lowercase()).collect();
-    crate::project::check_local_asset_count(merged.assets.len() + incoming.assets.len())?;
     for (path, bytes) in &incoming.assets {
         let bytes = if path.ends_with("/content.json") {
             let mut meta: Value = serde_json::from_slice(&bytes.read()?)?;

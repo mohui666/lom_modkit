@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LoM.HrsCompatibility</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <Managed>$(GameRoot)/Mortal_Data/Managed</Managed>
+    <Core>$(GameRoot)/BepInEx/core</Core>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Compile Include="Plugin.cs" />
+    <!-- MIT ModSupport API only. Never compile the upstream plugin entry point. -->
+    <Compile Include="$(SupportRoot)/Hooks/*.cs;$(SupportRoot)/LuaExt.cs;$(SupportRoot)/mgGif.cs" />
+    <Reference Include="$(Managed)/Mono.Security.dll;$(Managed)/Mortal.*.dll;$(Managed)/UnityEngine*.dll;$(Managed)/Unity.ResourceManager.dll;$(Managed)/OBB.Framework.dll;$(Managed)/Fungus.dll;$(Managed)/Lean*.dll;$(Managed)/DOTween*.dll;$(Managed)/Assembly-CSharp.dll;$(Managed)/Cinemachine.dll;$(Managed)/FlatKit.Runtime.dll;$(Managed)/com.rlabrecque.steamworks.net.dll;$(Managed)/netstandard.dll;$(Core)/0Harmony.dll;$(Core)/BepInEx.Core.dll;$(Core)/BepInEx.Unity.Mono.dll;$(Core)/Unity.Addressables.dll;$(GameRoot)/BepInEx/plugins/NAudio.dll;$(GameRoot)/BepInEx/plugins/LOMAssistant/Newtonsoft.Json.dll">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

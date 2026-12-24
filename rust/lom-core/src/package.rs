@@ -60,13 +60,12 @@ pub fn resolve_confined_file(root: &Path, path: &Path) -> Result<PathBuf> {
 pub(crate) fn folded(name: &str) -> String {
     name.case_fold().collect()
 }
-fn check_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<()> {
+pub(crate) fn check_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut files = BTreeSet::new();
     let mut dirs = BTreeSet::new();
     for name in names {
         canonical_archive_name(name)?;
-        ensure!(seen.len() < 2048, "包内条目超过 2048 个");
         let fold = folded(name);
         ensure!(
             seen.insert(fold.clone()),
@@ -170,7 +169,6 @@ fn validate_raw_directory(file: &mut File, start: u64, unique_count: usize) -> R
             break;
         }
         count += 1;
-        ensure!(count <= 2048, "包内条目超过 2048 个");
         let mut header = [0u8; 42];
         file.read_exact(&mut header)
             .context("ZIP 中央目录头被截断")?;
@@ -191,26 +189,7 @@ fn validate_raw_directory(file: &mut File, start: u64, unique_count: usize) -> R
     Ok(())
 }
 pub(crate) fn read_archive(file: &mut File) -> Result<Entries> {
-    let mut raw_directory = file.try_clone()?;
-    let mut archive = ZipArchive::new(BufReader::with_capacity(32 * 1024, file))?;
-    validate_raw_directory(
-        &mut raw_directory,
-        archive.central_directory_start(),
-        archive.len(),
-    )?;
-    ensure!(
-        archive.len() <= 2048,
-        "包内条目超过 2048 个（{} 个）。请减少素材或拆分作品。",
-        archive.len()
-    );
-    let mut listing = Vec::new();
-    for i in 0..archive.len() {
-        // No decoder or CRC state is needed until the validated read below.
-        let entry = archive.by_index_raw(i)?;
-        ensure!(!entry.is_symlink(), "包内不允许符号链接: {}", entry.name());
-        listing.push(entry.name().to_owned());
-    }
-    check_names(listing.iter().map(String::as_str))?;
+    let (mut archive, listing) = checked_archive(file.try_clone()?)?;
     let mut entries = Entries::new();
     for (i, name) in listing.into_iter().enumerate() {
         let mut entry = archive.by_index(i)?;
@@ -220,6 +199,25 @@ pub(crate) fn read_archive(file: &mut File) -> Result<Entries> {
         }
     }
     Ok(entries)
+}
+
+pub(crate) fn checked_archive(file: File) -> Result<(ZipArchive<BufReader<File>>, Vec<String>)> {
+    let mut raw_directory = file.try_clone()?;
+    let mut archive = ZipArchive::new(BufReader::with_capacity(32 * 1024, file))?;
+    validate_raw_directory(
+        &mut raw_directory,
+        archive.central_directory_start(),
+        archive.len(),
+    )?;
+    let mut listing = Vec::new();
+    for i in 0..archive.len() {
+        // No decoder or CRC state is needed until the validated read below.
+        let entry = archive.by_index_raw(i)?;
+        ensure!(!entry.is_symlink(), "包内不允许符号链接: {}", entry.name());
+        listing.push(entry.name().to_owned());
+    }
+    check_names(listing.iter().map(String::as_str))?;
+    Ok((archive, listing))
 }
 
 pub(crate) fn read_entry_bytes(entry: &mut zip::read::ZipFile<'_>) -> Result<Vec<u8>> {
@@ -285,6 +283,8 @@ fn finish_documents(
     stories: BTreeMap<String, Value>,
     media: Vec<(String, String)>,
 ) -> Result<Documents> {
+    crate::hhg::validate_entries(&manifest,entries)?;
+    crate::hrs::validate_entries(&manifest,entries)?;
     let scenario = if crate::scenario::enabled(&manifest) {
         let config: Value =
             serde_json::from_slice(entries.get("scenario.json").context("缺少 scenario.json")?)?;
@@ -404,7 +404,11 @@ fn inspection_details(file: &File, entries: &Entries) -> Result<(Vec<Value>, Str
 /// Hashes establish byte consistency only. Independently compile the authored
 /// documents so rewriting both hashes cannot conceal substituted executable Lua.
 /// Bundled resources are confined to a disposable directory, never registered.
-fn verify_story_lua_pairs(entries: &Entries, manifest: &Value, media: &[(String,String)]) -> Result<BTreeMap<String, Value>> {
+fn verify_story_lua_pairs(
+    entries: &Entries,
+    manifest: &Value,
+    media: &[(String, String)],
+) -> Result<BTreeMap<String, Value>> {
     let mut stories = BTreeMap::new();
     let declared_deltas = delta_ids(manifest)?;
     let mut actual_deltas = BTreeSet::new();
@@ -745,7 +749,7 @@ fn delta_ids(manifest: &Value) -> Result<BTreeSet<String>> {
 /// Use the data signature, not a user-controlled file extension. Keep the
 /// same deterministic metadata and content hash for both ZIP methods.
 fn compressed_media(name: &str, bytes: &[u8]) -> bool {
-    bytes.len() >= 128 * 1024
+    name == crate::hrs::ASSET || bytes.len() >= 128 * 1024
         && name.starts_with("assets/")
         && (bytes.starts_with(b"\x89PNG\r\n\x1a\n")
             || bytes.starts_with(b"\xff\xd8\xff")
@@ -987,10 +991,6 @@ impl PackSource<'_> {
                 .clone(),
         };
         ensure!(!asset.is_empty(), "素材文件为空：{name}");
-        ensure!(
-            entries.len() < 2048,
-            "包内条目超过 2048 个。请减少打包素材或拆分作品。"
-        );
         entries.insert(name.into(), asset.read()?.into_owned());
         Ok(())
     }
@@ -1128,7 +1128,7 @@ fn add_user_content(
         if matches!(kind, "combat" | "battle") {
             refs.push(("music", "audio", Some("music")));
         }
-        if kind == "sound" {
+        if kind == "sound" && node["op"] != "fadeout" {
             refs.push((
                 "name",
                 "audio",
@@ -1432,9 +1432,10 @@ pub fn projected_minimum_host(project: &crate::project::Project) -> Result<Optio
 }
 
 fn project_entries(project: &crate::project::Project) -> Result<Entries> {
+    crate::hhg::validate_project(project)?;
+    crate::hrs::validate_project(project)?;
     let manifest = project.manifest.clone();
     validate::validate_manifest(&manifest)?;
-    crate::project::check_local_asset_count(project.assets.len())?;
     for name in project.assets.keys() {
         canonical_archive_name(name)?;
         ensure!(
@@ -1871,7 +1872,35 @@ fn pack_documents(
         }
         validate::validate_manifest(&manifest)?;
     }
+    // Older Hosts cannot execute these Lua calls. Reject the package before playback.
+    if stories.values().any(|story| {
+        story["nodes"].as_array().into_iter().flatten().any(|node| {
+            node["type"] == "develop"
+                || (node["type"] == "sound" && node["kind"] == "sound" && node["op"] == "fadeout")
+        })
+    }) {
+        let required = "1.8.8";
+        if validate::host_below(&manifest, "min_host_version", required)? {
+            manifest["min_host_version"] = json!(required);
+            if validate::host_below(&manifest, "tested_host_version", required)? {
+                manifest.as_object_mut().unwrap().remove("tested_host_version");
+            }
+        }
+        validate::validate_manifest(&manifest)?;
+    }
     let fields = manifest.as_object_mut().unwrap();
+    fields.remove("development_projects");
+    let mut projects = BTreeMap::new();
+    for (chapter, story) in &stories {
+        for node in story["nodes"].as_array().into_iter().flatten().filter(|n| n["type"]=="develop") {
+            let key = node["key"].as_str().context("缺少开发项目编号")?;
+            let def = json!({"name":node["name"],"description":node["description"],"template":node["template"],"points":node["points"],"money":node["money"],"sect":node["sect"]});
+            if let Some(old) = projects.insert(key,def.clone()) {
+                ensure!(old == def, "story/{chapter}.json 步骤 {} 的开发项目 {key} 与已有定义冲突，请改用独立编号", node["id"]);
+            }
+        }
+    }
+    if !projects.is_empty() { fields.insert("development_projects".into(),json!(projects)); }
     fields.remove("vanilla_deltas");
     fields.remove("vanilla_delta_text_order");
     let mut deltas = BTreeMap::new();
@@ -1907,6 +1936,14 @@ fn pack_documents(
         validate::validate_manifest(&manifest)?;
     }
     let mut entries = Entries::new();
+    if crate::hhg::present(&manifest) {
+        assets.add_file(&mut entries,crate::hhg::ASSET)?;
+        crate::hhg::validate_entries(&manifest,&entries)?;
+    }
+    if crate::hrs::present(&manifest) {
+        assets.add_file(&mut entries,crate::hrs::ASSET)?;
+        crate::hrs::validate_entries(&manifest,&entries)?;
+    }
     if let Some(config) = &scenario {
         entries.insert("scenario.json".into(), stable_json(&config)?);
     }

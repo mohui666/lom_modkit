@@ -18,7 +18,6 @@ namespace MortalModHost
         internal const int StorySchema = 2;
         internal const int ContentSchema = 1;
 
-        private const int MaxArchiveEntries = 2048;
         private const int MaxIdentifierLength = 64;
 
         internal const string PackageContentHashEntry = "package-content.sha256";
@@ -271,6 +270,7 @@ namespace MortalModHost
                 }
 
                 LoadUserContents(package, zip, logWarn);
+                LoadHhgScripts(package, zip, entryHashes);
 
                 // 触发器 script 必须指向包内已有脚本；指向不存在脚本的触发器警告后丢弃（不拖垮整包）
                 if (package.Campaign != null)
@@ -331,6 +331,8 @@ namespace MortalModHost
             var package = new ModPackage
             {
                 Id = id,
+                DevelopmentProjects = root.TryGetValue("development_projects", out object projects)
+                    ? projects as Dictionary<string,object> ?? throw new FormatException("开发项目目录错误") : null,
                 CampaignId = campaignId,
                 PackageFormatVersion = packageFormat,
                 Name = GetString(root, "name", required: false) ?? "",
@@ -684,11 +686,11 @@ namespace MortalModHost
         {
             var map = zip.GetEntry("asset-aliases.json");
             if (map == null) return;
-            if (!RuntimeCompatibility.RequiresAtLeast(package.MinHostVersion, "1.8.5") || map.Length > 1024 * 1024)
-                throw new FormatException("共享素材要求 Host 1.8.5 且索引不得超过 1 MiB");
+            if (!RuntimeCompatibility.RequiresAtLeast(package.MinHostVersion, "1.8.5"))
+                throw new FormatException("共享素材要求 Host 1.8.5");
             var pairs = MiniJson.Parse(ReadEntryText(map)) as List<object>;
-            if (pairs == null || pairs.Count == 0 || pairs.Count + zip.Entries.Count > MaxArchiveEntries)
-                throw new FormatException("共享素材索引为空或还原后条目过多");
+            if (pairs == null || pairs.Count == 0)
+                throw new FormatException("共享素材索引为空");
             var aliases = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
             foreach (var item in pairs)
             {
@@ -711,6 +713,30 @@ namespace MortalModHost
                 entries.Add(pair.Key, pair.Value);
                 if (IsImageAsset(pair.Key))
                     package.Assets[NormalizeAssetPath(pair.Key)] = package.Assets[NormalizeAssetPath(pair.Value.FullName)];
+            }
+        }
+
+        private const string HhgAsset = "assets/native/hhg-417.bin";
+        private const string HhgDigest = "67A8760E56B1BEA7694CD6F1B05A4D02FDEC3F1A1BE9703F4CE0C7CEA0F501D2";
+
+        // Read only the reviewed, byte-identical 4.17 dictionary. It cannot
+        // substitute a normal generated story or add arbitrary executable Lua.
+        private static void LoadHhgScripts(ModPackage package, ZipArchive zip, Dictionary<string,string> hashes)
+        {
+            var entry = zip.GetEntry(HhgAsset);
+            if (entry == null && package.Id != "hahuran_gongdong_417") return;
+            string digest;
+            if (entry == null || package.Id != "hahuran_gongdong_417" ||
+                package.CampaignId != "campaign_hhg_417" || package.PlayMode != "addon" ||
+                !hashes.TryGetValue(HhgAsset, out digest) || digest != HhgDigest)
+                throw new FormatException("4.17 原作脚本或作品标识不匹配");
+            var scripts = (Dictionary<string,object>)MiniJson.Parse(ReadEntryText(entry));
+            foreach (var pair in scripts)
+            {
+                if (package.LuaScripts.ContainsKey(pair.Key) || package.VanillaOverrides.ContainsKey(pair.Key))
+                    throw new FormatException("4.17 追加章节与原作重复：" + pair.Key);
+                package.LuaScripts.Add(pair.Key, (string)pair.Value);
+                package.VanillaOverrides.Add(pair.Key, pair.Key);
             }
         }
 
@@ -1225,8 +1251,6 @@ namespace MortalModHost
 
         private static void ValidateArchivePaths(ZipArchive zip, IEnumerable<string> aliases = null)
         {
-            if (zip.Entries.Count > MaxArchiveEntries)
-                throw new FormatException("包内条目数超过 " + MaxArchiveEntries + " 上限");
             var exactPaths = new HashSet<string>(StringComparer.Ordinal);
             var foldedPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var filePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -1313,7 +1337,7 @@ namespace MortalModHost
                     AddBigEndian(digest, (uint)name.Length, 4);
                     digest.Append(name, 0, name.Length);
                     AddBigEndian(digest, (ulong)entry.Length, 8);
-                    using (var entryDigest = IsStoryPath(entry.FullName) || IsRuntimeLuaPath(entry.FullName)
+                    using (var entryDigest = entry.FullName == HhgAsset || IsStoryPath(entry.FullName) || IsRuntimeLuaPath(entry.FullName)
                         ? new NativeSha256() : null)
                     {
                         using (Stream input = entry.Open())

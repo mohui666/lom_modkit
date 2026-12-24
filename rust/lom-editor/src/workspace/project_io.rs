@@ -101,6 +101,8 @@ fn is_chapter_file(path: &Path) -> anyhow::Result<bool> {
 fn is_project_directory(path: &Path) -> anyhow::Result<bool> {
     if path.join("manifest.json").is_file()
         || path.join("story").is_dir()
+        || path.join("Strings.csv").is_file()
+        || path.join("Locale").is_dir()
         || lom_core::legacy_loose::has_content(path)?
     {
         return Ok(true);

@@ -100,7 +100,6 @@ impl File {
             id = format!("{kind}.{}_{}", &self.digest[..24], i);
             root = content::package_content_dir(kind, &id)?;
         }
-        lom_core::project::check_local_asset_count(assets.len() + 2)?;
         let path = format!("{root}/{}", self.name);
         lom_core::package::canonical_archive_name(&path)?;
         let name = Path::new(&self.name)

@@ -14,16 +14,7 @@ use std::{
 };
 use tempfile::{NamedTempFile, TempPath};
 
-pub const MAX_LOCAL_ASSET_FILES: usize = 16_384;
 const INLINE_STAGED_BYTES: usize = 1024 * 1024;
-
-pub fn check_local_asset_count(count: usize) -> Result<()> {
-    ensure!(
-        count <= MAX_LOCAL_ASSET_FILES,
-        "本地作品素材文件数超过 {MAX_LOCAL_ASSET_FILES}（已统计 {count} 个）。请移出未使用的素材或拆分作品后重试。"
-    );
-    Ok(())
-}
 
 #[derive(Clone, Debug)]
 pub struct Asset {

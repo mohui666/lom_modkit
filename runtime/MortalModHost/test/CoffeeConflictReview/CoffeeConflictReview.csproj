@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <LangVersion>latest</LangVersion>
+    <CoreDir>$(GameDir)/BepInEx/core</CoreDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/CoffeeConflictReview.cs" />
+    <Reference Include="$(CoreDir)/0Harmony.dll;$(CoreDir)/BepInEx.Core.dll;$(CoreDir)/MonoMod.RuntimeDetour.dll;$(GameDir)/Mortal_Data/Managed/netstandard.dll" />
+  </ItemGroup>
+</Project>

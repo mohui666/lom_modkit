@@ -102,7 +102,7 @@ fn cues(node: &Value) -> Vec<Cue> {
     match node["op"].as_str().unwrap_or("play") {
         "stop" if channel == Channel::Music => vec![Cue::StopAll],
         "fadeout" => vec![Cue::Fade(
-            if channel == Channel::Sound {
+            if channel == Channel::Sound && node["kind"].is_null() {
                 Channel::Env
             } else {
                 channel
@@ -961,6 +961,20 @@ mod tests {
         timeline.stop();
         assert!(cache.iter().all(|path| !path.exists()));
         assert_eq!(project, original);
+    }
+    #[test]
+    fn fading_effects_leaves_environment_music_and_later_effects_alone() {
+        let mut timeline = Timeline::default();
+        for (kind,name) in [("sound","a"),("sound","b"),("env","wind")] {
+            timeline.apply(cues(&json!({"type":"sound","kind":kind,"name":name})));
+        }
+        timeline.apply(cues(&json!({"type":"music","name":"bgm"})));
+        timeline.apply(cues(&json!({"type":"sound","kind":"sound","op":"fadeout","seconds":1.5})));
+        timeline.apply(cues(&json!({"type":"sound","name":"c"})));
+        assert_eq!(timeline.pending.len(),5);
+        for cue in &timeline.pending {
+            assert_eq!(cue.fade, if matches!(cue.key.name.as_str(),"a"|"b") {Some(1.5)} else {None});
+        }
     }
     #[test]
     fn starting_in_the_middle_restores_only_persistent_tracks_on_the_preview_route() {

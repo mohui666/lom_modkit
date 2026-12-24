@@ -99,8 +99,15 @@ namespace MortalModHost
             _refreshing = true;
             try
             {
+                // CombatLevelConfig and its enemies are serialized in the Combat
+                // scene. sceneLoaded runs before CombatManager.Start reads it.
+                bool combatReady = Resources.FindObjectsOfTypeAll<Mortal.Combat.CombatLevelConfig>()
+                    .Any(config => config != null && !Owned.Contains(config));
                 foreach (var table in _package.LegacyExtensions.Tables)
+                {
+                    if (!combatReady && (table.Type == "CombatLevel" || table.Type == "CombatLevelConfig")) continue;
                     Resolve(TableType(table), table.Name);
+                }
                 BindLoadedSources();
                 // Both directions matter. Parents must point to the session child, and
                 // mutable children such as GameStat._totalAddData must stay isolated too.
@@ -176,7 +183,7 @@ namespace MortalModHost
             {
                 Type type = TableType(table);
                 string key = type.FullName + "/" + table.Name;
-                ScriptableObject target = Targets[key];
+                if (!Targets.TryGetValue(key, out ScriptableObject target)) continue;
                 foreach (var source in Resources.FindObjectsOfTypeAll(type).OfType<ScriptableObject>()
                     .Where(item => item.name == table.Name && !Owned.Contains(item) && !Copies.ContainsKey(item)))
                 {

@@ -56,7 +56,7 @@ impl Resources {
                 .file_stem()
                 .and_then(|v| v.to_str())
                 .context("旧素材文件名无效")?;
-            if (lower.starts_with("portraits/") || table_images.contains(&lower))
+            if (lower.starts_with("portraits/") || lower.starts_with("picture/pic_") || lower == "title/hhg_bst_title_bst.png" || table_images.contains(&lower))
                 && ["png", "jpg", "gif"].contains(&extension.as_str())
             {
                 ensure!(

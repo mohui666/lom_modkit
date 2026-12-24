@@ -690,3 +690,30 @@ Steam Build 27203622 的 `EndGamePanel.OnSaveLegendPanelOpen()` 改由 `LegendSl
 核对安装版 `Mortal.Story.LuaManager.GetStatData(string,int)`，使用 `lover` 和正号 1 读取当前心系编号。普通菜单沿用 Fungus 的 `choose` 和 `choosetimer`。菜单文字以 ASCII `~` 开头时，原版去掉该前缀并调用 `Fungus.MenuDialog.AddOption(string,bool,LuaEnvironment,Closure)`，将第二个参数设为 false。按钮保留原序号，选中其他项仍返回其原始序号。只在生成的普通选项文字上按判定结果加前缀，议题面板、原版资源和存档数据均不改动。
 
 视频自动选择也使用这个序号。核对安装版 `Mortal.Core.CustomMenuDialog.AddOption(string,bool,LuaEnvironment,Closure)` 与 `Fungus.MenuDialog` 的普通选项实现，锁定项在 `CachedButtons` 中仍占原槽位。录制时先检查按钮的 `gameObject.activeInHierarchy` 和 `interactable`。预设项带解锁条件且当前不可选时，按原顺序取首个可用按钮，调用其 `onClick` 前记下本次槽位。普通试玩保留玩家选择。
+
+### 咖啡伴侣冲突提示
+
+所有适配器通过 `CoffeeConflictReview.Register` 登记核对过的咖啡伴侣程序集版本和补丁检查方法。共享后置检查仅处理 `LOMAssistant.ConflictDetector.Intrudes(Patches, string, string)` 已判定为冲突的项目。每个适配器须限定所属插件并检查当前补丁，确认已协调后返回日志内容。无法确认时返回 null，检查异常、未知插件和版本不符时保留原判定。新增适配需要同时验证已协调项和同一方法上的未知冲突。
+
+在 Windows 上将 `$game` 指向带 BepInEx 的隔离副本，运行以下命令验证多个适配器共用同一个 Harmony 后置检查。测试用本地替身模拟咖啡伴侣的判定。实机对照时，在加入冲突测试插件的副本上为 `Test-Startup.ps1` 同时传入 `-RequireCoffeeCoordination` 和 `-ExpectedConflictOwner <测试插件的 Harmony ID>`。
+
+```powershell
+dotnet build runtime/MortalModHost/test/CoffeeConflictReview -c Release "-p:GameDir=$game"
+& ./runtime/MortalModHost/test/CoffeeConflictReview/bin/Release/net48/CoffeeConflictReview.exe
+```
+
+### HRS 1.3.2 与咖啡伴侣 3.10.0 的重叠入口
+
+对安装版 release_1.0.6001.5 的受影响类型逐一用 ilspycmd -t 核实，并用隔离游戏副本的 Harmony 注册信息复核。Mortal.Combat.CombatActionController.ModifyHealth(int) 和 CombatManager.DisplayHealth(int, CombatActionController) 返回 IEnumerator，Mortal.Battle.BallWeapon.OnAttack()、Mortal.Core.SaveSystem.AutoSaveBattleData()、Mortal.Story.LuaManager.ChangeScene(string,string,string) 返回 void。HrsCoffeeCompatibility 在插件加载完毕后仅将已存在且匹配的 HRS 普通优先级前缀改为 High，保留咖啡伴侣图鉴的 First 存档保护，保留各自原有生效条件。Mortal.Core.TitleManager.DisplayPartner() 返回 void，SaveSystem.Instance.TitlePartner 为 int。当 HRS 选择 825 时，跳过咖啡伴侣附加的全员布局回调。仅对咖啡伴侣 3.10.0 已匹配并完成协调的六组补丁，将冲突提示改为逐项信息日志。未匹配的冲突仍由咖啡伴侣原样报告。
+
+### 4.17 决斗表和剧情图片
+
+本机 Mortal.Combat 的 CombatManager.Awake 初始化实例，Start 通过序列化字段 _levelConfig 调用 CombatLevelConfig.Get(string) 读取带 CL_ 前缀的关卡。LegacyDataTableRuntime 使用已有 sceneLoaded 回调，仅在关卡配置已载入时构建决斗表副本。实测在 Combat 场景可从管理器的配置查到 CL_HHG_wolf_01 和 CL_HHG_pirate_01。Mortal.Story.StoryMainUI.ShowPicture(string) 与 ShowBigPicture(string,int) 沿用现有前缀，仅在当前作品有对应 Picture/pic_<key>.png 时转给用户图片渲染器。
+
+HRS.StoryPatch.PatchApplier 的 Parse(string) 和 Apply(string, List<Op>) 按原始章节名处理补丁。4.17 采用 MOD_ 注册名，因此仅在两包齐备、47 份补丁集合校验成功后对固定脚本副本重定位并应用一次。按文本行出现次数定位的指令需随版本复核。
+
+### 自定义开发项目与普通音效淡出
+
+用本机 Managed 的受影响类型复核。Mortal.Core.PlayerStatManagerData.GetUpgradeItemByKey(string) 依次查询 _weaponUpgradeItems 与 _poisonUpgradeItems，UpgradeItemCollectionData.Get(string) 返回匹配条目。UpgradeItemData.GetCurrentEvolutionItems() 提供下一层的 UpgradeDevelopItem 列表，DevelopPanel.CanDevelop() 检查 CheckConditions、RequiredLevel 和 NextItem.RequiredSectLevel。Host 按作品与项目键克隆 UpgradeItemData，保留效果、图标和等级数，改写副本 _key、_costMoney、_requiredSectlevel 与各级 _levelPoints。只给结果列表副本追加指向已解锁项目的选项。PlayerStatManagerData.Save(GameSave) 按 WeaponUpgradeItem 和 PoisonUpgradeItem 分类保存，Load(GameSave) 先 ResetData 再调用 UpgradeItemCollectionData.Set(string,int,int,bool)，恢复时先重建副本再沿用原 Setup。
+
+Mortal.Story.LuaManager.PlaySound(string) 从 _soundData.GetKey(name) 取键。Mortal.Core.SoundManager.PlaySound(string) 在单例 gameObject 上提交 Sound_ 加键名。AK.Wwise.Unity.API 的 AkSoundEngine.PostEvent(string,GameObject) 返回 uint 播放实例号，GetEventIDFromPlayingID(uint) 查询活动实例，StopPlayingID(uint,int) 按毫秒结束。仅跟踪 MOD 剧情的一次性音效。自定义 PCM 音效通过各自播放器独立改变音量。

@@ -21,6 +21,7 @@ mod flow_edit;
 mod font_conversion;
 mod history;
 mod inventory;
+mod legacy_browser;
 mod live_compile;
 mod migration;
 mod native_library;
@@ -282,6 +283,7 @@ struct App {
     delete_chapter_dialog: Option<DeleteChapterDialog>,
     step_delete_dialog: Option<step_deletion::StepDeletion>,
     rename_dialog: Option<RenameDialog>,
+    source_browser: Option<legacy_browser::Browser>,
     settings_open: bool,
     settings_page: usize,
     theme: shell::Theme,
@@ -515,6 +517,7 @@ pub fn run() -> eframe::Result {
                             | "support"
                             | "audio"
                             | "game"
+                            | "mod-library"
                             | "native-library"
                             | "native-entry"
                             | "compression"
@@ -524,7 +527,7 @@ pub fn run() -> eframe::Result {
                     )
                 {
                     eprintln!(
-                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/audio/game/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -617,6 +620,7 @@ pub fn run() -> eframe::Result {
                     Some("defaults") => crate::forms::request_default_parameters(&cc.egui_ctx),
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("game") => app.open_tool_page(ToolPage::Game),
+                    Some("mod-library")=>{app.open_tool_page(ToolPage::Game);app.tools_panel.show_mod_library();}
                     Some(kind @ ("support" | "audio")) => {
                         app.center = Center::Assets;
                         let prefix = format!("assets/user/{kind}/");
@@ -716,10 +720,24 @@ impl App {
         let mut p = Project::new_scenario("sandbox");
         let mut error = None;
         let mut project_choice = None;
+        let mut source_browser = None;
         if let Some(path) = open {
             match project_io::project_sources(&path).and_then(|candidates| {
                 if candidates.len() == 1 {
-                    p = Project::open_for_editing(&candidates[0])?;
+                    let source = &candidates[0];
+                    if legacy_browser::zip(source) {
+                        source_browser = Some(legacy_browser::Browser::open(source, ctx)?);
+                    } else {
+                        match Project::open_for_editing(source) {
+                            Ok(project) => p = project,
+                            Err(e) if legacy_browser::directory(source) => {
+                                source_browser = Some(
+                                    legacy_browser::Browser::open(source, ctx).map_err(|_| e)?,
+                                )
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
                 } else {
                     project_choice = Some(project_io::ProjectChoice {
                         directory: path.clone(),
@@ -872,6 +890,7 @@ impl App {
             delete_chapter_dialog: None,
             step_delete_dialog: None,
             rename_dialog: None,
+            source_browser,
             settings_open: false,
             settings_page: 0,
             theme,
@@ -1054,7 +1073,9 @@ impl eframe::App for App {
                 self.request(Pending::Quit, ctx);
             }
         }
-        self.shortcuts(ctx);
+        if self.source_browser.is_none() {
+            self.shortcuts(ctx);
+        }
         if self.frame == 1 && self.screenshot.is_none() {
             self.remember_source();
         }
@@ -1104,6 +1125,12 @@ impl eframe::App for App {
                             ui.painter().circle_filled(r.center(), 4., c);
                         }
                         self.save_indicator(ui);
+                        if lom_core::hrs::present(&self.project.manifest) || lom_core::hhg::present(&self.project.manifest) {
+                            let flag = egui::Id::new("hrs-native-view");
+                            if ui.button(if lom_core::hhg::present(&self.project.manifest) { "4.17 原生指令 · 只读" } else { "HRS 原生指令 · 只读" }).clicked() {
+                                ctx.data_mut(|d| d.insert_temp(flag,true));
+                            }
+                        }
                         self.review_button(ui);
                         if !self.status.is_empty() {
                             ui.separator();
@@ -1187,8 +1214,11 @@ impl eframe::App for App {
         self.video_export_dialog(ctx);
         self.font_conversion(ctx);
         self.dialogs(ctx);
+        self.source_dialog(ctx);
+        legacy_browser::instruction_window(ctx, &self.project.manifest);
         self.poll_background_save(ctx);
         self.tools_panel.show_dialog(ctx, &self.project);
+        if let Some(path)=self.tools_panel.take_mod_open(){self.request(Pending::Open(path),ctx);}
         if let Some(message) = ctx
             .data_mut(|data| data.remove_temp::<String>(egui::Id::new("saved-new-step-defaults")))
         {

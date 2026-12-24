@@ -38,6 +38,7 @@ namespace MortalModHost
         private static PropertyInfo _infoSlot, _infoRootScript, _infoCurrentScript;
         private static Assembly _companionAssembly;
 
+        internal static Assembly CompanionAssembly => _companionAssembly;
         internal static bool IsLoaded { get { return _companionAssembly != null; } }
         private static bool ModMode { get { return ModPlayModeSession.Selected != ModPlayModeKind.Original; } }
 
@@ -49,10 +50,8 @@ namespace MortalModHost
                 || plugin.Instance == null) return;
             Assembly assembly = _companionAssembly = plugin.Instance.GetType().Assembly;
 
-            Type detector = assembly.GetType("LOMAssistant.ConflictDetector");
-            if (detector != null && assembly.GetName().Version == ReviewedDiagnosticsVersion)
-                PatchPrefix(harmony, log, detector, "Intrudes", nameof(CheckSharedPatches),
-                    typeof(Patches), typeof(string), typeof(string));
+            if (assembly.GetName().Version == ReviewedDiagnosticsVersion)
+                CoffeeConflictReview.Register(assembly, ReviewedDiagnosticsVersion, harmony, log, CheckSharedPatches);
 
             // Only wrap the companion's own methods. The vanilla panels and Lua
             // prefixes stay available to it in all other circumstances.
@@ -189,25 +188,23 @@ namespace MortalModHost
             }
         }
 
-        private static bool CheckSharedPatches(Patches info, string owner, string ours, ref bool __result)
+        private static string CheckSharedPatches(Patches info, string owner)
         {
-            if (ours != Guid || (owner != Plugin.GUID && owner != Plugin.GUID + ".steamrestart")) return true;
+            if ((owner != Plugin.GUID && owner != Plugin.GUID + ".steamrestart")) return null;
             // Compare the actual patch owners, so newly added or third-party
             // hooks still go through Coffee's conflict detector.
             var patches = info.Prefixes.Concat(info.Postfixes).Concat(info.Transpilers).Concat(info.Finalizers)
                 .Where(patch => patch.owner == owner);
-            bool seen = false;
+            string reviewed = null;
             foreach (Patch patch in patches)
             {
                 MethodInfo method = patch.PatchMethod;
                 if (method == null || (!ReviewedSharedPatches.Contains(method.DeclaringType)
                     && !(owner == Plugin.GUID + ".steamrestart" && method.DeclaringType == typeof(Plugin)
-                        && method.Name == "SkipSteamRestart"))) return true;
-                seen = true;
+                        && method.Name == "SkipSteamRestart"))) return null;
+                reviewed = method.DeclaringType.Name + "." + method.Name;
             }
-            if (!seen) return true;
-            __result = false;
-            return false;
+            return reviewed == null ? null : "MortalModHost 和咖啡伴侣已协调：" + reviewed;
         }
 
         internal static Action SuspendSaveBrowser(MonoBehaviour panel)

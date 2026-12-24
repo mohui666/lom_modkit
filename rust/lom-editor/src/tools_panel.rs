@@ -11,6 +11,8 @@ use std::sync::{
 
 #[path = "original_playtest.rs"]
 mod original_playtest;
+#[path="mod_library.rs"]
+mod mod_library;
 
 fn conflict_panel(ui: &mut egui::Ui, rows: &[lom_core::conflicts::Finding]) {
     use crate::i18n::key;
@@ -132,6 +134,7 @@ pub struct ToolsPanel {
     required_revision: Option<u64>,
     requirement: Option<mpsc::Receiver<Result<Option<String>, String>>>,
     minimum: Option<Result<Option<String>, String>>,
+    manager:mod_library::Manager,
     mods: Arc<InstalledMods>,
     mod_scan: Option<mpsc::Receiver<anyhow::Result<InstalledMods>>>,
     rescan_mods: bool,
@@ -203,6 +206,7 @@ impl Default for ToolsPanel {
             required_revision: None,
             requirement: None,
             minimum: None,
+            manager:Default::default(),
             mods: Arc::default(),
             mod_scan: None,
             rescan_mods: false,
@@ -567,7 +571,10 @@ impl ToolsPanel {
             )
         });
     }
+    pub fn show_mod_library(&mut self){self.manager.page=1;}
+    pub fn take_mod_open(&mut self)->Option<PathBuf>{self.manager.open.take()}
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.manager.poll(ctx);
         self.poll_mod_scan(ctx);
         loop {
             let Some(receiver) = &self.job else {
@@ -859,6 +866,7 @@ impl ToolsPanel {
     }
     fn refresh_game(&mut self) {
         self.refresh_installation();
+        self.manager.legacy.refresh(&self.game);
         self.game_loaded = true;
         self.start_mod_scan();
     }
@@ -1072,6 +1080,8 @@ impl ToolsPanel {
                     "Mac 可编辑、预览和导出作品；将导出的 .lommod 带到 Windows 安装。",
                 ));
             });
+            self.manager.top(ui,false,&[]);
+            self.manager.library(ui,false,std::path::Path::new(""));
             return;
         }
         self.show_game_controls(ui, project);
@@ -1084,6 +1094,18 @@ impl ToolsPanel {
         let idle = self.job.is_none();
         let has_game = !self.game.as_os_str().is_empty();
         let ready = self.game_ready();
+        self.manager.top(ui,true,&self.mods.rows);
+        if self.manager.page==1 {
+            if let Some(path)=self.manager.library(ui,idle&&ready,&self.game){
+                self.result("安装 MOD",game_tools::install_mod(&self.game,&path,true));
+                self.refresh_game();
+            }
+            return;
+        }
+        if self.manager.page != 2 {
+            self.installed_mods(ui,project,idle,has_game,ready);
+            return;
+        }
         ui.group(|ui| {
             ui.set_min_width((ui.available_width() - 20.0).max(0.0));
             ui.strong(tr("游戏配置"));
@@ -1260,116 +1282,6 @@ impl ToolsPanel {
             });
         }
         ui.add_space(16.0);
-        ui.heading(tr("已安装 MOD"));
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(idle && ready, egui::Button::new(tr("安装 / 更新当前作品")))
-                .clicked()
-            {
-                self.result(
-                    "安装 / 更新当前作品",
-                    crate::game_setup::install_project(&self.game, project),
-                );
-                self.refresh_game();
-            }
-            if ui
-                .add_enabled(idle && ready, egui::Button::new(tr("安装 .lommod 文件…")))
-                .clicked()
-            {
-                if let Some(path) =
-                    crate::file_dialog::at(crate::file_dialog::project_directory(project))
-                        .add_filter("MOD", &["lommod"])
-                        .pick_file()
-                {
-                    self.result("导入 MOD", game_tools::install_mod(&self.game, &path, true));
-                    self.refresh_game();
-                }
-            }
-            if ui
-                .add_enabled(idle && has_game, egui::Button::new(tr("刷新 MOD 列表")))
-                .clicked()
-            {
-                self.refresh_game();
-            }
-        });
-        if !ready {
-            ui.small(tr("完成上方游戏配置后即可安装作品。"));
-        }
-        if has_game && self.mod_scan.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(crate::i18n::key("conflict.scanning"));
-            });
-        } else if let Some(error) = &self.mods_error {
-            crate::error_ui::show_with_actions(ui, error);
-        } else if has_game && self.mods.rows.is_empty() {
-            ui.label(tr("还没有安装 MOD。"));
-        }
-        if self.mods_error.is_none() && self.mods.rows.iter().any(|m| m["enabled"] == true) {
-            conflict_panel(ui, &self.mods.conflicts);
-        }
-        // This list is persistent view state, never the last operation's report.
-        let mods = Arc::clone(&self.mods);
-        for item in &mods.rows {
-            let Some(path) = item["path"].as_str() else {
-                continue;
-            };
-            let enabled = item["enabled"] == true;
-            let name = item["manifest"]["name"].as_str().unwrap_or(path);
-            ui.group(|ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(name);
-                    ui.label(tr(if enabled { "已启用" } else { "已停用" }));
-                    if ui
-                        .add_enabled(
-                            idle && (enabled || item["error"].is_null()),
-                            egui::Button::new(tr(if enabled { "停用" } else { "启用" })),
-                        )
-                        .clicked()
-                    {
-                        self.result(
-                            "更改 MOD 启用状态",
-                            game_tools::set_enabled(
-                                &self.game,
-                                std::path::Path::new(path),
-                                !enabled,
-                            ),
-                        );
-                        self.refresh_game();
-                    }
-                    if item["manifest"]["id"] == project.manifest["id"]
-                        && ui
-                            .add_enabled(idle && ready, egui::Button::new(tr("更新为当前作品")))
-                            .clicked()
-                    {
-                        self.result(
-                            "更新当前作品",
-                            crate::game_setup::install_project(&self.game, project),
-                        );
-                        self.refresh_game();
-                    }
-                    if ui
-                        .add_enabled(idle, egui::Button::new(tr("删除 MOD")))
-                        .clicked()
-                    {
-                        self.pending_remove_mod = Some((PathBuf::from(path), name.to_owned()));
-                    }
-                });
-                if let Some(id) = item["manifest"]["id"].as_str() {
-                    ui.small(crate::i18n::message("common.mod.id", &[("id", id.into())]));
-                    if mods.duplicate_ids.contains(id) {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(179, 55, 49),
-                            crate::i18n::key("common.mod.duplicate_id"),
-                        );
-                    }
-                }
-                if let Some(error) = item["error"].as_str() {
-                    crate::error_ui::show_with_actions(ui, error);
-                }
-            });
-        }
-        ui.add_space(16.0);
         ui.collapsing(tr("高级维护"), |ui| {
             ui.add_enabled_ui(idle, |ui| {
                 ui.label(self.runtime.display().to_string());
@@ -1475,6 +1387,127 @@ impl ToolsPanel {
                 }
             });
         });
+    }
+    fn installed_mods(&mut self,ui:&mut egui::Ui,project:&Project,idle:bool,has_game:bool,ready:bool){
+        use crate::i18n::tr;
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(idle && ready, egui::Button::new(tr("安装 / 更新当前作品")))
+                .clicked()
+            {
+                self.result(
+                    "安装 / 更新当前作品",
+                    crate::game_setup::install_project(&self.game, project),
+                );
+                self.refresh_game();
+            }
+            if ui
+                .add_enabled(idle && ready, egui::Button::new(tr("安装 .lommod 文件…")))
+                .clicked()
+            {
+                if let Some(path) =
+                    crate::file_dialog::at(crate::file_dialog::project_directory(project))
+                        .add_filter("MOD", &["lommod"])
+                        .pick_file()
+                {
+                    self.result("导入 MOD", game_tools::install_mod(&self.game, &path, true));
+                    self.refresh_game();
+                }
+            }
+            if ui
+                .add_enabled(idle && has_game, egui::Button::new(tr("刷新 MOD 列表")))
+                .clicked()
+            {
+                self.refresh_game();
+            }
+        });
+        if !ready {
+            if ui.button("前往游戏配置，完成后即可安装作品").clicked(){self.manager.page=2;}
+        }
+        if has_game && self.mod_scan.is_some() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(crate::i18n::key("conflict.scanning"));
+            });
+        } else if let Some(error) = &self.mods_error {
+            crate::error_ui::show_with_actions(ui, error);
+        } else if has_game && self.mods.rows.is_empty() {
+            ui.label("还没有安装标准 .lommod 包。");
+        }
+        if self.mods_error.is_none() && self.mods.rows.iter().any(|m| m["enabled"] == true) {
+            conflict_panel(ui, &self.mods.conflicts);
+        }
+        // This list is persistent view state, never the last operation's report.
+        let mods = Arc::clone(&self.mods);
+        let mut visible=0;
+        for item in &mods.rows {
+            let duplicate=item["manifest"]["id"].as_str().is_some_and(|id|mods.duplicate_ids.contains(id));
+            if !self.manager.matches(item,duplicate){continue;}
+            visible+=1;
+            let Some(path) = item["path"].as_str() else {
+                continue;
+            };
+            let enabled = item["enabled"] == true;
+            let name = item["manifest"]["name"].as_str().unwrap_or(path);
+            ui.group(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(name);
+                    if let Some(version)=item["manifest"]["version"].as_str(){ui.weak(format!("v{version}"));}
+                    if let Some(author)=item["manifest"]["author"].as_str().filter(|a|!a.is_empty()){ui.weak(author);}
+                    ui.label(tr(if enabled { "已启用" } else { "已停用" }));
+                    if item["error"].is_null() && ui.button("打开编辑").clicked(){self.manager.open=Some(path.into());}
+                    if ui
+                        .add_enabled(
+                            idle && (enabled || item["error"].is_null()),
+                            egui::Button::new(tr(if enabled { "停用" } else { "启用" })),
+                        )
+                        .clicked()
+                    {
+                        self.result(
+                            "更改 MOD 启用状态",
+                            game_tools::set_enabled(
+                                &self.game,
+                                std::path::Path::new(path),
+                                !enabled,
+                            ),
+                        );
+                        self.refresh_game();
+                    }
+                    if item["manifest"]["id"] == project.manifest["id"]
+                        && ui
+                            .add_enabled(idle && ready, egui::Button::new(tr("更新为当前作品")))
+                            .clicked()
+                    {
+                        self.result(
+                            "更新当前作品",
+                            crate::game_setup::install_project(&self.game, project),
+                        );
+                        self.refresh_game();
+                    }
+                    if ui
+                        .add_enabled(idle, egui::Button::new(tr("删除 MOD")))
+                        .clicked()
+                    {
+                        self.pending_remove_mod = Some((PathBuf::from(path), name.to_owned()));
+                    }
+                });
+                if let Some(id) = item["manifest"]["id"].as_str() {
+                    ui.small(crate::i18n::message("common.mod.id", &[("id", id.into())]));
+                    if mods.duplicate_ids.contains(id) {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(179, 55, 49),
+                            crate::i18n::key("common.mod.duplicate_id"),
+                        );
+                    }
+                }
+                if let Some(error) = item["error"].as_str() {
+                    crate::error_ui::show_with_actions(ui, error);
+                }
+            });
+        }
+        if let Some(path)=self.manager.legacy.show(ui,&self.game,&self.manager.query,self.manager.filter){self.manager.open=Some(path);}
+        if visible==0&&!mods.rows.is_empty(){ui.weak("没有符合筛选条件的作品。");}
     }
     pub fn show(&mut self, ui: &mut egui::Ui, project: &mut Project) {
         match self.page {
@@ -2460,7 +2493,6 @@ fn copy_content_to_project(
             merged.insert(name.clone(), asset.detached()?);
         }
     }
-    lom_core::project::check_local_asset_count(merged.len())?;
     project.assets = merged;
     Ok(json!({"added":id,"type":record.content_type}))
 }

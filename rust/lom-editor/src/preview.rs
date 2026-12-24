@@ -737,7 +737,7 @@ fn apply_base(s: &mut Value, n: &Value) {
             _ => (),
         },
         "sound" => match n["op"].as_str().unwrap_or("play") {
-            "fadeout" => s["env_sound"] = Value::Null,
+            "fadeout" if n["kind"] != "sound" => s["env_sound"] = Value::Null,
             "play" if n["kind"] == "env" && !text(n, "name").is_empty() => {
                 s["env_sound"] = json!({"type":"sound","kind":"env","name":n["name"]});
             }

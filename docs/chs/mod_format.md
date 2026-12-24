@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.8.7 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
+1.8.8 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -57,7 +57,7 @@ assets/                # 可选，自定义资源
 
 智能压缩导出可在 v3 包根目录写入 `asset-aliases.json`。每一行映射为 `[逻辑路径, 实体路径]`，例如 `[["assets/user/image/demo.b/b.png","assets/user/image/demo.a/a.png"]]`。存在映射时要求 `min_host_version` 至少为 `1.8.5`。清单中更早的已测试 Host 版本会从导出副本移除。普通导出仍直接写入每个文件。
 
-索引是非空 JSON 数组，最多 1 MiB。两端均须为 `assets/user/<类型>/<内容 ID>/<文件名>` 下扩展名相同的 PNG、JPG、JPEG、GIF、WAV 或 OGG。实体必须在 ZIP 内，禁止链式引用、覆盖实体路径、路径穿越、同名或大小写冲突。还原后总条目数不超过 2048。包内容摘要覆盖索引和实际条目，Story 与 Lua 仍按原规则校验。Host 在内存共享字节，编辑器打开时还原各自独立的可编辑路径。
+索引是非空 JSON 数组。两端均须为 `assets/user/<类型>/<内容 ID>/<文件名>` 下扩展名相同的 PNG、JPG、JPEG、GIF、WAV 或 OGG。实体必须在 ZIP 内，禁止链式引用、覆盖实体路径、路径穿越、同名或大小写冲突。编辑器与配套 Host 不再限制包内文件数和共享索引大小。旧 Host 仍可能拒绝超过 2048 项或索引大于 1 MiB 的作品。包内容摘要覆盖索引和实际条目，Story 与 Lua 仍按原规则校验。Host 在内存共享字节，编辑器打开时还原各自独立的可编辑路径。
 
 ### 1.1 Story 内容本地化（可选）
 
@@ -203,7 +203,8 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `parallel` | `actions`：2～32 个演出动作对象（含 `type` 及对应节点的字段，不含 `id/goto`） | 预载官方人物后，同一帧启动各动作；等待全部完成再走父节点的后继。具体范围与冲突规则见 §3.4。 |
 | `render_priority` | 必填 `target`；按目标填写 `character`／`slot`／`name`／`tag`，可选 `order`、`enabled`、`wait_after` | 调整舞台对象遮挡顺序；具体范围和重置规则见“舞台渲染优先级”，要求 Host 1.5.12。 |
 | `music` | `name`；可选 `op`("play"默认/"stop"/"fadeout")，fadeout 时 `seconds`(默认2) | 官方名继续 `PlayMusic` / `StopMusic` / `FadeOutMusic(seconds)` 后 **`wait(seconds)`**。`name` 以 `user:` 开头时是用户内容引用（§8），由运行时从**当前包** `assets/user/` 解析播放。禁止本机绝对路径 |
-| `sound` | `name`；可选 `kind`("sound"默认/"env")，`op`("play"默认/"fadeout"仅env，`seconds`默认1) | 官方名继续 `PlaySound` / `PlayEnvSound` / `FadeOutEnvSound(seconds)` 后同样 **`wait(seconds)`**。`user:` 引用规则同 music，且 `audio_kind` 必须与节点匹配 |
+| `sound` | 播放时指定 `name`，淡出时可用空字符串。淡出需显式指定 `kind` 为 `sound` 或 `env`，`op` 为 `fadeout`，`seconds` 默认 1 | 普通音效调用 `mod_sound_fadeout(seconds)`，环境音沿用 `FadeOutEnvSound(seconds)`，两者均等待对应时长。播放时 `user:` 的 `audio_kind` 必须匹配声道 |
+| `develop` | `key`、`name`、`template`、`points`、`money`、`sect`，可选 `description` | 导出从节点汇总生成 `manifest.development_projects`。执行 `mod_unlock_develop(key)` 后生成独立的原型副本，按作品和项目编号随开发进度保存。点数与门派规模为正整数，每点银两为非负整数 |
 | `scene` | `view` | 切换**原版官方背景**：先清除自定义背景，再 `runblock(flowcharts.view,"out")`；其余原版预载与切换行为不变。`view="out"` 只淡出；`"black"/"white"` 为纯色 |
 | `background` | `action`(`set`/`show`/`replace`/`fadein`/`fadeout`/`clear`)；显示类必填 `image`(`user:` 图片)，可选 `fade`(默认0.5) | 使用当前包 `assets/user/image/` 的图片覆盖为舞台背景。`set/clear` 立即执行；其余动作按 `fade` 淡入/淡出并等待。换章、`goto_scene`、官方 `scene`、场景切换与热重载都会清理，不修改原版 View 资源 |
 | `custom_cg` | `action`(`show`/`hide`)；show 必填 `image`(`user:` 图片)；可选 `fade`(默认0.5)、`scale`(正数百分比，默认100)、`x/y`(-100~100，默认0) | 在人物层前显示全屏 CG，保持图片比例；`scale` 为自动适配后的百分比，1.4.3 起无 10～300 范围限制，支持小数。`x` 正向右、`y` 正向上。show 替换上一张，hide 淡出并销毁；换章、换场景、换包自动清理 |
@@ -816,3 +817,13 @@ Host 1.7.2 保留画外音署名直至对白框淡出或下一句更新说话人
 ```
 
 编译调用 `mod_render_priority(target, key, tag, order, enabled)`，打包自动要求 Host 1.5.12。同章特效统一使用 Host 实例管理，保证在排序步骤之前出现的特效也可调整。未使用此节点的旧章仍保留原 Lua 输出。
+
+## HRS 1.3.2 只读指令扩展
+
+v3 工程的 `hrs_module` 保存固定版本及按类别排列的指令目录。配套的 `assets/native/hrs-1.3.2.bin` 随工程和包原样保存。常规剧情沿用原有 Story/Lua 配对校验。安装器仅接受程序内登记的完整模块摘要，逐项核对目录及作品标识，包内自报的摘要不能授权新代码。此扩展不提供通用 DLL 或 Lua 加载入口。
+
+专属组件通过 Windows 管理器安装，包含 LoM.HrsCompatibility、HRS 专属插件及运行时依赖。旧加载器不可与兼容组件同时启用。停用时只移除与登记版本一致的文件，出现本地修改或额外文件时停止。HRS 的插件与静态数据随游戏进程生效。兼容组件复用 [MIT 许可的 ModSupport 接口](https://github.com/Binarizer/Plugin-DD2/tree/075e72253edb83212c132ef551b47e33d25009c6/ModSupport)。
+
+### 4.17 只读剧情模块
+
+v3 的可选 `hhg_module` 对应固定附加包 `hahuran_gongdong_417`，保留 768 章原作脚本索引。原始脚本按名称排序序列化到 `assets/native/hhg-417.bin`，编辑器和 Host 各自校验预置摘要。修改脚本后重算普通包摘要仍不能载入。常规追加剧情继续执行 Story/Lua 一致性检查。仅支持本次核对的原作版本，旧 Host 不会注册此模块。与 HRS 同装后仅在内存中合并校验通过的补丁，磁盘文件不变。

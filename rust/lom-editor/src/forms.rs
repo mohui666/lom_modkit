@@ -381,6 +381,8 @@ impl Catalog {
     pub fn node_label(&self, node: &Value) -> String {
         match node["type"].as_str().unwrap_or("") {
             "native_action" => crate::native_forms::summary(node),
+            "sound" if node["op"] == "fadeout" => if node["kind"] == "env" { "淡出环境音".into() } else { "淡出音效".into() },
+            "develop" => format!("解锁开发 · {}", node["name"].as_str().unwrap_or_default()),
             kind => self.label(kind),
         }
     }
@@ -389,6 +391,9 @@ impl Catalog {
         let mut node = self.schema["_NODE_DEFAULTS"][kind].clone();
         if !node.is_object() {
             node = json!({});
+        }
+        if kind == "develop" && !id.is_empty() && id.len() <= 48 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_') {
+            node["key"] = json!(id);
         }
         node["id"] = id.into();
         node["type"] = kind.into();
@@ -1519,6 +1524,12 @@ impl Catalog {
             if key == "order" {
                 ui.small(crate::i18n::key("editor.form.render_priority_hint"));
             }
+        }
+        if node["type"] == "develop" && key == "key" {
+            ui.label("剧情执行时解锁。继承原型的图标、类别、等级数和效果，原项目保持不变。同一项目请沿用编号。");
+        }
+        if node["type"] == "sound" && key == "op" && node["op"] == "fadeout" {
+            ui.small(if node["kind"]=="sound" {"淡出当前剧情已播放的所有普通音效，不影响音乐、环境音和对白。"} else {"仅淡出当前环境音。"});
         }
         if node["type"] == "character_profile" && key == "op" {
             return crate::character_profile_panel::operation_field(
@@ -2997,6 +3008,8 @@ fn march_route(ui: &mut Ui, node: &mut Value) -> bool {
 }
 
 fn field_visible(kind: &str, node: &Value, key: &str) -> bool {
+    if kind == "sound" && key == "name" && node["op"]=="fadeout" {return false;}
+    if kind == "sound" && key == "seconds" {return node["op"]=="fadeout";}
     if kind == "battle_result" && key == "draw" {
         return node["kind"] != "battle" || node.get("draw").is_some();
     }

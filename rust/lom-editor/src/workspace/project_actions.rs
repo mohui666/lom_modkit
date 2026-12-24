@@ -529,7 +529,20 @@ impl App {
             },
             Pending::Open(path) => {
                 if let Some(source) = self.resolve_project_source(&path) {
+                    if legacy_browser::zip(&source) {
+                        match legacy_browser::Browser::open(&source, ctx) {
+                            Ok(b) => self.source_browser = Some(b),
+                            Err(e) => self.error = Some(format!("打开旧 MOD 失败：{e:#}")),
+                        }
+                        return;
+                    }
                     match Project::open(&source) {
+                        Err(e) if legacy_browser::directory(&source) => {
+                            match legacy_browser::Browser::open(&source, ctx) {
+                                Ok(b) => self.source_browser = Some(b),
+                                Err(_) => self.error = Some(format!("打开失败：{e:#}")),
+                            }
+                        }
                         Ok(p) => self.install(p),
                         Err(e) => {
                             self.error = Some(format!("打开失败\n{}\n{e:#}", source.display()))

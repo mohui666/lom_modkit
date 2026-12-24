@@ -18,9 +18,10 @@ pub enum Theme {
     Dark,
     WarmPaper,
     Bamboo,
+    Christmas,
 }
 impl Theme {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Cloud,
         Self::Rose,
         Self::Sand,
@@ -36,6 +37,7 @@ impl Theme {
         Self::Dark,
         Self::WarmPaper,
         Self::Bamboo,
+        Self::Christmas,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -55,6 +57,7 @@ impl Theme {
             Self::Dark => "dark",
             Self::WarmPaper => "warm-paper",
             Self::Bamboo => "bamboo",
+            Self::Christmas => "christmas",
         }
     }
 
@@ -75,6 +78,7 @@ impl Theme {
             Self::Dark => "深色",
             Self::WarmPaper => "暖纸色",
             Self::Bamboo => "竹青色",
+            Self::Christmas => "圣诞夜",
         }
     }
 
@@ -86,7 +90,10 @@ impl Theme {
     }
 
     pub fn is_studio(self) -> bool {
-        matches!(self, Self::Mist | Self::Sky | Self::Rose | Self::Sand) || self.compact()
+        matches!(
+            self,
+            Self::Mist | Self::Sky | Self::Rose | Self::Sand | Self::Christmas
+        ) || self.compact()
     }
 
     pub fn compact(self) -> bool {
@@ -395,6 +402,24 @@ impl Theme {
                 selection_text: rgb(95, 64, 34),
                 warning: rgb(143, 90, 21),
                 error: rgb(165, 66, 50),
+            },
+            Self::Christmas => Palette {
+                canvas: rgb(225, 234, 228),
+                surface: rgb(255, 251, 241),
+                text: rgb(26, 58, 49),
+                muted: rgb(82, 104, 92),
+                input: rgb(255, 254, 249),
+                faint: rgb(239, 244, 234),
+                button: rgb(229, 239, 230),
+                hover: rgb(209, 229, 215),
+                active: rgb(187, 216, 200),
+                border: rgb(161, 183, 161),
+                hover_border: rgb(53, 117, 90),
+                accent: rgb(165, 35, 60),
+                selection: rgb(249, 225, 177),
+                selection_text: rgb(91, 33, 37),
+                warning: rgb(139, 84, 16),
+                error: rgb(158, 25, 44),
             },
             Self::Bamboo => Palette {
                 canvas: rgb(224, 235, 229),

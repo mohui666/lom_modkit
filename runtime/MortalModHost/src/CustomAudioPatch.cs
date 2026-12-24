@@ -41,12 +41,16 @@ namespace MortalModHost
     [HarmonyPatch(typeof(LuaManager), "PlaySound")]
     internal static class PlaySoundPatch
     {
-        private static bool Prefix(string name)
+        private static bool Prefix(string name, SoundDataCollection ____soundData)
         {
             try
             {
                 if (!ContentRef.IsUserRef(name))
-                    return true;
+                {
+                    if (ModOverlay.CurrentPackage == null || ____soundData == null) return true;
+                    string key = ____soundData.GetKey(name);
+                    return string.IsNullOrEmpty(key) || !CustomAudioPlayer.PlayOfficialSound(key);
+                }
                 CustomAudioPlayer.PlaySound(name);
                 return false;
             }

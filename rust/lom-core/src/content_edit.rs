@@ -57,7 +57,6 @@ pub fn update(
         key.into(),
         stable_json(&content::content_metadata_payload(&normalized))?,
     );
-    project::check_local_asset_count(assets.len())?;
     content::character_extensions(&assets)?;
     project.assets = assets;
     Ok(())

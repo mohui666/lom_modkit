@@ -25,6 +25,7 @@ pub fn combined(ctx: &Context) -> bool {
 
 pub fn header_color(theme: Theme) -> Color32 {
     match theme {
+        Theme::Christmas => rgb(13, 67, 54),
         Theme::Sky => rgb(22, 108, 200),
         Theme::Graphite => rgb(29, 29, 30),
         Theme::Dusk => rgb(255, 253, 255),
@@ -47,6 +48,45 @@ pub fn header_frame(ctx: &Context) -> Frame {
     Frame::NONE
         .fill(header_color(theme))
         .inner_margin(Margin::symmetric(12, padding))
+}
+
+pub fn holiday_lights(ui: &Ui) {
+    if theme(ui.ctx()) != Theme::Christmas {
+        return;
+    }
+    let gap = ui.available_rect_before_wrap().shrink2(vec2(16., 0.));
+    if gap.width() < 90. || gap.height() < 16. {
+        return;
+    }
+    let p = ui.painter_at(gap);
+    let n = (gap.width() / 32.).clamp(3., 17.) as usize;
+    let width = gap.width().min(n as f32 * 38.);
+    let at = |t: f32| {
+        gap.center()
+            + vec2(
+                width * (t - 0.5),
+                -8. + 6. * (t * std::f32::consts::PI).sin(),
+            )
+    };
+    let gold = rgb(255, 216, 131);
+    p.add(Shape::line(
+        (0..=32).map(|i| at(i as f32 / 32.)).collect(),
+        Stroke::new(1_f32, rgb(179, 161, 99)),
+    ));
+    for i in 0..n {
+        let a = at((i as f32 + 0.5) / n as f32);
+        let b = a + vec2(0., if i % 2 == 0 { 5. } else { 8. });
+        p.line_segment([a, b], Stroke::new(1_f32, gold));
+        if i % 3 == 1 {
+            for j in 0..3 {
+                let v = Vec2::angled(j as f32 * std::f32::consts::PI / 3.) * 4.5;
+                p.line_segment([b - v, b + v], Stroke::new(1.3_f32, Color32::WHITE));
+            }
+        } else {
+            p.circle_filled(b, 3.8, if i % 3 == 0 { rgb(249, 85, 90) } else { gold });
+            p.circle_filled(b - vec2(1., 1.), 1., Color32::WHITE);
+        }
+    }
 }
 
 pub fn menu_style(ui: &mut Ui) {
@@ -79,6 +119,7 @@ pub fn menu_style(ui: &mut Ui) {
 
 pub(super) fn action_colors(theme: Theme, accent: Color32, toolbar: bool) -> (Color32, Color32) {
     match theme {
+        Theme::Christmas if toolbar => (rgb(255, 220, 151), header_color(theme)),
         Theme::Sky if toolbar => (Color32::WHITE, rgb(16, 85, 165)),
         Theme::Mist if toolbar => (rgb(239, 209, 162), INK),
         Theme::Sand if toolbar => (rgb(255, 243, 222), header_color(theme)),

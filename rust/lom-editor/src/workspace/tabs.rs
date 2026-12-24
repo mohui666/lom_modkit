@@ -271,7 +271,9 @@ impl Workspace {
 
     fn with_session(ctx: &egui::Context, mut app: App, session_path: Option<PathBuf>) -> Self {
         let explicit_source = app.project.source.clone();
-        let explicit_open = explicit_source.is_some() || app.project_choice.is_some();
+        let explicit_open = explicit_source.is_some()
+            || app.project_choice.is_some()
+            || app.source_browser.is_some();
         app.managed_tab = true;
         let mut workspace = Self {
             tabs: vec![Tab {
@@ -760,7 +762,11 @@ impl eframe::App for Workspace {
             && !self.tabs[self.active].app.allow_close
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.begin_close(Pending::Quit);
+            if let Some(b) = &mut self.tabs[self.active].app.source_browser {
+                b.request_close();
+            } else {
+                self.begin_close(Pending::Quit);
+            }
         }
         self.tabs[self.active].app.shell.apply_layout(ctx);
         if !self.tabs[self.active].app.clean_screening() {

@@ -6,7 +6,7 @@ use anyhow::{ensure, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use lom_core::{
     content, package,
-    project::{self, Asset, Assets},
+    project::{Asset, Assets},
 };
 
 pub(super) fn visit(v: &mut Value, map: &mut impl FnMut(&mut String)) {
@@ -340,7 +340,6 @@ impl Transfer {
                 lom_core::stable_json(&content::content_metadata_payload(&meta))?,
             );
         }
-        project::check_local_asset_count(assets.len())?;
         content::character_extensions(&assets)?;
         Ok((plan.nodes, assets))
     }

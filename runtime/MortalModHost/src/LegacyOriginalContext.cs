@@ -24,7 +24,27 @@ namespace MortalModHost
         private static List<ModPackage> Eligible()
         {
             return Plugin.LoadedMods == null ? new List<ModPackage>()
-                : Plugin.LoadedMods.Where(package => ModPlayModeSession.Allows(package) && HasContent(package)).ToList();
+                : Plugin.LoadedMods.Where(package => ModPlayModeSession.Allows(package) && HasContent(package) && !Supplement(package)).ToList();
+        }
+
+        // HRS runs its stories through its own bridge. A translation-only
+        // supplement needs no Lua interpreter or mutable data-table session.
+        private static bool Supplement(ModPackage p)
+        {
+            var r = p.LegacyResources;
+            var e = p.LegacyExtensions;
+            return p.Id == "hrs_ha_ryeong_seo" && r != null && r.Sprites.Count == 0 &&
+                r.Voices.Count == 0 && r.Strings.Count == 1 && r.Strings.ContainsKey("PlayerInfo/Lover/25") &&
+                (e == null || (e.Tables.Count == 0 && e.Equivalents.Values.All(files => files.Count == 0)));
+        }
+
+        internal static bool TrySupplementalString(string key, out string text)
+        {
+            text = null;
+            if (key != "PlayerInfo/Lover/25" || Plugin.LoadedMods == null) return false;
+            foreach (var p in Plugin.LoadedMods)
+                if (ModPlayModeSession.Allows(p) && Supplement(p)) return p.LegacyResources.Strings.TryGetValue(key, out text);
+            return false;
         }
 
         // Background portraits in Free use the same selection as story playback.

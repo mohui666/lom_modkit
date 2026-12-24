@@ -223,7 +223,7 @@ namespace MortalModHost
         {
             if (ModOverlay.CurrentPackage == null) return true;
             IEnumerator routine;
-            if (!BigPictureRuntime.TryShow(key, color, out routine)) return true;
+            if (!BigPictureRuntime.TryShow(LegacyResourceRuntime.PictureKey(key), color, out routine)) return true;
             __result = routine;
             return false;
         }

@@ -4,7 +4,6 @@ use super::*;
 
 const MAP: &str = "asset-aliases.json";
 const MIN_HOST: &str = "1.8.5";
-const MAP_LIMIT: usize = 1024 * 1024;
 
 fn media_ext(name: &str) -> Option<String> {
     let (dir, file) = name.rsplit_once('/')?;
@@ -24,13 +23,9 @@ pub(super) fn validate(entries: &Entries, manifest: &Value) -> Result<Vec<(Strin
         !validate::host_below(manifest, "min_host_version", MIN_HOST)?,
         "{MAP} 要求 Host {MIN_HOST}"
     );
-    ensure!(raw.len() <= MAP_LIMIT, "{MAP} 超过 1 MiB");
     let pairs: Vec<(String, String)> =
         serde_json::from_slice(raw).context("asset-aliases.json 格式错误")?;
-    ensure!(
-        !pairs.is_empty() && entries.len() + pairs.len() <= 2048,
-        "{MAP} 为空或还原后超过 2048 个条目"
-    );
+    ensure!(!pairs.is_empty(), "{MAP} 为空");
     check_names(
         entries
             .keys()
