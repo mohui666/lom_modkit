@@ -1,15 +1,16 @@
 use super::*;
+use crate::i18n;
 use lom_core::development_tools::export_plugin;
 
 fn extension(ui: &mut Ui, node: &mut Value) -> bool {
     let mut changed = false;
     let mut id = node["extension"].as_str().unwrap_or_default().to_owned();
-    ui.label("扩展编号");
+    ui.label(i18n::key("development.extension_id"));
     if ui
         .add(
             egui::TextEdit::singleline(&mut id)
                 .desired_width(ui.available_width().min(640.))
-                .hint_text("例如 example.rain"),
+                .hint_text(i18n::key("development.ext_example")),
         )
         .changed()
     {
@@ -17,45 +18,50 @@ fn extension(ui: &mut Ui, node: &mut Value) -> bool {
         changed = true;
     }
     let mut args = node["args"].as_str().unwrap_or_default().to_owned();
-    ui.label("传给插件的参数");
+    ui.label(i18n::key("development.args"));
     if ui
         .add(
             egui::TextEdit::multiline(&mut args)
                 .desired_width(ui.available_width().min(640.))
                 .desired_rows(3)
-                .hint_text("示例填 double 可让开发点数翻倍"),
+                .hint_text(i18n::key("development.args_hint")),
         )
         .changed()
     {
         node["args"] = json!(args);
         changed = true;
     }
-    ui.small("插件可定义开发条件、修改投入点数、处理解锁、升级和读档。导出的工程含编译说明，DLL 需单独安装。");
+    ui.small(i18n::key("development.extension_hint"));
     let valid = lom_core::development::extension_id(&id);
     if !valid && !id.is_empty() {
         ui.colored_label(
             ui.visuals().error_fg_color,
-            "请用字母、数字或下划线，分段用点隔开",
+            i18n::key("development.id_hint"),
         );
     }
     let key = ui.make_persistent_id(("plugin-export", &id));
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(valid, egui::Button::new("导出 C# 工程…"))
+            .add_enabled(valid, egui::Button::new(i18n::key("development.export")))
             .clicked()
         {
             if let Some(folder) = rfd::FileDialog::new()
-                .set_title("选择工程保存位置")
+                .set_title(i18n::key("development.location"))
                 .pick_folder()
             {
                 let message = match export_plugin(&folder, &id) {
-                    Ok(path) => format!("已导出到 {}", path.display()),
+                    Ok(path) => i18n::message(
+                        "editor.exported_path",
+                        &[("path", path.display().to_string())],
+                    ),
                     Err(err) => err.to_string(),
                 };
                 ui.ctx().data_mut(|d| d.insert_temp(key, message));
             }
         }
-        if (!id.is_empty() || !args.is_empty()) && ui.small_button("解除绑定").clicked() {
+        if (!id.is_empty() || !args.is_empty())
+            && ui.small_button(i18n::key("development.unbind")).clicked()
+        {
             node.as_object_mut().unwrap().remove("extension");
             node.as_object_mut().unwrap().remove("args");
             changed = true;
@@ -77,14 +83,20 @@ fn levels(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
             ui.push_id(("level", i), |ui| {
                 ui.group(|ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.strong(format!("第 {} 级", i + 1));
-                        if i > 0 && ui.small_button("上移").clicked() {
+                        ui.strong(i18n::message(
+                            "development.level",
+                            &[("level", (i + 1).to_string())],
+                        ));
+                        if i > 0 && ui.small_button(i18n::tr("上移")).clicked() {
                             swap = Some((i, i - 1));
                         }
-                        if i + 1 < count && ui.small_button("下移").clicked() {
+                        if i + 1 < count && ui.small_button(i18n::tr("下移")).clicked() {
                             swap = Some((i, i + 1));
                         }
-                        if ui.small_button("删除等级").clicked() {
+                        if ui
+                            .small_button(i18n::key("development.remove_level"))
+                            .clicked()
+                        {
                             remove = Some(i);
                         }
                     });
@@ -97,7 +109,10 @@ fn levels(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
                                     c.field(ui, stat, "key", "升级属性", "stat", false, &[], &[]);
                                 changed |=
                                     c.field(ui, stat, "delta", "增减值", "int", false, &[], &[]);
-                                if ui.small_button("移除此属性").clicked() {
+                                if ui
+                                    .small_button(i18n::key("development.remove_stat"))
+                                    .clicked()
+                                {
                                     del = Some(j);
                                 }
                             });
@@ -107,7 +122,7 @@ fn levels(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
                             changed = true;
                         }
                     }
-                    if ui.small_button("＋ 属性增减").clicked() {
+                    if ui.small_button(i18n::key("development.add_stat")).clicked() {
                         if row["stats"].is_null() {
                             row["stats"] = json!([]);
                         }
@@ -127,7 +142,7 @@ fn levels(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
             changed = true;
         }
     }
-    if ui.button("＋ 添加等级").clicked() {
+    if ui.button(i18n::key("development.add_level")).clicked() {
         let points = node["points"].as_i64().unwrap_or(10);
         if node["levels"].is_null() {
             node["levels"] = json!([]);
@@ -161,17 +176,19 @@ pub(super) fn show(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
             format!(
                 "{}{} · {id}",
                 if row["enabled"] == false {
-                    "游戏隐藏 · "
+                    format!("{} · ", i18n::key("development.hidden"))
                 } else {
-                    ""
+                    String::new()
                 },
-                row["name"].as_str().unwrap_or("未找到项目")
+                row["name"]
+                    .as_str()
+                    .unwrap_or(&i18n::key("development.missing"))
             )
         };
         let select = if linked {
             label(&key, &c.development_library[&key])
         } else {
-            "改用用户内容中的项目…".to_owned()
+            i18n::key("development.choose")
         };
         egui::ComboBox::from_id_salt("development-reference")
             .selected_text(select)
@@ -193,15 +210,15 @@ pub(super) fn show(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
             if !row.is_object() {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    "项目不存在，请重新选择或在用户内容中新建同编号项目。",
+                    i18n::key("development.choose_again"),
                 );
             } else if row["enabled"] == false {
-                ui.weak("仍会照常解锁，游戏的锻造或炼丹列表中不会显示该项目。");
+                ui.weak(i18n::key("development.hidden_ref"));
             } else {
                 ui.label(row["description"].as_str().unwrap_or_default());
-                ui.weak("此步骤引用用户内容。修改项目后，所有引用它的步骤会一起生效。");
+                ui.weak(i18n::key("development.linked"));
             }
-            if ui.button("改为独立副本").clicked() {
+            if ui.button(i18n::key("development.detach")).clicked() {
                 let id = node["id"].as_str().unwrap_or("project").to_owned();
                 let mut copy = c.new_node("develop", id);
                 if let Some(fields) = row.as_object() {
@@ -226,7 +243,7 @@ pub(super) fn show(c: &Catalog, ui: &mut Ui, node: &mut Value) -> bool {
             }
             return changed;
         }
-        ui.weak("选择项目会替换当前步骤的独立配置。需要保留配置时，先在管理页收录它。");
+        ui.weak(i18n::key("development.choice_hint"));
     }
     let tab = ui.make_persistent_id("development-section");
     let mut page = ui.data(|d| d.get_temp::<usize>(tab)).unwrap_or(0);
@@ -252,15 +269,15 @@ pub(crate) fn visibility(ui: &mut Ui, node: &mut Value) -> bool {
     let mut changed = false;
     let mut enabled = node["enabled"] != false;
     if ui
-        .checkbox(&mut enabled, "在游戏开发列表中显示")
-        .on_hover_text("仅控制游戏中的锻造和炼丹候选列表。剧情解锁、进度和 C# 扩展均保留。")
+        .checkbox(&mut enabled, i18n::key("development.visible"))
+        .on_hover_text(i18n::key("development.visible_hint"))
         .changed()
     {
         node["enabled"] = json!(enabled);
         changed = true;
     }
     if !enabled {
-        ui.weak("仅在锻造和炼丹列表隐藏。解锁、进度和 C# 扩展照常生效。");
+        ui.weak(i18n::key("development.hidden_hint"));
     }
     changed
 }
@@ -277,9 +294,14 @@ pub(crate) fn settings(
         changed |= visibility(ui, node);
     }
     ui.horizontal_wrapped(|ui| {
-        for (i, label) in ["基础属性", "等级与奖励", "前置与返还", "C# 扩展"]
-            .into_iter()
-            .enumerate()
+        for (i, label) in [
+            i18n::key("development.base"),
+            i18n::key("development.reward"),
+            i18n::key("development.prerequisite"),
+            i18n::key("development.extension"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             ui.selectable_value(page, i, label);
         }
@@ -305,9 +327,9 @@ pub(crate) fn settings(
                     .as_str()
                     .is_some_and(|t| t.starts_with("new_"));
                 ui.small(if fresh {
-                    "全新项目独立升级。未指定图标时使用同类基础图标。"
+                    i18n::key("development.custom_hint")
                 } else {
-                    "沿用原型。添加自定义等级后，原型的升级效果将被替换。"
+                    i18n::key("development.template_hint")
                 });
                 changed |= field(ui, node, "name", "项目名称", "str", false);
                 if inline {
@@ -318,19 +340,24 @@ pub(crate) fn settings(
                 changed |= field(ui, node, "money", "每点花费", "int", false);
                 changed |= field(ui, node, "sect", "门派规模", "int", false);
                 ui.separator();
-                ui.strong("解锁提示");
+                ui.strong(i18n::key("development.notification"));
                 let mut notify = node["notify"] == true;
-                if ui.checkbox(&mut notify, "首次解锁时显示提示").changed() {
+                if ui
+                    .checkbox(&mut notify, i18n::key("development.notify"))
+                    .changed()
+                {
                     node["notify"] = json!(notify);
                     changed = true;
                 }
                 if notify {
                     let mut text = node["unlock_text"].as_str().unwrap_or_default().to_owned();
                     if ui
-                        .add(egui::TextEdit::singleline(&mut text).hint_text(format!(
-                            "解锁开发项目：{}",
-                            node["name"].as_str().unwrap_or("")
-                        )))
+                        .add(
+                            egui::TextEdit::singleline(&mut text).hint_text(i18n::message(
+                                "development.notify_hint",
+                                &[("name", node["name"].as_str().unwrap_or("").to_string())],
+                            )),
+                        )
                         .changed()
                     {
                         node["unlock_text"] = json!(text);
@@ -342,12 +369,12 @@ pub(crate) fn settings(
                 let fresh = node["template"]
                     .as_str()
                     .is_some_and(|v| v.starts_with("new_"));
-                ui.strong("等级与升级效果");
+                ui.strong(i18n::key("development.levels"));
                 changed |= field(ui, node, "points", "默认每级点数", "int", false);
                 if fresh && node["levels"].as_array().is_none_or(Vec::is_empty) {
-                    ui.small("未添加等级时默认只有一级。");
+                    ui.small(i18n::key("development.single"));
                 }
-                ui.small("每次升到该级都会直接增减玩家属性，切换项目不会撤销。");
+                ui.small(i18n::key("development.effects"));
                 changed |= field(
                     ui,
                     node,
@@ -359,14 +386,14 @@ pub(crate) fn settings(
                 changed |= levels(c, ui, node);
             }
             2 => {
-                ui.strong("开发条件");
-                ui.small("填写同类原版编号或本作品的项目编号，留空可从同类任意项目开发。");
+                ui.strong(i18n::key("development.conditions"));
+                ui.small(i18n::key("development.condition_hint"));
                 changed |= field(ui, node, "from_project", "前置项目编号", "str", true);
                 changed |= field(ui, node, "required_level", "当前项目最低等级", "int", true);
                 changed |= field(ui, node, "refund_percent", "切换返还（%）", "int", true);
             }
             _ => {
-                ui.strong("C# 扩展");
+                ui.strong(i18n::key("development.extension"));
                 changed |= extension(ui, node);
             }
         }

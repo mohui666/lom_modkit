@@ -1423,7 +1423,7 @@ impl ToolsPanel {
             }
         });
         if !ready {
-            if ui.button("前往游戏配置，完成后即可安装作品").clicked(){self.manager.page=2;}
+            if ui.button(crate::i18n::tr("前往游戏配置，完成后即可安装作品")).clicked(){self.manager.page=2;}
         }
         if has_game && self.mod_scan.is_some() {
             ui.horizontal(|ui| {
@@ -1433,7 +1433,7 @@ impl ToolsPanel {
         } else if let Some(error) = &self.mods_error {
             crate::error_ui::show_with_actions(ui, error);
         } else if has_game && self.mods.rows.is_empty() {
-            ui.label("还没有安装标准 .lommod 包。");
+            ui.label(crate::i18n::tr("还没有安装标准 .lommod 包。"));
         }
         if self.mods_error.is_none() && self.mods.rows.iter().any(|m| m["enabled"] == true) {
             conflict_panel(ui, &self.mods.conflicts);
@@ -1456,7 +1456,7 @@ impl ToolsPanel {
                     if let Some(version)=item["manifest"]["version"].as_str(){ui.weak(format!("v{version}"));}
                     if let Some(author)=item["manifest"]["author"].as_str().filter(|a|!a.is_empty()){ui.weak(author);}
                     ui.label(tr(if enabled { "已启用" } else { "已停用" }));
-                    if item["error"].is_null() && ui.button("打开编辑").clicked(){self.manager.open=Some(path.into());}
+                    if item["error"].is_null() && ui.button(crate::i18n::tr("打开编辑")).clicked(){self.manager.open=Some(path.into());}
                     if ui
                         .add_enabled(
                             idle && (enabled || item["error"].is_null()),

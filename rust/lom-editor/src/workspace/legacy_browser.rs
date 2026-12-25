@@ -189,7 +189,7 @@ impl Browser {
         ui.separator();
         if self.current.to_ascii_lowercase().ends_with(".lua") {
             if let Some(table) = self.src.script_table(&self.current) {
-                if ui.button("按本章引用顺序查看译文").clicked() {
+                if ui.button(crate::i18n::tr("按本章引用顺序查看译文")).clicked() {
                     if let Doc::Text(text) = &self.doc {
                         let keys = legacy_sources::dialogue_keys(text);
                         let chapter = self.current.clone();
@@ -240,7 +240,7 @@ impl Browser {
                             ui.visuals().warn_fg_color,
                             "译表引号或换行异常，按键名推测分行。请核对后再应用。",
                         );
-                        if ui.button("应用修复").clicked() {
+                        if ui.button(crate::i18n::tr("应用修复")).clicked() {
                             self.changed = true;
                             *recovered = false;
                         }
@@ -248,7 +248,7 @@ impl Browser {
                 }
                 ui.horizontal(|ui| {
                     if ui
-                        .add(egui::TextEdit::singleline(query).hint_text("搜索键名或正文"))
+                        .add(egui::TextEdit::singleline(query).hint_text(crate::i18n::tr("搜索键名或正文")))
                         .changed()
                     {
                         *hits = rows
@@ -261,7 +261,7 @@ impl Browser {
                             *index = *i;
                         }
                     }
-                    ui.label(format!("{} / {} 行", hits.len(), rows.len()));
+                    ui.label(crate::i18n::message("legacy.hits", &[("hits", hits.len().to_string()), ("total", rows.len().to_string())]));
                 });
                 let height = ui.available_height() * 0.57;
                 egui::ScrollArea::vertical()
@@ -298,7 +298,7 @@ impl Browser {
                     });
                 ui.separator();
                 if !hits.is_empty() {
-                    ui.label(format!("第 {} 行", *index + 1));
+                    ui.label(crate::i18n::message("legacy.line", &[("line", (*index + 1).to_string())]));
                     ui.add_enabled_ui(!*recovered, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt(("fields", &self.current, *index))
@@ -340,10 +340,7 @@ impl Browser {
                 );
             }
             Doc::Other => {
-                ui.label(format!(
-                    "{} 字节 · 另存时原样保留",
-                    self.src.files[&self.current]
-                ));
+                ui.label(crate::i18n::message("legacy.bytes", &[("count", self.src.files[&self.current].to_string())]));
             }
         }
         self.dirty |= self.changed;
@@ -365,7 +362,7 @@ impl App {
             ui.set_height((ctx.content_rect().height() - 84.).min(850.));
             ui.horizontal_wrapped(|ui| {
                 ui.heading(if locked {"HRS 旧包 · 只读"}else{"旧 MOD 源文件"});
-                ui.label(format!("{} 个文件", b.src.files.len()));
+                ui.label(crate::i18n::message("legacy.files", &[("count", b.src.files.len().to_string())]));
                 if ui
                     .button(if b.dirty {
                         "另存 ZIP *"
@@ -415,8 +412,8 @@ impl App {
                         .any(|s| s.eq_ignore_ascii_case("story"))
                 {
                     if ui
-                        .add_enabled(!b.dirty, egui::Button::new("仅提取本章为节点"))
-                        .on_hover_text("只转换本章和直接引用的译文，不含资源与其他脚本。")
+                        .add_enabled(!b.dirty, egui::Button::new(crate::i18n::tr("仅提取本章为节点")))
+                        .on_hover_text(crate::i18n::tr("只转换本章和直接引用的译文，不含资源与其他脚本。"))
                         .on_disabled_hover_text("请先另存 ZIP 保留修改")
                         .clicked()
                     {
@@ -430,7 +427,7 @@ impl App {
                         }
                     }
                 }
-                if ui.button("关闭").clicked() {
+                if ui.button(crate::i18n::tr("关闭")).clicked() {
                     if b.dirty {
                         b.confirm = true;
                     } else {
@@ -438,10 +435,10 @@ impl App {
                     }
                 }
                 if b.confirm {
-                    if ui.button("放弃修改并关闭").clicked() {
+                    if ui.button(crate::i18n::tr("放弃修改并关闭")).clicked() {
                         close = true;
                     }
-                    if ui.button("继续编辑").clicked() {
+                    if ui.button(crate::i18n::tr("继续编辑")).clicked() {
                         b.confirm = false;
                     }
                 }
@@ -469,7 +466,7 @@ impl App {
                     |ui| {
                         ui.add(
                             egui::TextEdit::singleline(&mut b.filter)
-                                .hint_text("按目录、文件名或后缀筛选")
+                                .hint_text(crate::i18n::tr("按目录、文件名或后缀筛选"))
                                 .desired_width(w),
                         );
                         ui.horizontal_wrapped(|ui| {
@@ -523,7 +520,7 @@ impl App {
                     egui::Layout::top_down(egui::Align::Min),
                     |ui| {
                         if locked {
-                            ui.heading("HRS 原创指令");
+                            ui.heading(crate::i18n::tr("HRS 原创指令"));
                             ui.label(&b.current);
                             ui.weak("专属逻辑由运行时执行，无法编辑。请导入 HRS 的 .lommod 版进行安装。");
                         } else { b.document(ui); }
@@ -576,13 +573,13 @@ pub(super) fn instruction_window(ctx: &egui::Context, manifest: &serde_json::Val
         .default_width(530.)
         .default_height(420.)
         .show(ctx, |ui| {
-            ui.label("原作指令随包安装，无法修改、删除或重排。可另行编辑追加剧情。");
+            ui.label(crate::i18n::tr("原作指令随包安装，无法修改、删除或重排。可另行编辑追加剧情。"));
             ui.separator();
             let mut query =
                 ctx.data(|d| d.get_temp::<String>(flag.with("query")).unwrap_or_default());
             ui.add(
                 egui::TextEdit::singleline(&mut query)
-                    .hint_text("搜索指令或章节编号")
+                    .hint_text(crate::i18n::tr("搜索指令或章节编号"))
                     .desired_width(f32::INFINITY),
             );
             let needle = query.trim().to_lowercase();

@@ -334,7 +334,7 @@ impl App {
                                         ui.label(format!("{}   {value} → {outcome}", crate::i18n::key("editor.custom_flag.preview")));
                                     }
                                 }
-                                if node["type"] == "develop" && ui.button("管理开发项目…").clicked() {
+                                if node["type"] == "develop" && ui.button(crate::i18n::key("development.manage")).clicked() {
                                     self.development_panel.open = true;
                                     self.development_panel.key = node["key"].as_str().unwrap_or_default().to_owned();
                                     self.development_panel.search.clear();

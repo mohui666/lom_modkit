@@ -1,6 +1,7 @@
 //! Project-wide development definitions. Editing participates in manifest undo and recovery.
 use super::*;
 use crate::forms::development;
+use crate::i18n;
 use lom_core::development::{definition, valid_key};
 
 #[derive(Default)]
@@ -136,8 +137,11 @@ impl App {
             let count = self.project.manifest["development_library"]
                 .as_object()
                 .map_or(0, |rows| rows.len());
-            ui.heading(format!("开发项目  ·  {count}"));
-            ui.weak("本作品的用户内容，可跨章节复用。");
+            ui.heading(i18n::message(
+                "development.count",
+                &[("count", count.to_string())],
+            ));
+            ui.weak(i18n::key("development.intro"));
             ui.separator();
             let mut inline = BTreeMap::new();
             for (_, node) in steps(&self.project).filter(|(_, n)| n["library"] != true) {
@@ -152,7 +156,7 @@ impl App {
             if !rows.is_null() && !rows.is_object() {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    "请检查 manifest.json 的 development_library 格式。",
+                    i18n::key("development.invalid_library"),
                 );
                 return;
             }
@@ -175,21 +179,24 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut panel.new_key)
                         .desired_width(ui.available_width())
-                        .hint_text(format!("编号（默认 {default_key}）")),
+                        .hint_text(i18n::message(
+                            "development.default_id",
+                            &[("id", default_key.to_string())],
+                        )),
                 );
                 let key = if panel.new_key.trim().is_empty() {
                     default_key
                 } else {
                     panel.new_key.trim().to_owned()
                 };
-                if ui.button("＋ 新建项目").clicked() {
+                if ui.button(i18n::key("development.new")).clicked() {
                     let template = self.catalog.new_node("develop", key.clone());
                     action = Some((key.clone(), definition(&template), false));
                 }
                 if ui
                     .add_enabled(
                         rows.get(&panel.key).is_some(),
-                        egui::Button::new("复制为新项目"),
+                        egui::Button::new(i18n::key("development.duplicate")),
                     )
                     .clicked()
                 {
@@ -198,9 +205,12 @@ impl App {
             });
             if !inline.is_empty() {
                 ui.menu_button(
-                    format!("收录已有步骤的配置 · {}", inline.len()),
+                    i18n::message(
+                        "development.collect",
+                        &[("count", inline.len().to_string())],
+                    ),
                     |ui| {
-                        ui.weak("同编号、同配置的步骤会一起改为引用，可撤销。");
+                        ui.weak(i18n::key("development.collect_hint"));
                         for (key, row) in inline {
                             if ui
                                 .button(format!("{} · {key}", row["name"].as_str().unwrap_or("")))
@@ -218,13 +228,13 @@ impl App {
                 return;
             }
             let Some(rows) = rows.as_object().filter(|v| !v.is_empty()) else {
-                ui.weak("新建项目或收录旧步骤后，可以在这里设定等级、图标与 C# 扩展。");
+                ui.weak(i18n::key("development.start"));
                 return;
             };
             ui.separator();
             ui.add(
                 egui::TextEdit::singleline(&mut panel.search)
-                    .hint_text("搜索名称、编号或 C# 扩展")
+                    .hint_text(i18n::key("development.search"))
                     .desired_width(f32::INFINITY),
             );
             let needle = panel.search.trim().to_lowercase();
@@ -233,9 +243,10 @@ impl App {
                 .max_height(if wide { 312. } else { 130. })
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+                    let unnamed = i18n::key("development.unnamed");
                     let mut found = false;
                     for (key, row) in rows {
-                        let name = row["name"].as_str().unwrap_or("未命名");
+                        let name = row["name"].as_str().unwrap_or(&unnamed);
                         let ext = row["extension"].as_str().unwrap_or("");
                         if !needle.is_empty()
                             && !format!("{name} {key} {ext}")
@@ -246,9 +257,9 @@ impl App {
                         }
                         found = true;
                         let state = if row["enabled"] == false {
-                            "游戏隐藏"
+                            i18n::key("development.hidden")
                         } else {
-                            "游戏显示"
+                            i18n::key("development.shown")
                         };
                         let selected = panel.key == *key;
                         let accent = if ui.visuals().dark_mode {
@@ -314,7 +325,7 @@ impl App {
                         }
                     }
                     if !found {
-                        ui.weak("没有匹配的项目。");
+                        ui.weak(i18n::key("development.no_match"));
                     }
                 });
         });
@@ -328,8 +339,8 @@ impl App {
         {
             development::outline(ui).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                ui.heading("项目设置");
-                ui.label("新建开发项目或收录已有配置后，在这里编辑属性、等级和扩展。");
+                ui.heading(i18n::key("development.settings"));
+                ui.label(i18n::key("development.empty"));
             });
             return;
         }
@@ -342,24 +353,34 @@ impl App {
             if !row.is_object() {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
-                    "项目配置无效，请检查 manifest.json。",
+                    i18n::key("development.invalid"),
                 );
                 return;
             }
             ui.horizontal_wrapped(|ui| {
-                ui.heading(row["name"].as_str().unwrap_or("未命名"));
+                ui.heading(
+                    row["name"]
+                        .as_str()
+                        .unwrap_or(&i18n::key("development.unnamed")),
+                );
                 ui.weak(&key);
                 development::visibility(ui, row);
             });
             ui.horizontal_wrapped(|ui| {
-                ui.weak(format!("{} 处解锁　·　{} 个依赖", refs.len(), deps.len()));
+                ui.weak(i18n::message(
+                    "development.uses",
+                    &[
+                        ("refs", refs.len().to_string()),
+                        ("deps", deps.len().to_string()),
+                    ],
+                ));
                 if !can_remove {
-                    ui.collapsing("查看引用", |ui| {
+                    ui.collapsing(i18n::key("development.refs"), |ui| {
                         for s in &refs {
-                            ui.label(format!("解锁　{s}"));
+                            ui.label(i18n::message("development.ref", &[("step", s.to_string())]));
                         }
                         for s in &deps {
-                            ui.label(format!("前置　{s}"));
+                            ui.label(i18n::message("development.dep", &[("step", s.to_string())]));
                         }
                     });
                 }
@@ -368,14 +389,15 @@ impl App {
             let mut delete = false;
             ui.horizontal_wrapped(|ui| {
                 insert = ui
-                    .button("插入解锁步骤")
-                    .on_hover_text("插入到当前选中步骤之后")
+                    .button(i18n::key("development.insert"))
+                    .on_hover_text(i18n::key("development.insert_hint"))
                     .clicked();
                 delete = ui
-                    .add_enabled(can_remove, egui::Button::new("删除项目"))
-                    .on_disabled_hover_text(
-                        "请先处理引用和前置依赖。只想从游戏列表移除时，可取消显示。",
+                    .add_enabled(
+                        can_remove,
+                        egui::Button::new(i18n::key("development.delete")),
                     )
+                    .on_disabled_hover_text(i18n::key("development.in_use"))
                     .clicked();
             });
             if insert {

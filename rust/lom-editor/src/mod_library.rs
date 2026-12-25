@@ -228,7 +228,7 @@ impl Manager {
             .map_or_else(|| "本地库".to_string(), |v| format!("本地库  {}", v.len()));
         let enabled = mods.iter().filter(|r| r["enabled"] == true).count();
         ui.horizontal_wrapped(|ui| {
-            ui.heading("MOD 管理器");
+            ui.heading(crate::i18n::tr("MOD 管理器"));
             if game
                 && ui
                     .selectable_label(
@@ -245,15 +245,15 @@ impl Manager {
                 self.filter = 0;
                 self.scan();
             }
-            if game && ui.selectable_label(self.page == 2, "游戏配置").clicked() {
+            if game && ui.selectable_label(self.page == 2, crate::i18n::tr("游戏配置")).clicked() {
                 self.page = 2;
             }
             ui.separator();
             ui.add_enabled_ui(self.import.is_none(), |ui| {
                 if ui
-                    .button("导入 MOD…")
+                    .button(crate::i18n::tr("导入 MOD…"))
                     .on_hover_text(
-                        "可多选 .lommod 和旧 MOD ZIP、7z。选择 HRS 安装器时仅查找同目录作品包",
+                        crate::i18n::tr("可多选 .lommod 和旧 MOD ZIP、7z。选择 HRS 安装器时仅查找同目录作品包"),
                     )
                     .clicked()
                 {
@@ -264,7 +264,7 @@ impl Manager {
                         self.start(files);
                     }
                 }
-                if ui.button("导入旧目录…").clicked() {
+                if ui.button(crate::i18n::tr("导入旧目录…")).clicked() {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         self.start(vec![dir]);
                     }
@@ -272,7 +272,7 @@ impl Manager {
             });
             if self.import.is_some() {
                 ui.spinner();
-                ui.label("正在校验并复制…");
+                ui.label(crate::i18n::tr("正在校验并复制…"));
             }
         });
         if self.page != 2 {
@@ -286,7 +286,7 @@ impl Manager {
                             "搜索名称、作者、编号或文件名"
                         }),
                 );
-                if !self.query.is_empty() && ui.small_button("清空").clicked() {
+                if !self.query.is_empty() && ui.small_button(crate::i18n::tr("清空")).clicked() {
                     self.query.clear();
                 }
                 let labels: &[&str] = if self.page == 1 {
@@ -328,8 +328,8 @@ impl Manager {
         let mut deploy = None;
         let mut refresh = false;
         ui.horizontal_wrapped(|ui| {
-            ui.strong("本地库");
-            if ui.button("刷新").clicked() {
+            ui.strong(crate::i18n::tr("本地库"));
+            if ui.button(crate::i18n::tr("刷新")).clicked() {
                 self.scan();
             }
             ui.weak("只管理副本。标准包可以安装，旧格式可编辑、另存或转换。");
@@ -391,10 +391,10 @@ impl Manager {
                                 install = Some(path.clone());
                             }
                         } else {
-                            if *compatible && ui.add_enabled(!game.as_os_str().is_empty()&&self.import.is_none(),egui::Button::new("安装到 Mods…")).on_hover_text("仅适用于 Binarizer ModSupport 的剧情目录。其他框架请按作者说明安装。").clicked(){self.legacy_install=Some(path.clone());}
+                            if *compatible && ui.add_enabled(!game.as_os_str().is_empty()&&self.import.is_none(),egui::Button::new(crate::i18n::tr("安装到 Mods…"))).on_hover_text(crate::i18n::tr("仅适用于 Binarizer ModSupport 的剧情目录。其他框架请按作者说明安装。")).clicked(){self.legacy_install=Some(path.clone());}
                             ui.weak(if kind.starts_with("HRS") {"请安装 .lommod 版"}else if *compatible {"运行需原框架"}else if kind.starts_with("TimeBack") || kind.starts_with("4.17") {"转换后导出 .lommod"}else{"仅编辑，按作者说明安装"});
                         }
-                        if ui.button("导出副本…").clicked() {
+                        if ui.button(crate::i18n::tr("导出副本…")).clicked() {
                             if let Some(out) = rfd::FileDialog::new()
                                 .set_file_name(path.file_name().unwrap().to_string_lossy())
                                 .add_filter("MOD", &[if package { "lommod" } else { "zip" }])
@@ -406,21 +406,21 @@ impl Manager {
                                 }];
                             }
                         }
-                        if ui.button("移出库").clicked() {
+                        if ui.button(crate::i18n::tr("移出库")).clicked() {
                             self.remove = Some(path.clone());
                         }
                     });
                     if self.legacy_install.as_ref()==Some(path){
-                        ui.label("仅将单个作品的剧情资源复制到游戏 Mods 目录，跳过外层插件和配置，不覆盖已有目录。需要原作指定的 ModSupport 和依赖。请仅安装信任的脚本。");
+                        ui.label(crate::i18n::tr("仅将单个作品的剧情资源复制到游戏 Mods 目录，跳过外层插件和配置，不覆盖已有目录。需要原作指定的 ModSupport 和依赖。请仅安装信任的脚本。"));
                         ui.horizontal(|ui|{
-                            if ui.button("确认安装").clicked(){deploy=Some(path.clone());self.legacy_install=None;}
-                            if ui.button("取消安装").clicked(){self.legacy_install=None;}
+                            if ui.button(crate::i18n::tr("确认安装")).clicked(){deploy=Some(path.clone());self.legacy_install=None;}
+                            if ui.button(crate::i18n::tr("取消安装")).clicked(){self.legacy_install=None;}
                         });
                     }
                     if self.remove.as_ref() == Some(path) {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("仅删除这份库内副本，不影响原件和已安装版本。");
-                            if ui.button("确认移出").clicked() {
+                            ui.label(crate::i18n::tr("仅删除这份库内副本，不影响原件和已安装版本。"));
+                            if ui.button(crate::i18n::tr("确认移出")).clicked() {
                                 self.messages = vec![match fs::remove_file(path) {
                                     Ok(()) => format!("已移出 {name}"),
                                     Err(e) => e.to_string(),
@@ -428,7 +428,7 @@ impl Manager {
                                 self.remove = None;
                                 refresh = true;
                             }
-                            if ui.button("取消").clicked() {
+                            if ui.button(crate::i18n::tr("取消")).clicked() {
                                 self.remove = None;
                             }
                         });

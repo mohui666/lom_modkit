@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n;
 use egui::{vec2, Button, ComboBox, DragValue, RichText, Ui};
 use paint::{color, default_color};
 use rfd::FileDialog;
@@ -41,7 +42,7 @@ impl Studio {
         let height = (screen.height() - 306.).clamp(135., 498.);
         let mut show = true;
         let mut close = false;
-        egui::Window::new("外观设计")
+        egui::Window::new(i18n::key("appearance.title"))
             .id(egui::Id::new("appearance-studio"))
             .order(egui::Order::Foreground)
             .default_pos(screen.right_top() + vec2(-width - 50., 54.))
@@ -54,24 +55,24 @@ impl Studio {
                 ui.spacing_mut().button_padding = vec2(9., 5.);
                 ui.spacing_mut().interact_size.y = 28.;
                 ui.horizontal(|ui| {
-                    ui.label("名称");
+                    ui.label(i18n::tr("名称"));
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut self.skin.name)
                                 .desired_width(width - 158.)
-                                .hint_text("输入主题名称"),
+                                .hint_text(i18n::key("appearance.name")),
                         )
                         .changed()
                     {
                         self.dirty = true;
                     }
-                    ui.checkbox(&mut self.preview, "实时预览");
+                    ui.checkbox(&mut self.preview, i18n::key("appearance.preview"));
                 });
                 ui.columns(3, |cols| {
                     for (ui, (page, label)) in cols.iter_mut().zip([
-                        (Page::Colors, "界面配色"),
-                        (Page::Stickers, "贴图布置"),
-                        (Page::Library, "主题库"),
+                        (Page::Colors, i18n::key("appearance.colors")),
+                        (Page::Stickers, i18n::key("appearance.stickers")),
+                        (Page::Library, i18n::key("appearance.library")),
                     ]) {
                         if ui
                             .add_sized(
@@ -102,14 +103,14 @@ impl Studio {
                 ui.separator();
                 if self.confirm_discard {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label("还有未保存的修改");
-                        if ui.button("放弃并关闭").clicked() {
+                        ui.label(i18n::key("appearance.dirty"));
+                        if ui.button(i18n::key("appearance.discard")).clicked() {
                             match self.restore(ctx) {
                                 Ok(()) => close = true,
                                 Err(e) => self.status = format!("{e:#}"),
                             }
                         }
-                        if ui.button("继续编辑").clicked() {
+                        if ui.button(i18n::tr("继续编辑")).clicked() {
                             self.confirm_discard = false
                         }
                     });
@@ -118,34 +119,36 @@ impl Studio {
                         .on_hover_text(&self.status);
                 } else {
                     ui.small(if self.dirty {
-                        "有未保存的修改   ·   保存后下次启动自动使用"
+                        i18n::key("appearance.autosave_hint")
                     } else {
-                        "Ctrl + Alt + Shift + T   恢复内置配色"
+                        i18n::key("appearance.restore_key")
                     });
                 }
                 ui.horizontal_wrapped(|ui| {
                     if ui
-                        .add_enabled(self.dirty, Button::new("撤销修改"))
-                        .on_hover_text("恢复上次保存的整套外观")
+                        .add_enabled(self.dirty, Button::new(i18n::key("appearance.revert")))
+                        .on_hover_text(i18n::key("appearance.revert_hint"))
                         .clicked()
                     {
                         match self.restore(ctx) {
-                            Ok(()) => self.status = "已撤销未保存的修改".into(),
+                            Ok(()) => self.status = i18n::key("appearance.reverted"),
                             Err(e) => self.status = format!("{e:#}"),
                         }
                     }
-                    let copy = ui.button("另存为").clicked();
+                    let copy = ui.button(i18n::key("appearance.save_as")).clicked();
                     let accent = ui.visuals().hyperlink_color;
                     let save = ui
                         .add_sized(
                             [134., 33.],
-                            Button::new(RichText::new("保存并应用").strong().color(
-                                if accent.intensity() > 0.63 {
-                                    Color32::BLACK
-                                } else {
-                                    Color32::WHITE
-                                },
-                            ))
+                            Button::new(
+                                RichText::new(i18n::key("appearance.save")).strong().color(
+                                    if accent.intensity() > 0.63 {
+                                        Color32::BLACK
+                                    } else {
+                                        Color32::WHITE
+                                    },
+                                ),
+                            )
                             .fill(accent),
                         )
                         .clicked();
@@ -156,11 +159,19 @@ impl Studio {
                                 .iter()
                                 .any(|(_, name)| name == self.skin.name.trim())
                         {
-                            self.skin.name.push_str(" 副本");
+                            self.skin
+                                .name
+                                .push_str(&i18n::key("appearance.copy_suffix"));
                         }
                         self.status = match self.save(copy) {
-                            Ok(()) => format!("已应用「{}」，可在主题库中切换。", self.skin.name),
-                            Err(e) => format!("保存失败。{e:#}"),
+                            Ok(()) => i18n::message(
+                                "appearance.applied",
+                                &[("name", self.skin.name.to_string())],
+                            ),
+                            Err(e) => i18n::message(
+                                "appearance.save_error",
+                                &[("error", format!("{e:#}"))],
+                            ),
                         };
                     }
                 });
@@ -182,7 +193,7 @@ impl Studio {
 
     fn colors(&mut self, ui: &mut Ui, scene: &Scene, samples: &[Rgba]) {
         ui.horizontal_wrapped(|ui| {
-            ui.label("基础主题");
+            ui.label(i18n::key("appearance.base"));
             ComboBox::from_id_salt("base")
                 .width(134.)
                 .selected_text(self.skin.base().label())
@@ -198,8 +209,8 @@ impl Studio {
                     }
                 });
             if ui
-                .button("清空当前范围")
-                .on_hover_text("只移除当前对象的颜色覆盖")
+                .button(i18n::key("appearance.clear"))
+                .on_hover_text(i18n::key("appearance.clear_hint"))
                 .clicked()
             {
                 let before = self.skin.rules.len();
@@ -208,29 +219,36 @@ impl Studio {
                 self.hex = None;
             }
         });
-        section(ui, "应用范围", |ui| {
+        section(ui, &i18n::key("appearance.scope"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .selectable_label(self.target == Target::Window, "全局")
+                    .selectable_label(
+                        self.target == Target::Window,
+                        i18n::key("appearance.global"),
+                    )
                     .clicked()
                 {
                     self.set_target(Target::Window);
                 }
-                if ui.button("点选区域").clicked() {
+                if ui.button(i18n::key("appearance.pick_panel")).clicked() {
                     self.pick = Some(Pick::Color(false))
                 }
-                if ui.button("点选控件").clicked() {
+                if ui.button(i18n::key("appearance.pick_control")).clicked() {
                     self.pick = Some(Pick::Color(true))
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label("当前");
+                ui.label(i18n::key("appearance.current"));
                 let mut selected = self.target;
                 ComboBox::from_id_salt("scope")
                     .width(214.)
                     .selected_text(scene.title(self.target))
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut selected, Target::Window, "全局");
+                        ui.selectable_value(
+                            &mut selected,
+                            Target::Window,
+                            i18n::key("appearance.global"),
+                        );
                         let mut targets = vec![];
                         for t in scene
                             .panels
@@ -250,43 +268,48 @@ impl Studio {
                 }
             });
         });
-        section(ui, "控件状态", |ui| {
+        section(ui, &i18n::key("appearance.states"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (s, name) in [
-                    (State::Normal, "常规"),
-                    (State::Hover, "悬停"),
-                    (State::Pressed, "按下"),
-                    (State::Selected, "选中"),
-                    (State::Disabled, "禁用"),
+                    (State::Normal, i18n::key("appearance.normal")),
+                    (State::Hover, i18n::key("appearance.hover")),
+                    (State::Pressed, i18n::key("appearance.pressed")),
+                    (State::Selected, i18n::key("appearance.selected")),
+                    (State::Disabled, i18n::key("appearance.disabled")),
                 ] {
                     if ui.selectable_value(&mut self.state, s, name).changed() {
                         self.hex = None;
                     }
                 }
             });
-            self.row(ui, self.state, Slot::Fill, "底色");
-            self.row(ui, self.state, Slot::Ink, "文字和图标");
-            self.row(ui, self.state, Slot::Border, "边框");
+            self.row(ui, self.state, Slot::Fill, &i18n::key("appearance.fill"));
+            self.row(ui, self.state, Slot::Ink, &i18n::key("appearance.ink"));
+            self.row(
+                ui,
+                self.state,
+                Slot::Border,
+                &i18n::key("appearance.border"),
+            );
         });
         if !matches!(self.target, Target::Control { .. }) {
-            section(ui, "区域与内容", |ui| {
+            section(ui, &i18n::key("appearance.regions"), |ui| {
                 for (slot, name) in [
-                    (Slot::Background, "面板背景"),
-                    (Slot::Surface, "卡片和窗口"),
-                    (Slot::Text, "正文"),
-                    (Slot::Muted, "辅助文字"),
-                    (Slot::Input, "输入框"),
-                    (Slot::Faint, "弱背景"),
-                    (Slot::Accent, "强调色"),
-                    (Slot::Warning, "警告"),
-                    (Slot::Error, "错误"),
+                    (Slot::Background, i18n::key("appearance.background")),
+                    (Slot::Surface, i18n::key("appearance.surface")),
+                    (Slot::Text, i18n::key("appearance.body")),
+                    (Slot::Muted, i18n::key("appearance.muted")),
+                    (Slot::Input, i18n::key("appearance.input")),
+                    (Slot::Faint, i18n::key("appearance.faint")),
+                    (Slot::Accent, i18n::key("appearance.accent")),
+                    (Slot::Warning, i18n::key("appearance.warning")),
+                    (Slot::Error, i18n::key("appearance.error")),
                 ] {
-                    self.row(ui, State::Normal, slot, name);
+                    self.row(ui, State::Normal, slot, &name);
                 }
             });
         }
-        section(ui, "按原色替换", |ui| {
-            ui.small("从当前范围选取原色，替换同色的界面元素。");
+        section(ui, &i18n::key("appearance.replace"), |ui| {
+            ui.small(i18n::key("appearance.replace_hint"));
             let mut colors = samples.to_vec();
             for r in &self.skin.rules {
                 if r.target != self.target {
@@ -324,7 +347,12 @@ impl Studio {
                 }
             });
             if let Some(c) = self.exact {
-                self.row(ui, State::Normal, Slot::Replace(c), "替换色");
+                self.row(
+                    ui,
+                    State::Normal,
+                    Slot::Replace(c),
+                    &i18n::key("appearance.new_color"),
+                );
             }
         });
     }
@@ -367,7 +395,7 @@ impl Studio {
                                 ui.visuals().error_fg_color
                             }),
                     )
-                    .on_hover_text("输入 #RRGGBB 或 #RRGGBBAA，最后两位是透明度");
+                    .on_hover_text(i18n::key("appearance.hex"));
                 if response.changed() {
                     if let Some(v) = parse(&text) {
                         c = v;
@@ -400,9 +428,12 @@ impl Studio {
     fn stickers(&mut self, ui: &mut Ui, scene: &Scene) {
         let ctx = ui.ctx().clone();
         ui.horizontal_wrapped(|ui| {
-            if ui.button("＋ 添加贴图").clicked() {
+            if ui.button(i18n::key("appearance.add")).clicked() {
                 if let Some(paths) = FileDialog::new()
-                    .add_filter("图片", &["png", "jpg", "jpeg", "gif"])
+                    .add_filter(
+                        i18n::key("appearance.image"),
+                        &["png", "jpg", "jpeg", "gif"],
+                    )
                     .pick_files()
                 {
                     let mut errors = vec![];
@@ -419,18 +450,18 @@ impl Studio {
                     self.status = errors.join("\n");
                 }
             }
-            ui.small("PNG  /  JPG  /  GIF    可多选");
+            ui.small(i18n::key("appearance.formats"));
         });
         if self.skin.stickers.is_empty() {
-            section(ui, "把图片放在喜欢的位置", |ui| {
-                ui.label("添加图片后，拖动到窗口任意位置，或绑定到区域与控件。");
-                ui.label("平时贴图不拦截点击，跟随主题一起保存。");
+            section(ui, &i18n::key("appearance.place"), |ui| {
+                ui.label(i18n::key("appearance.add_hint"));
+                ui.label(i18n::key("appearance.pass_hint"));
             });
             return;
         }
         let count = self.skin.stickers.len();
         self.sticker = self.sticker.min(count - 1);
-        section(ui, "图层   ·   同层上方优先", |ui| {
+        section(ui, &i18n::key("appearance.layers"), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("stickers")
                 .max_height(112.)
@@ -440,14 +471,18 @@ impl Studio {
                             ui.horizontal(|ui| {
                                 self.dirty |= ui
                                     .checkbox(&mut s.visible, "")
-                                    .on_hover_text("显示贴图")
+                                    .on_hover_text(i18n::key("appearance.show"))
                                     .changed();
                                 if let Some(p) = self.pictures.get(&s.image) {
                                     ui.image((p.texture.id(), vec2(25., 25.)));
                                 }
                                 let title = format!(
                                     "{}   {}",
-                                    if s.behind { "背景" } else { "前景" },
+                                    if s.behind {
+                                        i18n::key("appearance.back")
+                                    } else {
+                                        i18n::key("appearance.front")
+                                    },
                                     s.name
                                 );
                                 if ui
@@ -462,10 +497,10 @@ impl Studio {
                 });
             ui.horizontal_wrapped(|ui| {
                 let up = ui
-                    .add_enabled(self.sticker + 1 < count, Button::new("上移"))
+                    .add_enabled(self.sticker + 1 < count, Button::new(i18n::tr("上移")))
                     .clicked();
                 let down = ui
-                    .add_enabled(self.sticker > 0, Button::new("下移"))
+                    .add_enabled(self.sticker > 0, Button::new(i18n::tr("下移")))
                     .clicked();
                 if up || down {
                     let next = if up {
@@ -477,14 +512,14 @@ impl Studio {
                     self.sticker = next;
                     self.dirty = true;
                 }
-                if ui.button("复制").clicked() {
+                if ui.button(i18n::tr("复制")).clicked() {
                     let mut s = self.skin.stickers[self.sticker].clone();
                     s.center[0] = (s.center[0] + 0.04).min(1.);
                     self.skin.stickers.push(s);
                     self.sticker = count;
                     self.dirty = true;
                 }
-                if ui.button("移除").clicked() {
+                if ui.button(i18n::tr("移除")).clicked() {
                     self.skin.remove(&mut self.pictures, self.sticker);
                     self.dirty = true;
                     self.sticker = self.sticker.min(self.skin.stickers.len().saturating_sub(1));
@@ -495,51 +530,57 @@ impl Studio {
             return;
         }
         let target = self.skin.stickers[self.sticker].target;
-        section(ui, "贴图位置", |ui| {
+        section(ui, &i18n::key("appearance.position"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .selectable_label(target == Target::Window, "自由放置")
+                    .selectable_label(target == Target::Window, i18n::key("appearance.free"))
                     .clicked()
                     && target != Target::Window
                 {
                     self.bind(Target::Window);
                 }
-                if ui.button("绑定区域").clicked() {
+                if ui.button(i18n::key("appearance.panel")).clicked() {
                     self.pick = Some(Pick::Bind(false));
                 }
-                if ui.button("绑定控件").clicked() {
+                if ui.button(i18n::key("appearance.control")).clicked() {
                     self.pick = Some(Pick::Bind(true));
                 }
             });
             let s = &mut self.skin.stickers[self.sticker];
             ui.horizontal_wrapped(|ui| {
                 ui.label(if s.target == Target::Window {
-                    "跟随窗口".into()
+                    i18n::key("appearance.window")
                 } else {
                     scene.title(s.target)
                 });
                 if ui
                     .add_enabled(
                         !s.fit && scene.resolve(s.target).is_some(),
-                        Button::new("拖动定位"),
+                        Button::new(i18n::key("appearance.drag")),
                     )
                     .clicked()
                 {
                     self.pick = Some(Pick::Move(s.center));
                 }
-                if ui.button("居中").clicked() {
+                if ui.button(i18n::key("appearance.center")).clicked() {
                     s.center = [0.5, 0.5];
                     self.dirty = true;
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                self.dirty |= ui.selectable_value(&mut s.behind, false, "前景").changed();
-                self.dirty |= ui.selectable_value(&mut s.behind, true, "背景").changed();
-                self.dirty |= ui.checkbox(&mut s.fit, "铺满目标").changed();
+                self.dirty |= ui
+                    .selectable_value(&mut s.behind, false, i18n::key("appearance.front"))
+                    .changed();
+                self.dirty |= ui
+                    .selectable_value(&mut s.behind, true, i18n::key("appearance.back"))
+                    .changed();
+                self.dirty |= ui
+                    .checkbox(&mut s.fit, i18n::key("appearance.fit"))
+                    .changed();
             });
             if !s.fit {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("中心");
+                    ui.label(i18n::key("appearance.pivot"));
                     for (n, label) in s.center.iter_mut().zip(["X  ", "Y  "]) {
                         let mut val = *n * 100.;
                         if ui
@@ -559,9 +600,15 @@ impl Studio {
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("大小");
+                    ui.label(i18n::tr("大小"));
                     let ratio = s.size[0] / s.size[1];
-                    for (i, label) in ["宽 ", "高 "].into_iter().enumerate() {
+                    for (i, label) in [
+                        i18n::key("appearance.width"),
+                        i18n::key("appearance.height"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         if ui
                             .add(
                                 DragValue::new(&mut s.size[i])
@@ -583,7 +630,7 @@ impl Studio {
                             self.dirty = true;
                         }
                     }
-                    ui.checkbox(&mut self.proportional, "等比");
+                    ui.checkbox(&mut self.proportional, i18n::key("appearance.lock"));
                 });
             }
             ui.spacing_mut().slider_width = (ui.available_width() - 154.).max(90.);
@@ -591,7 +638,7 @@ impl Studio {
                 .add(
                     egui::Slider::new(&mut s.rotation, -360.0..=360.)
                         .suffix("°")
-                        .text("旋转"),
+                        .text(i18n::key("appearance.rotation")),
                 )
                 .changed();
             let mut opacity = s.opacity as f32 * 100. / 255.;
@@ -600,7 +647,7 @@ impl Studio {
                     egui::Slider::new(&mut opacity, 0.0..=100.)
                         .custom_formatter(|n, _| format!("{n:.0}"))
                         .suffix("%")
-                        .text("不透明度"),
+                        .text(i18n::key("appearance.opacity")),
                 )
                 .changed()
             {
@@ -608,17 +655,17 @@ impl Studio {
                 self.dirty = true;
             }
         });
-        ui.small("拖动时单击即可放置，Esc 取消。平时点击可穿透贴图。");
+        ui.small(i18n::key("appearance.drag_hint"));
     }
 
     fn library_ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        section(ui, "我的主题", |ui| {
+        section(ui, &i18n::key("appearance.mine"), |ui| {
             if self.dirty {
-                ui.small("请先保存或撤销修改，再切换或导入主题。");
+                ui.small(i18n::key("appearance.save_first"));
             }
             if self.themes.is_empty() {
-                ui.label("在配色或贴图页编辑后，点「保存并应用」即可加入主题库。");
+                ui.label(i18n::key("appearance.save_hint"));
             }
             let mut switch = None;
             let mut remove = None;
@@ -638,15 +685,15 @@ impl Studio {
                             switch = Some(*id)
                         }
                         if selected {
-                            ui.small("使用中");
+                            ui.small(i18n::key("appearance.active"));
                         } else if self.pending_delete == Some(*id) {
-                            if ui.small_button("确认删除").clicked() {
+                            if ui.small_button(i18n::key("appearance.delete")).clicked() {
                                 remove = Some(*id);
                             }
-                            if ui.small_button("取消").clicked() {
+                            if ui.small_button(i18n::tr("取消")).clicked() {
                                 self.pending_delete = None;
                             }
-                        } else if ui.small_button("删除").clicked() {
+                        } else if ui.small_button(i18n::tr("删除")).clicked() {
                             self.pending_delete = Some(*id);
                         }
                     })
@@ -654,7 +701,7 @@ impl Studio {
             }
             if let Some(id) = switch {
                 self.status = match self.switch(&ctx, id, true) {
-                    Ok(()) => "已切换主题".into(),
+                    Ok(()) => i18n::key("appearance.switched"),
                     Err(e) => format!("{e:#}"),
                 };
             }
@@ -662,15 +709,15 @@ impl Studio {
                 self.status = match std::fs::remove_file(self.library.path(id)) {
                     Ok(()) => {
                         self.themes.retain(|(k, _)| *k != id);
-                        "已删除主题".into()
+                        i18n::key("appearance.deleted")
                     }
-                    Err(e) => format!("删除失败。{e}"),
+                    Err(e) => i18n::message("appearance.delete_error", &[("error", e.to_string())]),
                 };
                 self.pending_delete = None;
             }
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(!self.dirty, Button::new("新建主题"))
+                    .add_enabled(!self.dirty, Button::new(i18n::key("appearance.new")))
                     .clicked()
                 {
                     self.replace(None, Skin::blank(self.skin.base()), Pictures::new());
@@ -679,32 +726,38 @@ impl Studio {
                     self.status.clear();
                 }
                 if ui
-                    .add_enabled(!self.dirty, Button::new("恢复内置外观"))
+                    .add_enabled(!self.dirty, Button::new(i18n::key("appearance.builtin")))
                     .clicked()
                 {
                     self.disable();
                 }
             });
         });
-        section(ui, "主题分享", |ui| {
+        section(ui, &i18n::key("appearance.share"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(!self.dirty, Button::new("导入主题…"))
+                    .add_enabled(!self.dirty, Button::new(i18n::key("appearance.import")))
                     .clicked()
                 {
                     if let Some(path) = FileDialog::new()
-                        .add_filter("LOM 编辑器主题", &["lomtheme"])
+                        .add_filter(i18n::key("appearance.file"), &["lomtheme"])
                         .pick_file()
                     {
                         self.status = match self.import(&ctx, &path) {
-                            Ok(()) => format!("已导入并应用「{}」", self.skin.name),
-                            Err(e) => format!("导入失败。{e:#}"),
+                            Ok(()) => i18n::message(
+                                "appearance.imported",
+                                &[("name", self.skin.name.to_string())],
+                            ),
+                            Err(e) => i18n::message(
+                                "appearance.import_error",
+                                &[("error", format!("{e:#}"))],
+                            ),
                         };
                     }
                 }
-                if ui.button("导出当前主题…").clicked() {
+                if ui.button(i18n::key("appearance.export")).clicked() {
                     if let Some(mut path) = FileDialog::new()
-                        .add_filter("LOM 编辑器主题", &["lomtheme"])
+                        .add_filter(i18n::key("appearance.file"), &["lomtheme"])
                         .set_file_name("theme.lomtheme")
                         .save_file()
                     {
@@ -712,13 +765,16 @@ impl Studio {
                             path.set_extension("lomtheme");
                         }
                         self.status = match self.skin.write(&path) {
-                            Ok(()) => format!("已导出到 {}", path.display()),
+                            Ok(()) => i18n::message(
+                                "editor.exported_path",
+                                &[("path", path.display().to_string())],
+                            ),
                             Err(e) => format!("{e:#}"),
                         };
                     }
                 }
             });
-            ui.small("一个 .lomtheme 文件包含配色和所用贴图。导入会创建独立副本，保留已有主题。");
+            ui.small(i18n::key("appearance.share_hint"));
         });
         ui.small("Ctrl + Alt + T   打开外观设计\nCtrl + Alt + Shift + T   恢复内置外观");
     }

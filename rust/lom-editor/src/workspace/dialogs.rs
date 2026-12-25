@@ -236,7 +236,7 @@ impl App {
                         0 => {
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(tr("界面主题"));
-                                if ui.button(tr("自定义外观…")).on_hover_text("配色、贴图与主题库    Ctrl + Alt + T").clicked() {
+                                if ui.button(crate::i18n::key("appearance.menu")).on_hover_text(crate::i18n::key("appearance.hint")).clicked() {
                                     appearance::open(ctx);
                                     close = true;
                                 }

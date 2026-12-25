@@ -293,7 +293,7 @@ impl Panel {
             return None;
         }
         ui.separator();
-        ui.strong(format!("旧框架 · Mods 目录  {}", self.rows.len()));
+        ui.strong(crate::i18n::message("legacy.mods_count", &[("count", self.rows.len().to_string())]));
         if !self.notice.is_empty() {
             ui.label(&self.notice);
         }
@@ -309,26 +309,26 @@ impl Panel {
             }
             ui.horizontal_wrapped(|ui| {
                 ui.strong(name);
-                if ui.button("打开编辑").clicked() {
+                if ui.button(crate::i18n::tr("打开编辑")).clicked() {
                     open = Some(game.join("Mods").join(name));
                 }
                 if name.eq_ignore_ascii_case("HaRyeongSeoEnhanced") {
                     ui.weak("HRS 含独立插件，请用原安装器管理启停和卸载");
                     return;
                 }
-                if *on != Some(true) && ui.button("移出游戏…").clicked() {
+                if *on != Some(true) && ui.button(crate::i18n::tr("移出游戏…")).clicked() {
                     self.confirm = Some(name.clone());
                 }
                 if self.confirm.as_ref() == Some(name) {
-                    ui.label("保留文件并移至 Mods_disabled");
-                    if ui.button("确认移出").clicked() {
+                    ui.label(crate::i18n::tr("保留文件并移至 Mods_disabled"));
+                    if ui.button(crate::i18n::tr("确认移出")).clicked() {
                         self.notice = match move_mod(game, name, false) {
                             Ok(()) => "已移出，可在下方恢复。".into(),
                             Err(e) => format!("{e:#}"),
                         };
                         refresh = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(crate::i18n::tr("取消")).clicked() {
                         self.confirm = None;
                     }
                 }
@@ -336,7 +336,7 @@ impl Panel {
                     ui.label(if *enabled { "已启用" } else { "已停用" });
                     if ui
                         .button(if *enabled { "停用" } else { "启用" })
-                        .on_hover_text("更新 Binarizer 的 Mod Name，重启游戏生效")
+                        .on_hover_text(crate::i18n::tr("更新 Binarizer 的 Mod Name，重启游戏生效"))
                         .clicked()
                     {
                         self.notice = match toggle(game, name, !enabled) {
@@ -356,7 +356,7 @@ impl Panel {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(name);
                         ui.weak("已移出");
-                        if ui.button("恢复到 Mods").clicked() {
+                        if ui.button(crate::i18n::tr("恢复到 Mods")).clicked() {
                             self.notice = match move_mod(game, name, true) {
                                 Ok(()) => "已恢复。".into(),
                                 Err(e) => format!("{e:#}"),

@@ -790,7 +790,7 @@ impl App {
                 self.development_panel.open = false;
                 self.center = Center::Assets;
             }
-            if ui.selectable_label(self.center == Center::Assets && self.development_panel.open, "开发项目")
+            if ui.selectable_label(self.center == Center::Assets && self.development_panel.open, crate::i18n::key("development.title"))
                 .clicked() && self.apply_pending_drafts()
             {
                 self.development_panel.open = true;
