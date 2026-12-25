@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.8.8";
+        public const string VERSION = "1.8.9";
 
         internal static Plugin Instance { get; private set; }
 
@@ -645,6 +645,7 @@ namespace MortalModHost
             if (!VideoWorkerRuntime.Tick()) return;
             GifImageRuntime.Tick();
             UpdateDebuggerInputBlocker();
+            MoodControl.Tick();
             CustomCharacterRuntime.UpdateMoods();
             if (LuaManagerPatch.HasPendingAbort)
                 LuaManagerPatch.RetryPendingAbort();

@@ -28,6 +28,47 @@ class AuthoringTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    @unittest.skipUnless(EXECUTABLE.stem == "lom-editor", "requires native editor operations")
+    def test_editor_appearance(self):
+        library = Path(self.temp.name) / "themes"
+        out = Path(self.temp.name) / "lantern.lomtheme"
+        self.assertIn("targets", self.cli.appearance("schema")["actions"])
+        gif = ROOT / "samples/showcase3/assets/user/image/showcase.gif_lantern/lantern.gif"
+        ops = [{"op": "add", "path": gif, "target": "preview", "opacity": 141}]
+        result = self.cli.appearance("create", library=library, name="灯影", stickers=ops, apply=True)
+        self.assertEqual(ops[0]["path"], gif)
+        self.assertTrue(result["active"])
+        self.assertEqual(result["id"], self.cli.appearance(library=library)["active"])
+        self.cli.appearance("export", library=library, output=out)
+        checked = self.cli.appearance("check", input=out)
+        self.assertEqual(checked["theme"]["stickers"][0]["opacity"], 141)
+        self.assertEqual(checked["theme"]["stickers"][0]["target"], "preview")
+
+    def test_development_library_and_csharp_project(self):
+        a = self.api
+        entry = a.DevelopmentProject(key="rain", name="听雨剑", template="new_Melee", enabled=False,
+                                     extension="rain.blade", args="double")
+        story = a.Chapter(id="main", title="图纸", nodes=[entry.unlock(id="n"), a.End(id="end")])
+        project = a.Project(id="rain", name="开发项目", chapters=[story], development_library=[entry])
+        self.assertFalse(project.recipe["manifest"]["development_library"]["rain"]["enabled"])
+        with self.assertRaises(ValueError):
+            a.Project(id="rain", name="重复", chapters=[story], development_library=[entry, entry])
+        with self.assertRaises(TypeError):
+            a.Develop(key="rain")
+        with self.assertRaises(TypeError):
+            a.Develop(key="rain", library=True, name="冲突")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.cli.build(project, root / "project")
+            self.cli.export(root / "project", root / "rain.lommod")
+            self.assertTrue(self.cli.run("inspect", root / "rain.lommod")["source_lua_match"])
+            folder = Path(self.cli.csharp_export("rain.blade", root)["project"])
+            self.assertIn("rain.blade", (folder / "Project.cs").read_text(encoding="utf8"))
+            with self.assertRaises(a.CLIError):
+                self.cli.csharp_export("rain.blade", root)
+            with self.assertRaises(a.CLIError):
+                self.cli.csharp_install("rain.blade", folder, root / "missing")
+
     def test_bad_constructor_parameters_fail_before_build(self):
         a = self.api
         for constructor, kwargs in [

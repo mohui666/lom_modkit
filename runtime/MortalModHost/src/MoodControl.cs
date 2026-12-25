@@ -58,6 +58,8 @@ namespace MortalModHost
 
         internal static void ClearOverrides()
         {
+            Waiting.Clear();
+            _panelEnabled = false;
             foreach (var controller in Overrides.Keys) RestorePosition(controller);
             Overrides.Clear();
             CustomCharacterRuntime.ClearMoodOverrides();
@@ -114,9 +116,68 @@ namespace MortalModHost
         internal static void RefreshCharacter(Fungus.Character character)
         {
             StoryCharacterController controller = character as StoryCharacterController;
-            if (controller != null && Overrides.ContainsKey(controller) && controller.State != null && controller.State.onScreen
-                && !controller.State.dimmed && controller.State.holder != null && controller.Mood != null)
+            if (controller != null && (Overrides.ContainsKey(controller) || ModDisclosure.Active && !Disabled)
+                && controller.State != null && controller.State.onScreen && !controller.State.dimmed
+                && controller.State.holder != null && controller.Mood != null && controller.Mood.isActiveAndEnabled)
                 controller.ShowMood();
+        }
+
+        // StoryStageController.Show hides the panel for animated entries. Its
+        // SetDimmed(false) also leaves the panel hidden after a speaker change.
+        // Re-evaluate the current face once, never restart the animation per frame.
+        private static readonly Dictionary<StoryCharacterController, float> Waiting =
+            new Dictionary<StoryCharacterController, float>();
+        private static readonly List<StoryCharacterController> Ready = new List<StoryCharacterController>();
+        private static bool _panelEnabled;
+
+        internal static void AfterShow(Fungus.PortraitOptions options)
+        {
+            var actor = options.character as StoryCharacterController;
+            if (!ModDisclosure.Active || actor == null) return;
+            float delay = Mathf.Max(options.fadeDuration, options.moveDuration);
+            if (delay > 0f) Waiting[actor] = Time.time + delay;
+            else Waiting.Remove(actor);
+        }
+
+        internal static void PanelEnabled(CharacterMoodPanel panel)
+        {
+            if (!ModDisclosure.Active) return;
+            CustomCharacterRuntime.InvalidateMood(panel);
+            _panelEnabled = true;
+        }
+
+        internal static void Tick()
+        {
+            if (Waiting.Count == 0 && !_panelEnabled) return;
+            if (!ModDisclosure.Active)
+            {
+                Waiting.Clear();
+                _panelEnabled = false;
+                return;
+            }
+            if (_panelEnabled)
+            {
+                _panelEnabled = false;
+                var stage = Fungus.Stage.GetActiveStage();
+                if (stage != null && stage.CharactersOnStage != null)
+                    foreach (var character in stage.CharactersOnStage)
+                        if (character is StoryCharacterController actor && !Waiting.ContainsKey(actor))
+                            RefreshCharacter(actor);
+            }
+            foreach (var pair in Waiting)
+                if (pair.Key == null || Time.time >= pair.Value) Ready.Add(pair.Key);
+            foreach (var actor in Ready)
+            {
+                Waiting.Remove(actor);
+                RefreshCharacter(actor);
+            }
+            Ready.Clear();
+        }
+
+        internal static void Exit(Fungus.Character character)
+        {
+            if (character is StoryCharacterController actor) Waiting.Remove(actor);
+            Forget(character);
         }
 
         private static void ValidateIcon(string icon)
@@ -246,7 +307,19 @@ namespace MortalModHost
     [HarmonyPatch(typeof(StoryStageController), "Hide")]
     internal static class MoodCharacterExitPatch
     {
-        private static void Postfix(Fungus.PortraitOptions options) { MoodControl.Forget(options.character); }
+        private static void Postfix(Fungus.PortraitOptions options) { MoodControl.Exit(options.character); }
+    }
+
+    [HarmonyPatch(typeof(StoryStageController), "Show", new[] {typeof(Fungus.PortraitOptions)})]
+    internal static class MoodCharacterShowPatch
+    {
+        private static void Postfix(Fungus.PortraitOptions options) { MoodControl.AfterShow(options); }
+    }
+
+    [HarmonyPatch(typeof(CharacterMoodPanel), "OnEnable")]
+    internal static class MoodPanelEnabledPatch
+    {
+        private static void Postfix(CharacterMoodPanel __instance) { MoodControl.PanelEnabled(__instance); }
     }
 
     [HarmonyPatch(typeof(StoryStageController), "SetDimmed")]

@@ -1683,7 +1683,7 @@ impl ToolsPanel {
                 let assets = project.assets.keys().cloned().collect::<Vec<_>>();
                 self.present(
                     "项目统计",
-                    release::calculate_project_statistics(&project.stories, Some(&assets)),
+                    release::statistics_with_manifest(&project.stories, &project.manifest, Some(&assets)),
                 );
             }
             if ui
@@ -2361,7 +2361,8 @@ pub(crate) fn prepare_preview_with_mode(
             story["nodes"].as_array_mut().unwrap().extend(prelude);
         }
     }
-    preview.manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":game_tools::PREVIEW_ID,"campaign_id":game_tools::PREVIEW_ID,"name":format!("编辑器临时试玩：{script}"),"version":"0.0.0-preview","author":"lom_modkit","description":format!("从 {script}/{node} 开始的临时测试包"),"entry":script,"campaign":{"new_game":true,"disable_official_events":true}});
+    let manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":game_tools::PREVIEW_ID,"campaign_id":game_tools::PREVIEW_ID,"name":format!("编辑器临时试玩：{script}"),"version":"0.0.0-preview","author":"lom_modkit","description":format!("从 {script}/{node} 开始的临时测试包"),"entry":script,"campaign":{"new_game":true,"disable_official_events":true}});
+    crate::playtest::replace_manifest(&mut preview.manifest, manifest);
     mode.apply(&mut preview, script, node)?;
     Ok(preview)
 }
@@ -2508,7 +2509,7 @@ fn inspect_package(path: &std::path::Path) -> anyhow::Result<Value> {
             "1.1.3",
         ))?;
         report["unused_assets"] =
-            serde_json::to_value(release::unused_asset_paths(&project.stories, &assets))?;
+            serde_json::to_value(release::unused_project_assets(&project.stories, &project.manifest, &assets))?;
     }
     Ok(report)
 }

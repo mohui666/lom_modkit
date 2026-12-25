@@ -12,6 +12,23 @@
     "author": "lom_modkit",
     "description": "覆盖 77 类节点的完整样例：用户图片/角色/音频、演出、人物资料与传记解锁、人物称号、自定义旗标、数值与检定、MOD 任务/持久变量、奖励/商店、原版 Combat/Battle 编排、独立决斗背景、运行时人物绑定、汗青书与传奇文本、死亡与安全返回。包含 1.4 自定义功法、物品、主动消耗品、决斗援助、招式与序列帧动画。",
     "entry": "main",
+    "development_library": {
+      "rain_blade": {
+        "enabled": true,
+        "name": "听雨短剑",
+        "description": "一柄独立锻造的短剑，每级提升轻功。",
+        "template": "new_Melee",
+        "notify": true,
+        "unlock_text": "获得听雨短剑图纸，可前往锻造。",
+        "levels": [
+          {"points": 10, "stats": [{"key": "dexterity", "delta": 1}]},
+          {"points": 20, "stats": [{"key": "dexterity", "delta": 2}]}
+        ],
+        "money": 20,
+        "points": 10,
+        "sect": 1
+      }
+    },
     "campaign": {
       "new_game": true
     }
@@ -208,12 +225,7 @@
           "id": "develop_demo",
           "type": "develop",
           "key": "rain_blade",
-          "name": "听雨短剑",
-          "description": "以唐门小剑为原型的锻造项目。",
-          "template": "Melee_01",
-          "money": 20,
-          "points": 10,
-          "sect": 1
+          "library": true
         },
         {
           "id": "show3",

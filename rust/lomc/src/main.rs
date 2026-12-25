@@ -18,7 +18,7 @@ fn run() -> Result<i32> {
         println!("文本生成 MOD: lomc text-mod <剧本.txt> -o <新文件.lommod> [--title 作品名] [--plain] [--json]");
         println!(concat!("lomc ", env!("CARGO_PKG_VERSION"), " — Rust 活侠传剧情工具\n\n用法: lomc <check|build|compile|pack|inspect|new-story> <路径> [-o 输出] [--json] [--locale chs|cht|ja|ko]\n水印: lomc detect-watermark <图片> [--json]\n      lomc detect-watermark-video <视频> [--ffmpeg 路径] [--interval 秒] [--max-frames 数量] [--json]\n\ncheck 校验剧情；build/compile 生成 Lua；pack 生成 v3 .lommod；inspect 验证完整性与源码/Lua一致性。\n扩展: analyze/test/statistics/preflight <项目> [--profile editing|release]\n      release <项目> -o <输出目录>\n      migrate <JSON> [--kind story|manifest|content]\n      content-inspect/content-import <.lomcontent> [--library 目录]\n      author <请求.json> [-o 输出.json]\n      edit <story.json> --operations <操作数组.json> [-o 输出.json]"));
         println!("游玩包: play-bundle <项目> -o <输出.zip 或 .exe> --runtime-dir <宿主目录> --loader-x86 <加载器.zip> --loader-x64 <加载器.zip>\n        install-play-bundle <解压目录或安装.exe> [--game <游戏目录>]");
-        println!("对象创作: schema <nodes|catalog|forms|defaults|project> [-o JSON] [--summary]\n          schema catalog [--filter 关键词]\n          sdk -o <Python接口目录>\n          project <工程请求.json> -o <编辑器工程目录>\n          project-read <工程或包> [-o JSON] [--summary]\n          export <工程或包> -o <.lommod>\n          texts <章节.json> [-o JSON] [--summary]\n--summary 配合 -o 只在标准输出显示简短摘要，文件仍保存完整内容。\n单文件编辑器: lom-editor.exe --cli <以上命令>");
+        println!("对象创作: schema <nodes|catalog|forms|defaults|project> [-o JSON] [--summary]\n          schema catalog [--filter 关键词]\n          sdk -o <Python接口目录>\n          csharp-export/csharp-build/csharp-install <请求.json> --json\n          project <工程请求.json> -o <编辑器工程目录>\n          project-read <工程或包> [-o JSON] [--summary]\n          export <工程或包> -o <.lommod>\n          texts <章节.json> [-o JSON] [--summary]\n--summary 配合 -o 只在标准输出显示简短摘要，文件仍保存完整内容。\n单文件编辑器: lom-editor.exe --cli <以上命令>");
         return Ok(0);
     }
     if args[0] == "--version" {
@@ -144,6 +144,11 @@ fn run() -> Result<i32> {
             }
             result
         }
+        "csharp-export" | "csharp-build" | "csharp-install" => {
+            anyhow::ensure!(args.is_empty(), "{command} 只接受请求 JSON 和 --json");
+            let file = std::path::absolute(&path)?;
+            lom_core::development_tools::execute(&command,&load_json(&file)?,file.parent().context("缺少请求目录")?)?
+        }
         "sdk" => authoring::sdk(&output.context("sdk 需要 -o 输出目录")?)?,
         "project" => authoring::build(&path, &output.context("project 需要 -o 工程目录")?)?,
         "project-read" => {
@@ -264,7 +269,7 @@ fn run() -> Result<i32> {
         "statistics" => {
             let project = Project::open(&path)?;
             let assets = project.assets.keys().cloned().collect::<Vec<_>>();
-            json!({"statistics":lom_core::release::calculate_project_statistics(&project.stories,Some(&assets)),"voice":lom_core::release::calculate_voice_coverage(&project.stories)})
+            json!({"statistics":lom_core::release::statistics_with_manifest(&project.stories,&project.manifest,Some(&assets)),"voice":lom_core::release::calculate_voice_coverage(&project.stories)})
         }
         "preflight" => {
             let project = Project::open(&path)?;

@@ -1,10 +1,12 @@
 # lom_modkit 文档
 
-当前发布版为 **1.8.8**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.8/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8)
+当前发布版为 **1.8.9**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.9/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.9)
 
-在剧情里[解锁自定义锻造和炼丹项目、淡出普通音效](chs/software_usage.md#自定义开发与音效淡出)。[MOD 管理器](chs/software_usage.md#旧-mod-管理)可批量导入旧作品。想换上「圣诞夜」，打开「设置 → 常规 → 界面主题」。
+按 `Ctrl + Alt + T` 打开[外观设计](chs/software_usage.md#自定义外观)，为面板、控件调色，布置图片和 GIF，或通过 [CLI](chs/cli_parameters.md#外观配色与贴图) 批量管理主题。
 
-退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认版本为 1.8.8 后重启。旧作品可以继续打开。
+在「素材管理 → 开发项目」[新建锻造和炼丹项目](chs/software_usage.md#自定义开发与音效淡出)，设置等级、解锁提示与游戏列表可见性。需要额外逻辑时可接入 [C# 扩展](../samples/development-csharp/README.md)。
+
+退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认版本为 1.8.9 后重启。旧作品可以继续打开。
 
 [智能压缩导出](chs/software_usage.md#智能压缩导出) · [重复素材与引用](chs/user_content.md#跨工程复制与素材核对) · [共享素材格式](chs/mod_format.md#共享素材可选)
 

@@ -22,6 +22,7 @@ pub fn schema(section: &str) -> Result<Value> {
                 "assets":"可选对象：assets/ 包内相对路径 -> 本地文件路径；合并原资源",
                 "remove_assets":"可选数组：要移除的包内 assets/ 路径"
             },
+            "development_library":{"path":"manifest.development_library","definition":"key -> develop settings, enabled controls only visibility in the in-game crafting list and defaults to true","reference":{"type":"develop","id":"learn","key":"rain_blade","library":true}},
             "node_object":"{id, type, ...fields}; 字段和枚举见 schema nodes",
             "write":"project REQUEST.json -o DIRECTORY；完整体检成功才开始保存"
         }),
@@ -114,12 +115,29 @@ pub fn sdk(target: &Path) -> Result<Value> {
             package.join("contract.json"),
             stable_json(&json!({
                 "version":env!("CARGO_PKG_VERSION"), "schema":schema("nodes")?,
+                "development_commands":lom_core::development_tools::schema(),
                 "parallel_actions":lom_core::parallel::ACTION_TYPES
             }))?,
         ),
         (
             target.join("example.py"),
             include_bytes!("../../../python/example.py").to_vec(),
+        ),
+        (
+            target.join("development_example.py"),
+            include_bytes!("../../../python/development_example.py").to_vec(),
+        ),
+        (
+            target.join("development-csharp/README.md"),
+            include_bytes!("../../../samples/development-csharp/README.md").to_vec(),
+        ),
+        (
+            target.join("development-csharp/Project.cs"),
+            include_bytes!("../../../samples/development-csharp/Project.cs").to_vec(),
+        ),
+        (
+            target.join("development-csharp/Development.csproj"),
+            include_bytes!("../../../samples/development-csharp/Development.csproj").to_vec(),
         ),
         (
             target.join("complex_story.py"),

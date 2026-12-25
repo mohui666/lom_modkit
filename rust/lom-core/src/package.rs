@@ -1098,7 +1098,8 @@ fn add_user_content(
             scenario_nodes.push(json!({"type":"affinity","character":character,"delta":0}));
         }
     }
-    let mut menu_nodes = Vec::new();
+    let mut menu_nodes: Vec<_> = crate::development::library_nodes(manifest)
+        .map(|node| ("manifest.json / development_library", node)).collect();
     for (id, story) in stories {
         menu_nodes.extend(
             crate::activity_menu::content_nodes(story)?
@@ -1175,12 +1176,8 @@ fn add_user_content(
         {
             refs.push(("character", "character", None));
         }
-        let image_active = !((kind == "custom_cg" || kind == "overlay")
-            && node["action"] == "hide"
-            || kind == "background"
-                && ["fadeout", "clear"].contains(&node["action"].as_str().unwrap_or("")));
-        if image_active {
-            refs.push(("image", "image", None));
+        if let Some(field) = content::node_image_field(node) {
+            refs.push((field, "image", None));
         }
         let mut content_refs: Vec<(&str, &str, Option<&str>, Option<&str>)> = refs
             .into_iter()
@@ -1879,7 +1876,9 @@ fn pack_documents(
                 || (node["type"] == "sound" && node["kind"] == "sound" && node["op"] == "fadeout")
         })
     }) {
-        let required = "1.8.8";
+        let required = if stories.values().any(|story| story["nodes"].as_array().into_iter().flatten().any(crate::development::advanced)) {
+            "1.8.9"
+        } else { "1.8.8" };
         if validate::host_below(&manifest, "min_host_version", required)? {
             manifest["min_host_version"] = json!(required);
             if validate::host_below(&manifest, "tested_host_version", required)? {
@@ -1888,19 +1887,12 @@ fn pack_documents(
         }
         validate::validate_manifest(&manifest)?;
     }
+    let projects = crate::development::collect(&manifest, &stories)?;
     let fields = manifest.as_object_mut().unwrap();
     fields.remove("development_projects");
-    let mut projects = BTreeMap::new();
-    for (chapter, story) in &stories {
-        for node in story["nodes"].as_array().into_iter().flatten().filter(|n| n["type"]=="develop") {
-            let key = node["key"].as_str().context("缺少开发项目编号")?;
-            let def = json!({"name":node["name"],"description":node["description"],"template":node["template"],"points":node["points"],"money":node["money"],"sect":node["sect"]});
-            if let Some(old) = projects.insert(key,def.clone()) {
-                ensure!(old == def, "story/{chapter}.json 步骤 {} 的开发项目 {key} 与已有定义冲突，请改用独立编号", node["id"]);
-            }
-        }
+    if !projects.is_empty() {
+        fields.insert("development_projects".into(),json!(projects));
     }
-    if !projects.is_empty() { fields.insert("development_projects".into(),json!(projects)); }
     fields.remove("vanilla_deltas");
     fields.remove("vanilla_delta_text_order");
     let mut deltas = BTreeMap::new();

@@ -4,7 +4,7 @@
 
 **所有组件（编辑器 / 编译器 / 运行时插件）以本文档为准。** 改动需同步更新本文档。
 
-1.8.8 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
+1.8.9 继续使用 **package_format=3 / story_schema=2 / content_schema=1**。包可包含 GIF 文件及原版人物扩展资料，并按实际使用的字段和素材设置最低 Host 版本。
 
 Host 1.6.9 支持 `story:<原版剧情人物 ID>` 作为好感目标，例如 `story:special830`。使用原有好感增减、检定和事件字段，数值按作品及存档槽记录，初始值为 0，范围为 0～100。导出会提高最低 Host 版本。原版人物 ID 与 `user:` 独立人物 ID 沿用各自已有的好感来源。
 
@@ -204,7 +204,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `render_priority` | 必填 `target`；按目标填写 `character`／`slot`／`name`／`tag`，可选 `order`、`enabled`、`wait_after` | 调整舞台对象遮挡顺序；具体范围和重置规则见“舞台渲染优先级”，要求 Host 1.5.12。 |
 | `music` | `name`；可选 `op`("play"默认/"stop"/"fadeout")，fadeout 时 `seconds`(默认2) | 官方名继续 `PlayMusic` / `StopMusic` / `FadeOutMusic(seconds)` 后 **`wait(seconds)`**。`name` 以 `user:` 开头时是用户内容引用（§8），由运行时从**当前包** `assets/user/` 解析播放。禁止本机绝对路径 |
 | `sound` | 播放时指定 `name`，淡出时可用空字符串。淡出需显式指定 `kind` 为 `sound` 或 `env`，`op` 为 `fadeout`，`seconds` 默认 1 | 普通音效调用 `mod_sound_fadeout(seconds)`，环境音沿用 `FadeOutEnvSound(seconds)`，两者均等待对应时长。播放时 `user:` 的 `audio_kind` 必须匹配声道 |
-| `develop` | `key`、`name`、`template`、`points`、`money`、`sect`，可选 `description` | 导出从节点汇总生成 `manifest.development_projects`。执行 `mod_unlock_develop(key)` 后生成独立的原型副本，按作品和项目编号随开发进度保存。点数与门派规模为正整数，每点银两为非负整数 |
+| `develop` | 库引用填 `key` 和 `library=true`。独立配置填 `key`、`name`、`template`、`points`、`money`、`sect`，可选 `description`。Host 1.8.9 新增 `icon`、`levels`、`reset_max`、`from_project`、`required_level`、`refund_percent`、`notify`、`unlock_text`、`extension`、`args` | 导出生成 `manifest.development_projects`。执行 `mod_unlock_develop(key)` 后按作品和项目编号保存进度。点数与门派规模为正整数，每点银两为非负整数。详见[自定义开发](#开发项目参数) |
 | `scene` | `view` | 切换**原版官方背景**：先清除自定义背景，再 `runblock(flowcharts.view,"out")`；其余原版预载与切换行为不变。`view="out"` 只淡出；`"black"/"white"` 为纯色 |
 | `background` | `action`(`set`/`show`/`replace`/`fadein`/`fadeout`/`clear`)；显示类必填 `image`(`user:` 图片)，可选 `fade`(默认0.5) | 使用当前包 `assets/user/image/` 的图片覆盖为舞台背景。`set/clear` 立即执行；其余动作按 `fade` 淡入/淡出并等待。换章、`goto_scene`、官方 `scene`、场景切换与热重载都会清理，不修改原版 View 资源 |
 | `custom_cg` | `action`(`show`/`hide`)；show 必填 `image`(`user:` 图片)；可选 `fade`(默认0.5)、`scale`(正数百分比，默认100)、`x/y`(-100~100，默认0) | 在人物层前显示全屏 CG，保持图片比例；`scale` 为自动适配后的百分比，1.4.3 起无 10～300 范围限制，支持小数。`x` 正向右、`y` 正向上。show 替换上一张，hide 淡出并销毁；换章、换场景、换包自动清理 |
@@ -827,3 +827,17 @@ v3 工程的 `hrs_module` 保存固定版本及按类别排列的指令目录。
 ### 4.17 只读剧情模块
 
 v3 的可选 `hhg_module` 对应固定附加包 `hahuran_gongdong_417`，保留 768 章原作脚本索引。原始脚本按名称排序序列化到 `assets/native/hhg-417.bin`，编辑器和 Host 各自校验预置摘要。修改脚本后重算普通包摘要仍不能载入。常规追加剧情继续执行 Story/Lua 一致性检查。仅支持本次核对的原作版本，旧 Host 不会注册此模块。与 HRS 同装后仅在内存中合并校验通过的补丁，磁盘文件不变。
+
+## 开发项目参数
+
+自 1.8.9 起，作品可在 `manifest.development_library` 中按编号保存开发项目。编号由 1～48 位英文字母、数字或下划线组成。每项包含独立模式的配置字段，省略 `key/id/type/goto/_editor`。步骤用 `{"type":"develop","id":"learn","key":"rain_blade","library":true}` 引用。同一编号不得同时定义在步骤和库中。导出时重新生成 `development_projects`，手工修改此运行时表不会改变定义。
+
+`enabled` 默认为 `true`。设为 `false` 只在游戏的锻造和炼丹候选列表隐藏该项目。解锁、进度、前置关系、扩展回调和编辑器内的选择列表都不受影响。已装备时仍可以切回基础项目。DLL 独立安装，作品包不会执行自带的 C# 代码。
+
+`template` 支持原版编号或 `new_Melee`、`new_Cloth`、`new_Knife`、`new_Ball`、`new_Trap`、`new_Medi`、`new_Poison`。全新类别使用独立的游戏项目。可选 `icon` 引用 `user:` 图片。每条 `levels` 记录含正整数 `points`，可选 `stats` 数组中的每条增减含游戏属性 `key` 和整数 `delta`。`reset_max` 控制是否在满级后重置。`from_project` 仅允许同类且不得循环依赖。`required_level` 指切换前的项目最低等级。`refund_percent` 为切出本项目时返还的点数百分比，0～100，缺省沿用游戏算法。
+
+```json
+{"type":"develop","id":"learn","key":"rain_blade","name":"听雨短剑","template":"new_Melee","points":10,"money":20,"sect":1,"notify":true,"unlock_text":"获得听雨短剑图纸","levels":[{"points":10,"stats":[{"key":"dexterity","delta":1}]},{"points":20,"stats":[{"key":"dexterity","delta":2}]}]}
+```
+
+`extension` 是另行安装的 [C# 扩展](../../samples/development-csharp/README.md) 注册编号，`args` 是原样传递的字符串。运行时不解析包内 DLL 或 C# 源码作为开发扩展。相同项目编号在不同节点须使用相同定义。读档按当前等级上限校正旧进度，不重新发放升级属性。

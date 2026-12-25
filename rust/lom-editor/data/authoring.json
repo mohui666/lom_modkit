@@ -180,7 +180,7 @@
   "ENUM_SETS_SRC": {
     "character_title_action": [["keep", "保持不变"], ["set", "设置称号"], ["hide", "隐藏称号"], ["reset", "恢复原称号"]],
     "character_name_action": [["keep", "保持不变"], ["set", "设置姓名"], ["reset", "恢复原名"]],
-    "develop_template": [["Poison_01", "炼毒 · 赤炼砂"], ["Poison_10", "炼毒 · 乌水仙"], ["Poison_11", "炼毒 · 三阴虫草胶"], ["Poison_20", "炼毒 · 彼岸仙香"], ["Medi_01", "炼丹 · 南蝥礜石散"], ["Medi_02", "炼丹 · 穿心龙胆汤"], ["Medi_03", "炼丹 · 胡椒粉丸"], ["Medi_04", "炼丹 · 乖乖水"], ["Medi_05", "炼丹 · 睡丹"], ["Medi_22", "炼丹 · 万灵油"], ["Knife_01", "锻造 · 平射 · 脱手镖"], ["Knife_10", "锻造 · 平射 · 铁橄榄"], ["Knife_11", "锻造 · 平射 · 飞梭"], ["Knife_12", "锻造 · 平射 · 袖里箭"], ["Knife_20", "锻造 · 平射 · 飞煌石"], ["Knife_21", "锻造 · 平射 · 无形箭"], ["Ball_01", "锻造 · 抛射 · 鞭炮"], ["Ball_10", "锻造 · 抛射 · 神奇球"], ["Ball_11", "锻造 · 抛射 · 流星箭"], ["Ball_20", "锻造 · 抛射 · 雷火弹"], ["Melee_01", "锻造 · 武器 · 唐门小剑"], ["Melee_10", "锻造 · 武器 · 唐门菁英小剑"], ["Melee_11", "锻造 · 武器 · 切鱼刀"], ["Melee_12", "锻造 · 武器 · 金钱剑"], ["Melee_20", "锻造 · 武器 · 唐门传承小剑"], ["Melee_21", "锻造 · 武器 · 玉霄神匕"], ["Melee_22", "锻造 · 武器 · 沥泉小剑"], ["Melee_30", "锻造 · 武器 · 唐门祖师剑"], ["Melee_90", "锻造 · 武器 · 完竟剑"], ["Cloth_01", "锻造 · 防具 · 唐门制服"], ["Cloth_10", "锻造 · 防具 · 护心镜"], ["Cloth_11", "锻造 · 防具 · 轻量化"], ["Cloth_20", "锻造 · 防具 · 密密缝"], ["Cloth_21", "锻造 · 防具 · 纸甲"], ["Cloth_22", "锻造 · 防具 · 牛皮制服"], ["Cloth_23", "锻造 · 防具 · 乌蚕宝衣"], ["Cloth_24", "锻造 · 防具 · 逆鳞宝衣"], ["Trap_01", "锻造 · 陷阱 · 似草针"], ["Trap_10", "锻造 · 陷阱 · 地鸣雷"], ["Trap_11", "锻造 · 陷阱 · 猛火油柜"]],
+    "develop_template": [["new_Melee", "全新 · 武器"], ["new_Cloth", "全新 · 防具"], ["new_Knife", "全新 · 平射"], ["new_Ball", "全新 · 抛射"], ["new_Trap", "全新 · 陷阱"], ["new_Medi", "全新 · 炼丹"], ["new_Poison", "全新 · 炼毒"], ["Poison_01", "炼毒 · 赤炼砂"], ["Poison_10", "炼毒 · 乌水仙"], ["Poison_11", "炼毒 · 三阴虫草胶"], ["Poison_20", "炼毒 · 彼岸仙香"], ["Medi_01", "炼丹 · 南蝥礜石散"], ["Medi_02", "炼丹 · 穿心龙胆汤"], ["Medi_03", "炼丹 · 胡椒粉丸"], ["Medi_04", "炼丹 · 乖乖水"], ["Medi_05", "炼丹 · 睡丹"], ["Medi_22", "炼丹 · 万灵油"], ["Knife_01", "锻造 · 平射 · 脱手镖"], ["Knife_10", "锻造 · 平射 · 铁橄榄"], ["Knife_11", "锻造 · 平射 · 飞梭"], ["Knife_12", "锻造 · 平射 · 袖里箭"], ["Knife_20", "锻造 · 平射 · 飞煌石"], ["Knife_21", "锻造 · 平射 · 无形箭"], ["Ball_01", "锻造 · 抛射 · 鞭炮"], ["Ball_10", "锻造 · 抛射 · 神奇球"], ["Ball_11", "锻造 · 抛射 · 流星箭"], ["Ball_20", "锻造 · 抛射 · 雷火弹"], ["Melee_01", "锻造 · 武器 · 唐门小剑"], ["Melee_10", "锻造 · 武器 · 唐门菁英小剑"], ["Melee_11", "锻造 · 武器 · 切鱼刀"], ["Melee_12", "锻造 · 武器 · 金钱剑"], ["Melee_20", "锻造 · 武器 · 唐门传承小剑"], ["Melee_21", "锻造 · 武器 · 玉霄神匕"], ["Melee_22", "锻造 · 武器 · 沥泉小剑"], ["Melee_30", "锻造 · 武器 · 唐门祖师剑"], ["Melee_90", "锻造 · 武器 · 完竟剑"], ["Cloth_01", "锻造 · 防具 · 唐门制服"], ["Cloth_10", "锻造 · 防具 · 护心镜"], ["Cloth_11", "锻造 · 防具 · 轻量化"], ["Cloth_20", "锻造 · 防具 · 密密缝"], ["Cloth_21", "锻造 · 防具 · 纸甲"], ["Cloth_22", "锻造 · 防具 · 牛皮制服"], ["Cloth_23", "锻造 · 防具 · 乌蚕宝衣"], ["Cloth_24", "锻造 · 防具 · 逆鳞宝衣"], ["Trap_01", "锻造 · 陷阱 · 似草针"], ["Trap_10", "锻造 · 陷阱 · 地鸣雷"], ["Trap_11", "锻造 · 陷阱 · 猛火油柜"]],
     "character_profile_op": [["meet", "认识人物"], ["forget", "隐藏人物资料"], ["unlock_biography", "解锁传记页"], ["lock_biography", "锁定传记页"]],
     "player_appearance": [
       [
@@ -2023,7 +2023,17 @@
     },
     "develop": {
       "label": "解锁自定义开发项目",
-      "fields": [["key","项目编号","str",false],["name","项目名称","str",false],["template","开发原型","enum:develop_template",false],["description","项目说明","str",true],["money","每点花费","int",false],["points","每级点数","int",false],["sect","门派规模","int",false]]
+      "fields": [
+        ["key","项目编号","str",false],["library","引用用户内容","bool",true],["enabled","在游戏开发列表中显示","bool",true],
+        ["name","项目名称","str",true],["template","开发类别或原型","enum:develop_template",true],
+        ["description","项目说明","str",true],["icon","作品图标","user_image",true],
+        ["money","每点花费","int",true],["points","每级点数","int",true],["sect","门派规模","int",true],
+        ["levels","等级与奖励","list",true],["reset_max","满级重置","bool",true],
+        ["required_level","前置等级","int",true],["from_project","前置项目编号","str",true],
+        ["refund_percent","切换返还比例","int",true],["notify","解锁提示","bool",true],
+        ["unlock_text","解锁提示文字","str",true],
+        ["extension","扩展编号","str",true],["args","传给插件的参数","str",true]
+      ]
     },
     "character_profile": {
       "label": "人物资料解锁",
@@ -3999,7 +4009,7 @@
       "text": ""
     },
     "character_title": {"character":"player","action":"keep","name_action":"keep","name":"新姓名","title":"新称号"},
-    "develop": {"key": "project1", "name": "新开发项目", "template": "Melee_01", "description": "", "money": 1, "points": 10, "sect": 1},
+    "develop": {"key": "project1", "name": "新开发项目", "template": "new_Melee", "notify": true, "description": "", "money": 1, "points": 10, "sect": 1},
     "character_profile": {"character":"","op":"meet"},
     "rotate": {
       "character": "",

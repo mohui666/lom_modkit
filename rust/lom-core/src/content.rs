@@ -786,6 +786,16 @@ fn normalize_gameplay_metadata(data: &Value, meta: &mut Value) -> Result<()> {
     Ok(())
 }
 
+/// Story images and development icons share the same project image library.
+pub(crate) fn node_image_field(node: &Value) -> Option<&'static str> {
+    match text(node, "type") {
+        "develop" => Some("icon"),
+        "custom_cg" | "overlay" if node["action"] == "hide" => None,
+        "background" if matches!(text(node, "action"), "fadeout" | "clear") => None,
+        _ => Some("image"),
+    }
+}
+
 /// References which participate in the 1.4 gameplay content contract.
 pub fn gameplay_references(node: &Value) -> Vec<(&str, &'static str, &str)> {
     let mut refs = Vec::new();

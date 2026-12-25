@@ -706,10 +706,14 @@ impl App {
                 });
             }
             Destination::Asset(path) => {
+                self.development_panel.open = false;
                 self.center = Center::Assets;
                 self.asset_selection = path;
             }
-            Destination::Assets => self.center = Center::Assets,
+            Destination::Assets => {
+                self.development_panel.open = false;
+                self.center = Center::Assets;
+            }
             Destination::Events => self.center = Center::Events,
             Destination::Game => {
                 self.center = Center::Tools;
@@ -779,10 +783,17 @@ impl App {
         ui.heading(tr("素材管理"));
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_label(self.center == Center::Assets, tr("作品素材"))
+                .selectable_label(self.center == Center::Assets && !self.development_panel.open, tr("作品素材"))
                 .clicked()
                 && self.apply_pending_drafts()
             {
+                self.development_panel.open = false;
+                self.center = Center::Assets;
+            }
+            if ui.selectable_label(self.center == Center::Assets && self.development_panel.open, "开发项目")
+                .clicked() && self.apply_pending_drafts()
+            {
+                self.development_panel.open = true;
                 self.center = Center::Assets;
             }
             for (page, label) in [

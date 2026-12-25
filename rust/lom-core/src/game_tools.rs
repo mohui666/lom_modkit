@@ -67,7 +67,7 @@ pub fn validate_root(root: &Path) -> Result<()> {
 pub fn plugin_dir(root: &Path) -> PathBuf {
     root.join("BepInEx/plugins/MortalModHost")
 }
-fn confined(root: &Path, relative: &Path) -> Result<PathBuf> {
+pub(crate) fn confined(root: &Path, relative: &Path) -> Result<PathBuf> {
     ensure!(
         !relative.as_os_str().is_empty()
             && relative

@@ -500,6 +500,10 @@ fn manifest_inner(m: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) fn validate_development_entry(node: &Value) -> Result<()> {
+    let kind = fields(node)?;
+    extra(node, kind, editor_data(), true)
+}
 fn fields(node: &Value) -> Result<&str> {
     fields_in_context(node, false)
 }
@@ -1490,10 +1494,50 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
     match ntype {
         "develop" => {
             let key = s(n, "key");
-            ensure!(!key.is_empty() && key.len() <= 48 && key.bytes().all(|c|c.is_ascii_alphanumeric() || c == b'_'), "项目编号请使用 1～48 位英文字母、数字或下划线");
+            ensure!(crate::development::valid_key(key), "项目编号请使用 1～48 位英文字母、数字或下划线");
+            if n["library"] == true {
+                for field in node_schema()["nodes"]["develop"]["optional"].as_object().unwrap().keys() {
+                    ensure!(field == "library" || !has(n, field), "开发项目 {key} 已引用用户内容，请在项目库设置 {field}");
+                }
+                return Ok(());
+            }
+            for field in array(&node_schema()["nodes"]["develop"]["inline_required"]) {
+                let field = field.as_str().unwrap();
+                ensure!(has(n,field), "开发项目 {key} 缺少 {field}，引用用户内容时请设 library=true");
+            }
             ensure!(nonblank(&n["name"]), "开发项目名称不能为空");
             for k in ["points","money","sect"] {
                 ensure!(n[k].as_i64().is_some_and(|x| x >= if k=="money" {0} else {1} && x <= i32::MAX as i64), "开发项目 {k} 需为有效整数，点数和门派规模至少为 1，花费不能为负");
+            }
+            if nonempty(&n["icon"]) {
+                user_ref(&n["icon"], "开发图标")?;
+            }
+            if has(n, "required_level") {
+                ensure!(n["required_level"].as_u64().is_some_and(|x| x <= i32::MAX as u64), "前置等级须为非负整数");
+            }
+            if has(n, "refund_percent") {
+                ensure!(n["refund_percent"].as_u64().is_some_and(|x| x <= 100), "返还比例须为 0～100 的整数");
+            }
+            let extension = s(n, "extension");
+            ensure!(extension.is_empty() || crate::development::extension_id(extension), "C# 扩展编号请使用字母、数字、下划线和点，例如 mymod.blade");
+            ensure!(!extension.is_empty() || !nonempty(&n["args"]), "填写扩展参数前请指定 C# 扩展编号");
+            let mut total = 0_i64;
+            for (index, level) in array(&n["levels"]).iter().enumerate() {
+                let label = format!("开发项目 {key} 第 {} 级", index + 1);
+                allowed(level, &["points", "stats"], &label)?;
+                let points = level["points"].as_i64().filter(|p| (1..=i32::MAX as i64).contains(p))
+                    .with_context(|| format!("{label} 的点数须为正整数"))?;
+                total += points;
+                ensure!(total <= i32::MAX as i64 && total * n["money"].as_i64().unwrap() <= i32::MAX as i64,
+                    "{label} 累计点数或花费超过游戏整数范围，请降低点数或花费");
+                ensure!(!has(level, "stats") || level["stats"].is_array(), "{label} 的属性必须是列表");
+                for stat in array(&level["stats"]) {
+                    allowed(stat, &["key","delta"], &label)?;
+                    ensure!(array(&catalog["stats"]).iter().any(|entry| entry["id"] == stat["key"]),
+                        "{label} 属性不存在，请重新选择属性");
+                    ensure!(stat["delta"].as_i64().is_some_and(|x| i32::try_from(x).is_ok()),
+                        "{label} 属性增减须为整数");
+                }
             }
         }
         "character_profile" => crate::character_profile::validate_node(n)?,

@@ -476,6 +476,7 @@ pub(crate) fn tool_tab<T: PartialEq>(
             .fill(ui.visuals().window_fill.lerp_to_gamma(accent, 0.14));
     }
     let mut response = ui.add(button);
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(selected));
     if response.clicked() && !selected {
         *value = next;
         response.mark_changed();

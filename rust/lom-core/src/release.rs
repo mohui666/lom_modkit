@@ -26,7 +26,7 @@ pub use stage::{
 };
 pub use statistics::{
     calculate_project_statistics, calculate_voice_coverage, referenced_asset_paths,
-    unused_asset_paths,
+    unused_asset_paths, unused_project_assets, statistics_with_manifest,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -166,12 +166,10 @@ fn content_specs(node: &Value) -> Vec<ContentSpec<'_>> {
                 .filter(|s| !s.is_empty()),
         });
     }
-    let image_active = !(["custom_cg", "overlay"].contains(&kind) && node["action"] == "hide"
-        || kind == "background" && ["fadeout", "clear"].contains(&text(node, "action")));
-    if image_active && !text(node, "image").is_empty() {
+    if let Some(field) = crate::content::node_image_field(node).filter(|f| !text(node, f).is_empty()) {
         refs.push(ContentSpec {
-            field: "image",
-            raw: text(node, "image"),
+            field,
+            raw: text(node, field),
             kind: "image",
             audio_kind: None,
             portrait: None,
@@ -232,7 +230,9 @@ fn audit_content(project: &Project) -> Vec<PreflightIssue> {
             }
         }
     }
-    for (sid, story) in &project.stories {
+    let library_story = json!({"nodes":crate::development::library_nodes(&project.manifest).collect::<Vec<_>>()});
+    let library_id = "manifest.json / development_library".to_owned();
+    for (sid, story) in project.stories.iter().chain(std::iter::once((&library_id, &library_story))) {
         for (parent, node) in crate::parallel::story_actions(story) {
             for mut r in content_specs(node) {
                 let nid = text(parent, "id");
@@ -567,6 +567,9 @@ pub fn run_preflight(
     runtime_version: &str,
 ) -> Vec<PreflightIssue> {
     let mut issues = Vec::new();
+    if let Err(error) = crate::development::collect(&project.manifest, &project.stories) {
+        issues.push(PreflightIssue::new("error","invalid_development_project","","",format!("{error:#}")));
+    }
     let catalog = match crate::validate::catalog_with_assets(&project.assets) {
         Ok(catalog) => Some(catalog),
         Err(error) => {
@@ -923,7 +926,7 @@ pub fn apply_release_profile(
         }
     }
     if let Some(assets) = bundled_assets {
-        for asset in unused_asset_paths(stories, assets) {
+        for asset in unused_project_assets(stories, manifest, assets) {
             if Path::new(&asset)
                 .extension()
                 .and_then(|s| s.to_str())

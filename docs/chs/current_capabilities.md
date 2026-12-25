@@ -1,6 +1,8 @@
 # 当前能力与边界
 
-下文记录 **1.8.8** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.8.8 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+下文记录 **1.8.9** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.8.9 Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.9) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+
+[外观设计](software_usage.md#自定义外观)支持全局、面板和控件配色，图片与 GIF 可绑定目标或自由放置。主题可通过界面、[CLI](cli_parameters.md#外观配色与贴图) 或 Python SDK 管理。自定义锻造和炼丹项目支持逐级属性、游戏列表显隐和 [C# 扩展](../../samples/development-csharp/README.md)。
 
 [智能压缩导出](software_usage.md#智能压缩导出)提供三种压缩档位。只有包内使用共享素材索引时，才会因该功能要求 Host 1.8.5。普通导出、F5 和安装包沿用原来的打包方式。
 

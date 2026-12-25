@@ -714,6 +714,18 @@ HRS.StoryPatch.PatchApplier 的 Parse(string) 和 Apply(string, List<Op>) 按原
 
 ### 自定义开发项目与普通音效淡出
 
+复核 `Mortal.Core.UpgradeItemData.GetCurrentEvolutionItems()` 从原有演化条目构造本次选择列表。用户项目的 `enabled` 只控制 Host 的 `DevelopmentProjects.Append` 是否追加候选。当前装备的项目即使隐藏也保留回到基础原型的入口。解锁、进度、存读档与扩展回调均不读取显示开关。
+
 用本机 Managed 的受影响类型复核。Mortal.Core.PlayerStatManagerData.GetUpgradeItemByKey(string) 依次查询 _weaponUpgradeItems 与 _poisonUpgradeItems，UpgradeItemCollectionData.Get(string) 返回匹配条目。UpgradeItemData.GetCurrentEvolutionItems() 提供下一层的 UpgradeDevelopItem 列表，DevelopPanel.CanDevelop() 检查 CheckConditions、RequiredLevel 和 NextItem.RequiredSectLevel。Host 按作品与项目键克隆 UpgradeItemData，保留效果、图标和等级数，改写副本 _key、_costMoney、_requiredSectlevel 与各级 _levelPoints。只给结果列表副本追加指向已解锁项目的选项。PlayerStatManagerData.Save(GameSave) 按 WeaponUpgradeItem 和 PoisonUpgradeItem 分类保存，Load(GameSave) 先 ResetData 再调用 UpgradeItemCollectionData.Set(string,int,int,bool)，恢复时先重建副本再沿用原 Setup。
 
 Mortal.Story.LuaManager.PlaySound(string) 从 _soundData.GetKey(name) 取键。Mortal.Core.SoundManager.PlaySound(string) 在单例 gameObject 上提交 Sound_ 加键名。AK.Wwise.Unity.API 的 AkSoundEngine.PostEvent(string,GameObject) 返回 uint 播放实例号，GetEventIDFromPlayingID(uint) 查询活动实例，StopPlayingID(uint,int) 按毫秒结束。仅跟踪 MOD 剧情的一次性音效。自定义 PCM 音效通过各自播放器独立改变音量。
+
+## 2026-12-25 开发项目、心情面板和原版战斗自动档
+
+使用本机 release_1.0.6001.5 逐类型核实。以下只记录入口和行为。
+
+- Mortal.Core.UpgradeItemData.Upgrade(int) 成功时先增级、清除当前点数、调用 UpgradeItemLevel.ModifyFlag()，再返回 true。UpdateStatus() 按 _resetWhenMaxLevel 重置。Setup(int,int,bool) 用于读档，不触发升级。独立项目用 CreateInstance 初始化等级和空的原生引用数组，原型项目仅修改克隆。新等级使用自己的 _levelPoints 和空 _flagModify、_talents。PlayerStatData.Add(GameStatType,int) 按 GameStat 的上下限增减。表单 54 个属性编号已与当前 GameStatType 的 StringValue 对照。
+- Mortal.Core.DevelopPanel.CanDevelop() 查询 UpgradeDevelopItem.CheckConditions()、RequiredLevel 与 NextItem.RequiredSectLevel。原版 RequiredLevel 在已开发时返回 0，故只对本包独立对象返回自定义门槛。DevelopCurrentItem() 实际从旧项目 GetTotalReturnCostPoints()/GetTotalReturnCostMoney() 读取返还值，然后 ResetDevelop、SetCurrentUpgradeItem 和 Init。点数比例据此仅覆盖旧项目的 GetTotalReturnCostPoints()，不改变原版银两算法。
+- PlayerStatManagerData.Load(GameSave) 经 UpgradeItemCollectionData.Set(string,int,int,bool) 恢复项目。先重建独立实例，再在 Load 结束后通知插件。PlayerStatManagerData.SetCurrentUpgradeItem(UpgradeItemType,string) 会在初始化新项目之前触发。Mortal.Story.StoryMainUI.DisplayMessageText(string) 交给 Mortal.Core.GameMessagePanel.DisplayMessage(string) 实例化提示。
+- Mortal.Story.StoryStageController.SetDimmed(Fungus.Character,bool) 压暗时隐藏面板，恢复亮度时不调用 ShowMood。Show(Fungus.PortraitOptions) 的非零淡入或位移分支也会隐藏面板。CharacterMoodPanel.OnEnable() 会清空左右图标。仅对 MOD 演出在恢复焦点、过渡完成或面板重新启用后重新匹配，沿用 StoryCharacterController.ShowMood()、当前表情和原有手动覆盖。
+- SaveSystem.AutoSaveBattleData() 写入 auto_battle，GetAutoSaveData(string) 提供带来源手动槽的 AutoGameSave。AutoLoadGameData(string) 直接使用 GameSave 进入读档流程。PR #123 在任何槽位和场景变化前验证自动档，保留 MOD 战斗、损坏记录和来源槽检查。
