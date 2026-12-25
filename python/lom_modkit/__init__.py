@@ -91,6 +91,15 @@ class Node:
             if not _valid(tags[key], value):
                 allowed = _SCHEMA["enums"].get(tags[key], tags[key])
                 raise TypeError(f"{type(self).__name__}.{key}: expected {allowed}, got {value!r}")
+        if self.kind == "develop":
+            if fields.get("library"):
+                extra = fields.keys() - {"library", "key", "goto", "_editor"}
+                if extra:
+                    raise TypeError(f"Develop: configure {sorted(extra)} on the library entry")
+            else:
+                for key in spec.get("inline_required", ()):
+                    if key not in fields:
+                        raise TypeError(f"Develop: missing {key!r} or set library=True")
         if self.kind == "dim" and (fields.get("all") is True) == ("character" in fields):
             raise TypeError("Dim: specify a character or set all=True")
         if self.kind == "branch":
@@ -198,9 +207,30 @@ class Chapter:
                 "title": self.title, "start": self.start, "nodes": _plain(self.nodes)}
 
 
+class DevelopmentProject:
+    """One reusable project definition. Use unlock() in any chapter."""
+
+    def __init__(self, *, key: str, name: str, template: str, money=1, points=10, sect=1,
+                 enabled=True, **settings):
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,48}", key):
+            raise ValueError("Invalid development project key")
+        if set(settings) & {"type", "id", "goto", "_editor", "library"}:
+            raise TypeError("Only development settings belong in a library entry")
+        node = Develop(key=key, name=name, template=template, money=money, points=points,
+                       sect=sect, enabled=enabled, **settings)
+        self.key = key
+        self.settings = {k: v for k, v in node.fields.items() if k != "key"}
+
+    def unlock(self, *, id=None, goto=None):
+        return Develop(id=id, key=self.key, library=True, **({} if goto is None else {"goto": goto}))
+
+    def to_dict(self):
+        return deepcopy(self.settings)
+
+
 class Project:
     def __init__(self, *, id: str, name: str, chapters, author="作者", version="1.0.0",
-                 entry=None, mode="story", target=None, scenario=None, assets=None, manifest=None):
+                 entry=None, mode="story", target=None, scenario=None, assets=None, manifest=None, development_library=()):
         if not isinstance(id, str) or not re.fullmatch(r"[a-z0-9_-]{1,64}", id):
             raise ValueError("Project.id must use 1-64 lowercase letters, digits, underscores or hyphens")
         for key, value in (("name", name), ("author", author), ("version", version)):
@@ -217,6 +247,15 @@ class Project:
             raise ValueError(f"Project.entry refers to missing chapter: {entry}")
         self.recipe = {"mode": mode, "manifest": {**(manifest or {}), "id": id, "name": name,
                        "author": author, "version": version, "entry": entry}, "stories": stories}
+        if development_library:
+            library = deepcopy(self.recipe["manifest"].get("development_library", {}))
+            for entry in development_library:
+                if not isinstance(entry, DevelopmentProject):
+                    raise TypeError("development_library expects DevelopmentProject objects")
+                if entry.key in library:
+                    raise ValueError(f"Duplicate development project: {entry.key}")
+                library[entry.key] = entry.to_dict()
+            self.recipe["manifest"]["development_library"] = library
         if target is not None:
             self.recipe["target"] = target
         if scenario is not None:
@@ -294,6 +333,12 @@ class CLI:
         playtest/playtest-event/render-video/capture-effects execute game operations only when explicitly called.
         """
         request = _plain(request)
+        if command == "appearance":
+            if "input" in request:
+                request["input"] = str(Path(request["input"]).resolve())
+            for sticker in request.get("stickers", []):
+                if "path" in sticker:
+                    sticker["path"] = str(Path(sticker["path"]).resolve())
         for key in ("project", "game", "runtime", "output", "library", "cache_dir", "video", "reuse_from"):
             if key in request:
                 request[key] = str(Path(request[key]).resolve())
@@ -301,6 +346,25 @@ class CLI:
             path = Path(directory) / "request.json"
             path.write_text(json.dumps(request, ensure_ascii=False, allow_nan=False), encoding="utf-8")
             return self.run(command, path)
+
+    def appearance(self, action="list", **options):
+        """Manage local editor skins, or query their contract with action="schema"."""
+        if action == "schema" and not options:
+            return self.run("appearance", "schema")
+        return self.operation("appearance", action=action, **options)
+
+    def csharp_export(self, extension, output):
+        """Create a new editable C# project below output without overwriting."""
+        return self.operation("csharp-export", extension=extension, output=output)
+
+    def csharp_build(self, extension, project, game):
+        """Run dotnet build on an explicitly trusted local project, without installing."""
+        return self.operation("csharp-build", extension=extension, project=project, game=game)
+
+    def csharp_install(self, extension, project, game, *, replace=False, sha256=None):
+        """Install a compiled plugin into BepInEx/plugins with the game closed."""
+        return self.operation("csharp-install", extension=extension, project=project, game=game,
+                              replace=replace, **({} if sha256 is None else {"sha256": sha256}))
 
     def open_editor(self, project, *, output=None, script=None, node=None):
         request = {"project": project}
@@ -334,7 +398,7 @@ class CLI:
         return self.operation("asset-query", **options)
 
 
-__all__ = ["CLI", "CLIError", "Node", "Chapter", "Project", "Option", "NODE_TYPES", "VERSION",
+__all__ = ["CLI", "CLIError", "DevelopmentProject", "Node", "Chapter", "Project", "Option", "NODE_TYPES", "VERSION",
            *[cls.__name__ for cls in NODE_TYPES.values()]]
 from .authoring import *
 from .authoring import __all__ as _authoring_exports

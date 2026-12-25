@@ -1,6 +1,6 @@
 # CLI 命令与参数
 
-本文对应 1.8.8。主入口 `lom-editor.exe --cli COMMAND ... --json`，不需要 Python；Windows 正式附件只有内置组件的 exe。独立 `lomc` 提供下表的核心命令；操作类命令由编辑器提供。Python 调用方法见 [接口参考](python_api.md)。SDK 根目录的 `README.md` 对应仓库创作指南，两份参考文件与它同目录。
+本文对应 1.8.9。主入口 `lom-editor.exe --cli COMMAND ... --json`，不需要 Python；Windows 正式附件只有内置组件的 exe。独立 `lomc` 提供下表的核心命令；操作类命令由编辑器提供。Python 调用方法见 [接口参考](python_api.md)。SDK 根目录的 `README.md` 对应仓库创作指南，两份参考文件与它同目录。
 
 所有 JSON 输出为 UTF-8，退出码：0 成功；1 参数／校验／执行失败；水印未检出为 2。命令失败输出 `{ok:false,errors:[...]}` 或 `{ok:false,issues:[...]}`。issues 带 severity/code/story_id/node_id/message。--json 可放命令前后。自动化不要解析默认中文文本输出。
 
@@ -37,7 +37,7 @@
 | `detect-watermark IMAGE` | 无 | 图片来源水印检测 |
 | `detect-watermark-video VIDEO` | --ffmpeg 路径、--interval 秒默认2、--max-frames 默认12 | 视频检测，需可用 FFmpeg |
 
-工程请求字段：source（可选旧工程）、mode（新建模式）、target（原版补丁目标）、manifest（顶层合并）、stories（完整替换章节集合）、scenario（完整替换，null移除）、assets（路径或内嵌JSON）、remove_assets（明确移除路径）。完整示例见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.8/docs/chs/ai_cli.md#工程请求字段)，SDK 中为本地 `README.md`。相对 source/资源路径相对请求文件；-o 相对命令工作目录。
+工程请求字段：source（可选旧工程）、mode（新建模式）、target（原版补丁目标）、manifest（顶层合并）、stories（完整替换章节集合）、scenario（完整替换，null移除）、assets（路径或内嵌JSON）、remove_assets（明确移除路径）。完整示例见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.9/docs/chs/ai_cli.md#工程请求字段)，SDK 中为本地 `README.md`。相对 source/资源路径相对请求文件；-o 相对命令工作目录。
 
 `schema catalog --filter 关键词` 不区分大小写，匹配条目的 ID、名称和其他文本／数字，以及映射目录的条目键；不按目录分类名称筛选。命中时保留整条记录和 schema 编号，无匹配的分类保留空数组／对象。省略 --filter 仍返回完整目录。
 
@@ -49,12 +49,33 @@
 .\lom-editor.exe --cli project-read .\作品 -o .\project.json --summary --json
 ```
 
+## 开发项目与 C# 扩展
+
+编辑器和独立 `lomc` 均支持下列三个命令，每次传一个 UTF-8 请求文件。相对路径从请求文件所在目录解析。导出 C# 工程无需游戏。编译、安装需指向 Windows 游戏目录，先通过编辑器将 Host 更新到 1.8.9 或更高版本。
+
+| 命令 | 请求示例 | 返回结果 |
+| --- | --- | --- |
+| `csharp-export` | `{"extension":"example.rain","output":"plugins"}` | 新建子目录，在 `project` 返回路径，已存在时拒绝覆盖 |
+| `csharp-build` | `{"extension":"example.rain","project":"plugins/LoM.Development.example.rain","game":"D:/Games/LegendOfMortal"}` | 通过 .NET SDK 编译受信任的本地工程，返回 `dll` 和 `sha256` |
+| `csharp-install` | 与编译请求相同，可另加 `sha256` 和布尔值 `replace` | 退出游戏后安装到 `BepInEx/plugins`，返回 `target` 和 `changed` |
+
+```powershell
+lom-editor.exe --cli csharp-export create.json --json
+lom-editor.exe --cli csharp-build build.json --json
+lom-editor.exe --cli csharp-install install.json --json
+```
+
+安装时建议传入编译结果中的 `sha256`。相同 DLL 重复安装返回 `changed=false`，替换同名不同内容需显式传 `replace=true`。仅编译自己信任的工程。构建脚本和游戏插件均可执行本机代码。
+
+`schema project` 描述 `manifest.development_library`。项目编号映射到配置，剧情引用形如 `{"id":"learn","type":"develop","key":"rain_blade","library":true}`。用 `schema nodes` 查字段、`inline_required` 和 `develop_template` 枚举。复用时只修改库中定义。`enabled=false` 只隐藏游戏里的锻造或炼丹候选项，剧情仍会解锁，扩展仍可执行。未使用库的旧步骤保留原有字段。
+
 ## 编辑器操作命令
 
 先执行 `lom-editor.exe --cli automation-schema --json` 查询当前实际契约。以下统一为 `COMMAND REQUEST.json --json`；字段名以 JSON 中的名称为准，不转换为同名短选项。相对路径按请求文件所在目录解析。
 
 | 命令 | 必填字段 | 可选字段 | 行为 |
 | --- | --- | --- | --- |
+| `appearance` | action | 见下方外观命令 | 查询控件、批量调色和布置贴图、切换与分享主题 |
 | `open-editor` | project | output、script、node | 读取工程／包／Lua，必要时另存目录，打开新窗口并定位，返回pid |
 | `asset-query` | 无 | project、library、game、kind、query、id、portrait、position、limit、offset、thumbnail_size、cache_dir | 按关键词查询素材，返回图片／缩略图、画布、透明边界和有出处的锚点／裁切信息 |
 | `preview` | project、script、node | library、game | 返回离线最终预览状态及模拟／渲染／素材能力说明；不生成图片 |
@@ -95,6 +116,66 @@ output 省略时直接打开原输入，不自动保存。打开目标不存在�
 `playtest/playtest-event/render-video/capture-effects/install-play-bundle` 有游戏副作用；普通 build/export/preview 不会自动执行这些命令。实际音画、随机事件、战斗与存档结果由作者实机验收。
 
 `playtest` 与 `prepare-playtest` 可在指定的战斗或结果步骤传入 `simulate_result`，取 `win`、`lose` 或适用的 `draw`。省略时正常试玩。模拟通过临时包直接进入对应分支，正式工程和导出内容保持原样。切勿把模拟结果计为正常战斗通过。
+
+### 外观、配色与贴图
+
+使用 Windows 单文件编辑器或其他平台的 `lom-editor`。以下命令只操作编辑器主题库，不修改 MOD 工程。
+
+```powershell
+.\lom-editor.exe --cli appearance schema --json
+.\lom-editor.exe --cli appearance list --json
+.\lom-editor.exe --cli appearance targets --json
+.\lom-editor.exe --cli appearance .\theme.json --json
+.\lom-editor.exe --cli appearance get "松间灯火" --json
+.\lom-editor.exe --cli appearance apply "松间灯火" --json
+.\lom-editor.exe --cli appearance reset --json
+```
+
+把以下内容保存为 `theme.json`，将 `lantern.gif` 放在同一目录。只调整配色时可以省略整个 `stickers` 数组。
+
+```json
+{
+  "action": "create",
+  "name": "松间灯火",
+  "base": "mist",
+  "apply": true,
+  "colors": [
+    {"slot": "background", "color": "#E5EFEB"},
+    {"target": "commands", "slot": "background", "color": "#174B4E"},
+    {"target": "commands", "slot": "ink", "color": "#F4FBF8"},
+    {"target": "commands", "slot": "fill", "state": "hover", "color": "#307A74"}
+  ],
+  "stickers": [
+    {"op": "add", "path": "lantern.gif", "target": "chapters", "layer": "back", "center": [0.76, 0.77], "size": [130, 130], "rotation": -8, "opacity": 198}
+  ]
+}
+```
+
+`appearance schema` 列出所有内置主题 ID、面板、状态和颜色项。请求中的 `library` 可指定独立的测试主题库，省略时使用本机编辑器的主题库。路径相对于请求 JSON 所在目录。CLI 切换在编辑器下次启动时生效。编辑器已打开时，可重新打开「外观设计 → 主题库」并选择已保存的主题。
+
+| action | 字段和效果 |
+| --- | --- |
+| `list`、`get` | 列出主题或读取配色、贴图参数，不返回图片内容。用 UUID 或唯一名称作为 `id`。读取时省略 `id` 取当前主题。 |
+| `targets` | 查询默认编辑布局。可传 `project`、`script`、`node`、`width`、`height`、`query`、`settings`，用 `base` 或 `id` 选择配色布局。返回可见目标的名称、位置和可复用的 `target` 字符串。 |
+| `create`、`edit`、`copy` | 新建需要 `name`，编辑需要 `id`，复制需要两者。支持 `base`、`colors`、`stickers` 和 `apply`。整批修改校验通过后写入。 |
+| `apply`、`reset`、`delete` | 按 `id` 启用主题，恢复内置外观，或按 `id` 删除未启用主题。恢复内置外观会保留主题文件。 |
+| `check`、`import` | 传 `input` 校验或导入 .lomtheme 文件，含图片解码。导入生成独立副本，可加 `name` 和 `apply`。 |
+| `export` | 传 `output` 指定 .lomtheme 路径，省略 `id` 导出当前主题。仅 `overwrite: true` 允许覆盖。 |
+
+**定位单个控件**　用 `{"action":"targets","project":"./作品","query":"设置"}` 查询。将对应行的 `target` 原样复制到颜色项或贴图中。默认目标为 `window`，也可用 `commands`、`chapters`、`central_panel`、`preview` 等面板名。查询按指定工程离线排版，不读取正在操作的窗口。语言、控件名称或布局变动时可能需要重新查询。
+
+**配色**　`fill`、`ink`、`border` 支持 `normal`、`hover`、`pressed`、`selected`、`disabled`。其余颜色使用默认状态 `normal`。支持 `#RRGGBB`、`#RRGGBBAA` 和 `inherit`。写 `"slot":"replace:#112233"` 可替换指定原色。
+
+**贴图**　按数组顺序执行，`index` 从 0 开始。同层内索引越大越靠前。`add` 提供 PNG、JPG 或 GIF 的 `path`，`set`、`copy`、`remove` 提供 `index`，`move` 另需目标索引 `to`。`center` 是相对坐标，`[0.5,0.5]` 表示居中。`size` 为界面逻辑宽高，`opacity` 为 0 至 255，`rotation` 按度数设置，`layer` 为 `front` 或 `back`，`fit` 和 `visible` 控制铺满与显示。
+
+```json
+{
+  "action": "edit",
+  "id": "松间灯火",
+  "colors": [{"target": "commands", "slot": "fill", "state": "hover", "color": "inherit"}],
+  "stickers": [{"op": "set", "index": 0, "center": [0.3, 0.4], "opacity": 128}]
+}
+```
 
 ### 游戏原生视频
 
@@ -180,4 +261,4 @@ Windows 正式 exe 内置专用于原生导出的精简 FFmpeg，保留 H.264、
 
 可选 `developer_mode=true` 必须同时设置 `include_official_events=true`。它为本次隔离事件测试授权游戏内的开发者跳转入口；进入养成后按默认 F8，勾选开发测试，可改日期或从原版章节开头开始。`developer_mode` 不写回作者工程，也不重建更早的历史或改变事件的条件、概率、优先级。此功能的实时请求使用 `format=3`，并要求完整的跟踪事件字段；旧 Host 会明确拒绝它，常规事件请求仍保持 `format=2`。离线 `prepare-event-playtest` 只准备包，不表示已经授权运行中的游戏。
 
-1.6.0 顶层 `lom-editor --help`／`--version` 直接输出文字，不准备组件、不打开窗口。查询不支持该顶层入口的旧版时使用 `lom-editor --cli --version`，避免误开窗口。版本变化以对应 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8) 为准，仓库不保留版本 notes。
+1.6.0 顶层 `lom-editor --help`／`--version` 直接输出文字，不准备组件、不打开窗口。查询不支持该顶层入口的旧版时使用 `lom-editor --cli --version`，避免误开窗口。版本变化以对应 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.9) 为准，仓库不保留版本 notes。

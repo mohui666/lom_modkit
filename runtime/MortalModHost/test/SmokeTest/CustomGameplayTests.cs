@@ -139,8 +139,61 @@ namespace MortalModHost
                 "换包后不能冒认旧决斗 checkpoint");
             Require(!GameplayCheckpointStore.TryLoadAddon("001", new[] { first, second }, out owner, out checkpoint),
                 "原版档不能被当作附加 MOD checkpoint");
+            CheckAddonBattleLoads(stateRoot, second, automatic, manual, other);
             Console.WriteLine("PASS custom gameplay: definition validation, addon state isolation, save-as/autosave snapshots and checkpoint ownership (offline)");
         }
+
+        private static void CheckAddonBattleLoads(string root, ModPackage addon, string automatic,
+            string manual, string other)
+        {
+            ModPackage owner;
+            var packages = new[] { addon };
+            GameplayCheckpoint Resolve(string scene, string key, bool modStory = false)
+                => GameplayCheckpointStore.ResolveAddonLoad(automatic, manual, packages, scene, key,
+                    modStory, false, out owner);
+
+            // The preceding save belongs to this package and this manual slot.
+            Require(Resolve("Combat", GameplaySession.ModCombatKey, true)?.Node == "fight"
+                && owner == addon, "必须使用已校验的附加 MOD 决斗上下文");
+            Reject<InvalidOperationException>(() => GameplayCheckpointStore.ResolveAddonLoad(
+                automatic, other, packages, "Combat", GameplaySession.ModCombatKey, true, false, out _));
+            Reject<InvalidOperationException>(() => Resolve("Battle", GameplaySession.ModBattleKey));
+            Reject<InvalidOperationException>(() => GameplayCheckpointStore.ResolveAddonLoad(
+                automatic, manual, new[] { Package(addon.Id, 'C') }, "Combat", "1813_01", false, false, out _));
+
+            GameplaySession.Prepare(addon, "battle", "main", "siege", "win", "lose");
+            GameplayCheckpointStore.Save(addon, automatic, manual);
+            GameplaySession.Reset();
+            Require(Resolve("Battle", GameplaySession.ModBattleKey, true)?.Node == "siege",
+                "附加 MOD 战役应恢复自身的上下文");
+
+            // A native fight overwrites the previous mod fight in the same automatic slot.
+            GameplayCheckpointStore.Save(addon, automatic, manual);
+            Require(Resolve("Combat", "1813_01") == null && owner == null,
+                "原版＋MOD 中的原版决斗自动档无需导入时间或 MOD 上下文");
+            Require(Resolve("Battle", "3001") == null && owner == null,
+                "原版＋MOD 中的原版战役自动档应可直接读取");
+            Reject<InvalidOperationException>(() => Resolve("Combat", GameplaySession.ModCombatKey));
+            Reject<InvalidOperationException>(() => Resolve("Battle", GameplaySession.ModBattleKey));
+            Reject<InvalidOperationException>(() => Resolve("Combat", "1813_01", true));
+            Reject<InvalidOperationException>(() => Resolve("Battle", ""));
+            Reject<InvalidOperationException>(() => GameplayCheckpointStore.ResolveAddonLoad(
+                manual, null, packages, "Combat", "1813_01", false, false, out _));
+            Require(GameplayCheckpointStore.ResolveAddonLoad(manual, null, packages, "Battle",
+                "0000", false, true, out _) == null, "已标记的原版战斗导入档仍可读取");
+
+            CustomImageRuntime.ActiveBackgroundReference = "user:demo.woods";
+            GameplayCheckpointStore.Save(addon, automatic, manual);
+            CustomImageRuntime.ActiveBackgroundReference = "";
+            Require(Resolve("Combat", "1813_01")?.StoryBackground == "user:demo.woods",
+                "原版战斗应保留独立的剧情背景");
+            Reject<InvalidOperationException>(() => Resolve("Combat", GameplaySession.ModCombatKey));
+            File.WriteAllText(Path.Combine(root, automatic + ".gameplay.json"), "{");
+            Reject<InvalidOperationException>(() => Resolve("Combat", "1813_01"));
+            GameplayCheckpointStore.Clear(addon, automatic);
+            Console.WriteLine("PASS addon battle loads: vanilla autosaves, imported battles and invalid checkpoints (offline)");
+        }
+
         private static CustomGameplayDefinition Parse(string json, string type)
         {
             return CustomGameplayDefinition.Parse((Dictionary<string, object>)MiniJson.Parse(json), type);

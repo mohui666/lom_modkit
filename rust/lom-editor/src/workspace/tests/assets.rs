@@ -940,3 +940,105 @@ fn large_cg_import_keeps_both_original_files_and_reopens() {
         println!("{id} preserved {} bytes", bytes.len());
     }
 }
+
+#[test]
+fn development_library_flow_can_switch_sections_and_undo_without_losing_drafts() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    app.center = Center::Assets;
+    app.development_panel.open = true;
+    let frame = |app: &mut App, width: f32, events: Vec<egui::Event>| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(width, 1400.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.assets(ui));
+            },
+        )
+    };
+    let mut output = frame(&mut app, 1200., vec![]);
+    let event = click_named_option(&output, "＋ 新建项目");
+    frame(&mut app, 1200., vec![event]);
+    assert_eq!(app.development_panel.key, "project1");
+    let original = app.project.manifest["development_library"]["project1"].clone();
+    for width in [1200., 620.] {
+        for label in ["等级与奖励", "前置与返还", "C# 扩展", "基础属性"] {
+            output = frame(&mut app, width, vec![]);
+            let event = click_named_option(&output, label);
+            frame(&mut app, width, vec![event]);
+            assert_eq!(
+                app.project.manifest["development_library"]["project1"], original,
+                "{label}"
+            );
+        }
+        assert_eq!(app.development_panel.section, 0);
+    }
+    output = frame(&mut app, 1200., vec![]);
+    let event = click_named_option(&output, "在游戏开发列表中显示");
+    frame(&mut app, 1200., vec![event]);
+    app.track();
+    app.flush();
+    assert_eq!(
+        app.project.manifest["development_library"]["project1"]["enabled"],
+        false
+    );
+    app.undo();
+    assert_eq!(
+        app.project.manifest["development_library"]["project1"],
+        original
+    );
+    app.redo();
+    assert_eq!(
+        app.catalog.development_library["project1"]["enabled"],
+        false
+    );
+    output = frame(&mut app, 1200., vec![]);
+    let event = click_named_option(&output, "插入解锁步骤");
+    frame(&mut app, 1200., vec![event]);
+    let node = &app.story()["nodes"][app.selected];
+    assert_eq!(node["type"], "develop");
+    assert_eq!(node["key"], "project1");
+    assert_eq!(node["library"], true);
+    assert!(node.get("template").is_none());
+}
+
+#[test]
+fn development_library_conversion_preserves_flow_and_refuses_conflicting_definitions() {
+    let mut app = app();
+    let mut a = app.catalog.new_node("develop", "a".into());
+    a["goto"] = json!("b");
+    a["_editor"] = json!({"note":"保留"});
+    let mut b = app.catalog.new_node("develop", "b".into());
+    b["key"] = json!("a");
+    b["money"] = json!(25);
+    let original = json!({"story_schema":2,"id":"main","title":"测试","start":"a","nodes":[a,b,{"type":"end","id":"done"}]});
+    app.project.stories.insert("main".into(), original.clone());
+    let def = lom_core::development::definition(&a);
+    app.store_development("a", def.clone(), true);
+    assert!(app.error.take().is_some());
+    assert_eq!(app.project.stories["main"], original);
+    assert!(app.project.manifest["development_library"]
+        .get("a")
+        .is_none());
+    app.project.stories.get_mut("main").unwrap()["nodes"][1]["money"] = a["money"].clone();
+    app.track();
+    app.flush();
+    app.store_development("a", def.clone(), true);
+    let story = &app.project.stories["main"];
+    assert_eq!(story["nodes"][0]["_editor"], a["_editor"]);
+    assert_eq!(story["nodes"][0]["goto"], "b");
+    assert_eq!(story["nodes"][1]["library"], true);
+    assert_eq!(app.project.manifest["development_library"]["a"], def);
+    app.undo();
+    assert_eq!(app.project.stories["main"]["nodes"][0], a);
+    assert!(app.project.manifest["development_library"]
+        .get("a")
+        .is_none());
+}

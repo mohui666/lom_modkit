@@ -2,11 +2,13 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.8.8 · Windows x64 · 只需一个 exe**
+**当前版本 1.8.9 · Windows x64 · 只需一个 exe**
 
-在剧情里[解锁自定义锻造和炼丹项目、淡出普通音效](docs/chs/software_usage.md#自定义开发与音效淡出)。[MOD 管理器](docs/chs/software_usage.md#旧-mod-管理)可批量导入旧作品。想换上「圣诞夜」，打开「设置 → 常规 → 界面主题」。
+按 `Ctrl + Alt + T` 打开[外观设计](docs/chs/software_usage.md#自定义外观)，为面板、控件调色，布置图片和 GIF，或通过 [CLI](docs/chs/cli_parameters.md#外观配色与贴图) 批量管理主题。
 
-退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认版本为 1.8.8 后重启。旧作品可以继续打开。
+在「素材管理 → 开发项目」[新建锻造和炼丹项目](docs/chs/software_usage.md#自定义开发与音效淡出)，设置等级、解锁提示与游戏列表可见性。需要额外逻辑时可接入 [C# 扩展](samples/development-csharp/README.md)。
+
+退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认版本为 1.8.9 后重启。旧作品可以继续打开。
 
 在「导出作品」中打开[智能压缩导出](docs/chs/software_usage.md#智能压缩导出)，可选无损、均衡或极限，先查看压缩前后的实际大小，再另存为新的 `.lommod`。原工程和素材保持不变。共享重复素材时，玩家需要 Host 1.8.5 或更高版本。
 
@@ -26,7 +28,7 @@
 
 [练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
 
-[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.8/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.8/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8) · [全部文档](docs/README.md)
+[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.9/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.9/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.9) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -39,7 +41,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.8，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.9，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |

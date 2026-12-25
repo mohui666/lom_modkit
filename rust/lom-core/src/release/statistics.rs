@@ -39,10 +39,26 @@ pub fn unused_asset_paths(stories: &Stories, assets: &[String]) -> Vec<String> {
         .cloned()
         .collect()
 }
+fn library_icons(manifest:&Value) -> impl Iterator<Item=&str> {
+    manifest["development_library"].as_object().into_iter().flat_map(|rows|rows.values())
+        .filter_map(|row|row["icon"].as_str().filter(|icon|icon.starts_with("user:")))
+}
+
+pub fn unused_project_assets(stories:&Stories,manifest:&Value,assets:&[String])->Vec<String>{
+    let paths: BTreeSet<_> = library_icons(manifest)
+        .filter_map(|icon| icon.strip_prefix("user:").map(|id|format!("assets/user/image/{id}/"))).collect();
+    unused_asset_paths(stories,assets).into_iter()
+        .filter(|asset| !paths.iter().any(|prefix|asset.starts_with(prefix))).collect()
+}
+
 pub fn calculate_project_statistics(stories: &Stories, assets: Option<&[String]>) -> Value {
+    statistics_with_manifest(stories,&Value::Null,assets)
+}
+
+pub fn statistics_with_manifest(stories: &Stories, manifest:&Value, assets: Option<&[String]>) -> Value {
     let mut types: BTreeMap<&str, usize> = BTreeMap::new();
     let mut chars = BTreeSet::new();
-    let mut images = BTreeSet::new();
+    let mut images: BTreeSet<String> = library_icons(manifest).map(str::to_owned).collect();
     let mut audio = BTreeSet::new();
     let mut dialogue = 0;
     let mut voiced = 0;
@@ -98,7 +114,7 @@ pub fn calculate_project_statistics(stories: &Stories, assets: Option<&[String]>
             }
         }
     }
-    let mut result = json!({"stories":stories.values().filter(|s|s.is_object()).count(),"nodes":types.values().sum::<usize>(),"node_types":types,"dialogue_count":dialogue,"choice_nodes":types.get("choice").copied().unwrap_or(0),"choice_options":options,"endings":endings,"characters":chars.len(),"images":images.len(),"audio":audio.len(),"voiced_dialogue":voiced,"unvoiced_dialogue":dialogue-voiced,"voice_coverage":if dialogue==0{0.0}else{voiced as f64/dialogue as f64*100.0},"unreachable_nodes":unreachable,"unused_assets":assets.map(|a|unused_asset_paths(stories,a).len())});
+    let mut result = json!({"stories":stories.values().filter(|s|s.is_object()).count(),"nodes":types.values().sum::<usize>(),"node_types":types,"dialogue_count":dialogue,"choice_nodes":types.get("choice").copied().unwrap_or(0),"choice_options":options,"endings":endings,"characters":chars.len(),"images":images.len(),"audio":audio.len(),"voiced_dialogue":voiced,"unvoiced_dialogue":dialogue-voiced,"voice_coverage":if dialogue==0{0.0}else{voiced as f64/dialogue as f64*100.0},"unreachable_nodes":unreachable,"unused_assets":assets.map(|a|unused_project_assets(stories,manifest,a).len())});
     if parallel_actions > 0 {
         result["parallel_actions"] = json!(parallel_actions);
     }

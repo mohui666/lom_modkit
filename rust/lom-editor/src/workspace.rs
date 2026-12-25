@@ -1,5 +1,7 @@
 //! Editor state, initialization and frame composition. See workspace/ for each workflow.
 pub(crate) mod address;
+mod appearance;
+pub(crate) use appearance::cli as appearance_cli;
 mod assets;
 mod background_save;
 mod chapter_navigation;
@@ -11,6 +13,7 @@ mod clipboard_assets;
 mod compression;
 mod cues;
 mod desk;
+mod development_library;
 mod dialogs;
 mod dialogue_tools;
 mod echo;
@@ -315,6 +318,7 @@ struct App {
     screenshot: Option<PathBuf>,
     frame: usize,
     asset_selection: String,
+    development_panel: development_library::Panel,
     asset_import_dialog: Option<AssetImportDialog>,
     video_dialog: Option<video_export::Dialog>,
     movie: video_review::Review,
@@ -507,13 +511,14 @@ pub fn run() -> eframe::Result {
                     && !matches!(
                         panel,
                         "preview-route"
-                            | "settings"
+                            | "settings" | "appearance" | "stickers"
                             | "defaults"
                             | "content"
                             | "commands"
                             | "problems"
                             | "tabs"
                             | "video"
+                            | "development" | "development-levels" | "development-requirements" | "development-csharp"
                             | "support"
                             | "audio"
                             | "game"
@@ -527,7 +532,7 @@ pub fn run() -> eframe::Result {
                     )
                 {
                     eprintln!(
-                        "--screenshot-panel 需要 preview-route/settings/defaults/content/commands/problems/tabs/video/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/settings/appearance/stickers/defaults/content/commands/problems/tabs/video/development/development-levels/development-requirements/development-csharp/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -561,7 +566,9 @@ pub fn run() -> eframe::Result {
     let wide_capture = screenshot.is_some() && args.iter().any(|arg| arg == "--wide-capture");
     if screenshot.is_some() {
         viewport = viewport.with_active(false);
-        if wide_capture {
+        if args.iter().any(|arg| arg == "--narrow-capture") {
+            viewport = viewport.with_inner_size([720., 840.]).with_clamp_size_to_monitor_size(false);
+        } else if wide_capture {
             viewport = viewport
                 .with_inner_size([1660., 980.])
                 .with_clamp_size_to_monitor_size(false);
@@ -621,6 +628,13 @@ pub fn run() -> eframe::Result {
                     Some("content") => app.open_global_search(&cc.egui_ctx),
                     Some("game") => app.open_tool_page(ToolPage::Game),
                     Some("mod-library")=>{app.open_tool_page(ToolPage::Game);app.tools_panel.show_mod_library();}
+                    Some(panel @ ("development"|"development-levels"|"development-requirements"|"development-csharp")) => {
+                        app.development_panel.section = match panel {
+                            "development-levels" => 1, "development-requirements" => 2, "development-csharp" => 3, _ => 0
+                        };
+                        app.center = Center::Assets;
+                        app.development_panel.open = true;
+                    }
                     Some(kind @ ("support" | "audio")) => {
                         app.center = Center::Assets;
                         let prefix = format!("assets/user/{kind}/");
@@ -654,11 +668,15 @@ pub fn run() -> eframe::Result {
             } else if app.check_updates_on_startup && app.screenshot.is_none() {
                 app.updater.check_on_startup(&cc.egui_ctx);
             }
-            Ok(Box::new(tabs::Workspace::new(
+            let capture = app.screenshot.is_some();
+            let mut workspace = tabs::Workspace::new(
                 &cc.egui_ctx,
                 app,
                 screenshot_panel.as_deref() == Some("tabs"),
-            )))
+            );
+            workspace.load_appearance(&cc.egui_ctx, !capture || screenshot_theme.is_none(),
+                capture.then_some(screenshot_panel.as_deref()).flatten());
+            Ok(Box::new(workspace))
         }),
     )
 }
@@ -764,6 +782,7 @@ impl App {
             error = Some(crate::error_ui::capture(e));
         }
         catalog.sync_assets(&p.assets);
+        catalog.development_library = p.manifest["development_library"].clone();
         catalog.sync_story_titles(&p.stories);
         let snap = snapshot(&p);
         let base = user_root().join("rust/recovery");
@@ -929,6 +948,7 @@ impl App {
             screenshot,
             frame: 0,
             asset_selection: String::new(),
+            development_panel: Default::default(),
             asset_import_dialog: None,
             video_dialog: None,
             movie: Default::default(),
@@ -961,6 +981,56 @@ impl App {
         };
         app.repair_legacy_portrait_overrides();
         app
+    }
+}
+
+impl App {
+    fn status_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("status")
+            .frame(surface(ctx, false))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if shell::studio::active(ctx) {
+                        let (r, _) =
+                            ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
+                        let c = if self.dirty() {
+                            Color32::from_rgb(191, 128, 44)
+                        } else {
+                            shell::accent_for(ctx)
+                        };
+                        ui.painter().circle_filled(r.center(), 4., c);
+                    }
+                    self.save_indicator(ui);
+                    if lom_core::hrs::present(&self.project.manifest) || lom_core::hhg::present(&self.project.manifest) {
+                        let flag = egui::Id::new("hrs-native-view");
+                        if ui.button(if lom_core::hhg::present(&self.project.manifest) { "4.17 原生指令 · 只读" } else { "HRS 原生指令 · 只读" }).clicked() {
+                            ctx.data_mut(|d| d.insert_temp(flag,true));
+                        }
+                    }
+                    self.review_button(ui);
+                    if !self.status.is_empty() {
+                        ui.separator();
+                        ui.add(
+                            egui::Label::new(RichText::new(&self.status).small()).truncate(),
+                        )
+                        .on_hover_text(&self.status);
+                    }
+                    self.tools_panel.status_ui(ui);
+                    ui.separator();
+                    if ui
+                        .selectable_label(
+                            self.problems_open,
+                            crate::i18n::message(
+                                "usability.problems.title",
+                                &[("count", self.diagnostics.len().to_string())],
+                            ),
+                        )
+                        .clicked()
+                    {
+                        self.problems_open = !self.problems_open;
+                    }
+                });
+            });
     }
 }
 
@@ -1110,51 +1180,7 @@ impl eframe::App for App {
             self.toolbar(ctx);
         }
         if !clean {
-            egui::TopBottomPanel::bottom("status")
-                .frame(surface(ctx, false))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if shell::studio::active(ctx) {
-                            let (r, _) =
-                                ui.allocate_exact_size(Vec2::splat(10.), egui::Sense::hover());
-                            let c = if self.dirty() {
-                                Color32::from_rgb(191, 128, 44)
-                            } else {
-                                shell::accent_for(ctx)
-                            };
-                            ui.painter().circle_filled(r.center(), 4., c);
-                        }
-                        self.save_indicator(ui);
-                        if lom_core::hrs::present(&self.project.manifest) || lom_core::hhg::present(&self.project.manifest) {
-                            let flag = egui::Id::new("hrs-native-view");
-                            if ui.button(if lom_core::hhg::present(&self.project.manifest) { "4.17 原生指令 · 只读" } else { "HRS 原生指令 · 只读" }).clicked() {
-                                ctx.data_mut(|d| d.insert_temp(flag,true));
-                            }
-                        }
-                        self.review_button(ui);
-                        if !self.status.is_empty() {
-                            ui.separator();
-                            ui.add(
-                                egui::Label::new(RichText::new(&self.status).small()).truncate(),
-                            )
-                            .on_hover_text(&self.status);
-                        }
-                        self.tools_panel.status_ui(ui);
-                        ui.separator();
-                        if ui
-                            .selectable_label(
-                                self.problems_open,
-                                crate::i18n::message(
-                                    "usability.problems.title",
-                                    &[("count", self.diagnostics.len().to_string())],
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.problems_open = !self.problems_open;
-                        }
-                    });
-                });
+            self.status_bar(ctx);
             self.problems_panel(ctx);
         }
         self.poll_movie(ctx);

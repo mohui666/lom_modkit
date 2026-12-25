@@ -324,7 +324,8 @@ pub fn prepare(project: &Project, spec: &Value) -> Result<Project> {
         {"id":"notice","type":"message","text":notice},
         {"id":"ready","type":"end"}]}),
     );
-    preview.manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":lom_core::game_tools::PREVIEW_ID,"campaign_id":lom_core::game_tools::PREVIEW_ID,"name":"编辑器事件测试","version":"0.0.0-preview","author":"lom_modkit","description":"临时测试状态","entry":setup,"play_mode":"sandbox","min_host_version":"1.5.11","campaign":{"new_game":true,"disable_official_events":!spec["include_official_events"].as_bool().unwrap_or(false)}});
+    let manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":lom_core::game_tools::PREVIEW_ID,"campaign_id":lom_core::game_tools::PREVIEW_ID,"name":"编辑器事件测试","version":"0.0.0-preview","author":"lom_modkit","description":"临时测试状态","entry":setup,"play_mode":"sandbox","min_host_version":"1.5.11","campaign":{"new_game":true,"disable_official_events":!spec["include_official_events"].as_bool().unwrap_or(false)}});
+    crate::playtest::replace_manifest(&mut preview.manifest, manifest);
     lom_core::scenario::validate(config, &preview.manifest, &preview.stories)?;
     Ok(preview)
 }
@@ -442,6 +443,36 @@ mod tests {
         event["priority"] = json!(4);
         event["when"] = json!({"all":[{"source":"stat","key":"action","op":"ge","value":2}]});
         project
+    }
+
+    #[test]
+    fn development_library_survives_story_and_event_preparation() {
+        let mut project = entry_project();
+        project.manifest["development_library"] = json!({
+            "blade":{"name":"听雨剑","template":"new_Melee","points":5,"money":2,"sect":1,
+                     "enabled":false,"extension":"example.rain","args":"double"}
+        });
+        let script = project.manifest["entry"].as_str().unwrap().to_owned();
+        let story = project.stories.get_mut(&script).unwrap();
+        story["nodes"].as_array_mut().unwrap().insert(0,
+            json!({"id":"diagram","type":"develop","library":true,"key":"blade"}));
+        story["start"] = json!("diagram");
+        let original = project.clone();
+        let event = prepare_request(&project, &json!({"event_id":"opening","entry_mode":"boundary"})).unwrap();
+        let ordinary = crate::tools_panel::prepare_preview_with_mode(
+            project.clone(), &script, "diagram", &crate::playtest::Mode::Normal,
+        ).unwrap();
+        for preview in [ordinary, event.project] {
+            assert_eq!(preview.manifest["development_library"], project.manifest["development_library"]);
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("preview.lommod");
+            preview.export(&path).unwrap();
+            let pkg = Project::open(&path).unwrap();
+            assert_eq!(pkg.manifest["id"], lom_core::game_tools::PREVIEW_ID);
+            assert_eq!(pkg.manifest["development_projects"]["blade"]["enabled"], false);
+            assert_eq!(pkg.manifest["development_projects"]["blade"]["extension"], "example.rain");
+        }
+        assert_eq!(project, original);
     }
 
     #[test]

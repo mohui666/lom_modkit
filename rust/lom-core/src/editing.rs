@@ -79,6 +79,7 @@ fn category(node: &Value, field: &str, value: &str) -> Option<&'static str> {
         return Some(match leaf {
             "character" | "mood_character" => "character",
             "voice" | "music" => "voice",
+            "icon" if kind == "develop" => "image",
             "image" => "image",
             _ if matches!(kind, "music" | "sound") => "voice",
             _ => "content_ref",
@@ -178,6 +179,13 @@ pub fn references(
                 }
         })
         .collect();
+    if kind == "content" || kind == "image" {
+        for (key, row) in manifest["development_library"].as_object().into_iter().flatten() {
+            if row["icon"] == symbol {
+                found.push(hit("image", "manifest.json", Some(key), &format!("development_library.{key}.icon"), symbol));
+            }
+        }
+    }
     if kind == "story" && manifest["entry"] == symbol {
         found.insert(0, hit("story", symbol, None, "manifest.entry", symbol));
     }

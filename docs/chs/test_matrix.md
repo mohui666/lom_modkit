@@ -1,6 +1,6 @@
 # 测试入口与验证边界
 
-本版变化见 [1.8.8 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.8)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.8.9 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.9)。本页记录测试入口、观察结果和覆盖范围。
 
 ## 智能压缩导出
 
@@ -52,6 +52,10 @@
 
 ## 界面主题与预览定位
 
+1. 打开「设置 → 常规 → 自定义外观」，给同一按钮设置全局、区域、控件颜色。依次检查常规、悬停、按下、选中与禁用。保存两套主题，切换并重启，核对配置与作用范围。
+2. 添加静态图片和 GIF，分别绑定窗口、面板和控件。调整窗口大小，检查锚点跟随、前后层次与点击穿透。确认 Esc 取消拖动，隐藏目标时贴图消失。导出并在独立主题库中重新导入。
+3. 用 `--cli appearance targets` 查询控件。批量修改中加入一张不存在的图片，检查错误包含操作序号，原主题仍可加载。运行 Python SDK 测试并核对 `automation-schema`。
+
 分别用紧凑、卡片和旧布局打开同一工程，核对已选色卡和重启后的主题。新布局下点击进度条首尾、连续拖动并切章，核对选中步骤与预览是否一致。单步章节不应跳到越界位置。
 
 ## 舞台画面和动态效果
@@ -74,14 +78,14 @@
 
 ## 对白、组合援助与任务刷新
 
-1. 使用当前全节点样例（11 章、282 步、76 种节点）检查表单、编译、重开与源码匹配。旧版 1.6.26、1.7.2、1.7.4 工程和包分别测试打开、编辑、另存和重开，重新计算完整性字段的无关 Lua 仍应拒绝。
+1. 使用当前全节点样例（11 章、284 步、77 种节点）检查表单、编译、重开与源码匹配。旧版 1.6.26、1.7.2、1.7.4 工程和包分别测试打开、编辑、另存和重开，重新计算完整性字段的无关 Lua 仍应拒绝。
 2. 在「对白」切换明体、行书、明体，查看自动接续时的叠字及下一句的字号。打开旧包，确认各条原版指令独立成步，切换字体只修改选中的「选择对话框」。
 3. 用「套用共舞…」依次测试取消和确认。检查迴避 +30 持续生效、扰乱独立判定、下一场加成清除。另用原版常驻援助及自定义状态组合确认单图标行为。短局的随机次数不能代替概率边界单元测试。
 4. 在游戏 1.0.6001.5 的隔离存档中核对战役手动、自动读档与剧情返回自由场景的任务刷新。旧版无参接口由 Host 离线用例覆盖。
 
 ## 创作、重开与性能回归
 
-先生成[全节点样例](../../samples/showcase3/README.md)。本次样例包含 11 章、282 步、76 种节点。按[创作工具](author_tools.md)里的送信、决斗和拆章练习分别核对编辑器与导出包。
+先生成[全节点样例](../../samples/showcase3/README.md)。本次样例包含 11 章、284 步、77 种节点。按[创作工具](author_tools.md)里的送信、决斗和拆章练习分别核对编辑器与导出包。
 
 ```powershell
 cargo run --locked -p lomc --example build_showcase3 -- out/showcase3-native
@@ -122,7 +126,7 @@ cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --noca
 | 样例预览 | `cargo run --locked -p lom-editor -- --smoke-preview samples/showcase3` | 逐节点校验、编译与预览状态模拟；明确返回未渲染，preview_states 不代表图片数 |
 | 舞台出图 | 编辑器 `--cli render-preview`／`render-previews` | 实际绘制纯编辑器舞台和对照图，报告缺失素材；不运行游戏、不继承原版前置章 UI，也不等于人工看图 |
 | 跟踪试玩 | `playtest`／`playtest-event` 后查询 `playtest-status` | 区分请求、Host 收件、Lua／节点和事件入口证据；状态查询成功不代表画面验收 |
-| 样例生成与包检查 | `lomc` 的 `build_showcase3` example 和 `inspect` | 源 JSON 校验、76 类型覆盖、打包、包内源码与 Lua 一致性 |
+| 样例生成与包检查 | `lomc` 的 `build_showcase3` example 和 `inspect` | 源 JSON 校验、77 类型覆盖、打包、包内源码与 Lua 一致性 |
 | Mac 应用构建 | `sh scripts/build-macos.sh` | 原生程序、应用资源、签名检查与内置预览烟测；GUI 仍需另外打开检查 |
 | C# 离线回归 | `dotnet run --project runtime/MortalModHost/test/SmokeTest/SmokeTest.csproj --configuration Release` | 使用离线测试工程；不启动 Unity，也不验证真实游戏生命周期 |
 | Windows 原生工具 | `scripts/build-windows.ps1 -NoArchive` | 使用正式 Host DLL 构建；构建、自动化与实际 UI 结果分开记录 |

@@ -32,6 +32,14 @@
       "op": "play"
     },
     {
+      "id": "sound_fade",
+      "kind": "sound",
+      "name": "",
+      "op": "fadeout",
+      "seconds": 0.5,
+      "type": "sound"
+    },
+    {
       "id": "audio_preview_mix",
       "type": "parallel",
       "actions": [
@@ -176,6 +184,12 @@
       "type": "character_profile",
       "character": "user:showcase.lin_deng",
       "op": "meet"
+    },
+    {
+      "id": "develop_demo",
+      "key": "rain_blade",
+      "library": true,
+      "type": "develop"
     },
     {
       "id": "show3",

@@ -334,8 +334,15 @@
       "optional": {"title": "str", "name_action": "character_name_action", "name": "str", "wait_after": "num"}
     },
     "develop": {
-      "required": {"key":"str","name":"str","template":"develop_template","money":"num","points":"num","sect":"num"},
-      "optional": {"description":"str"}
+      "required": {"key":"str"},
+      "inline_required": ["name","template","money","points","sect"],
+      "optional": {
+        "library":"bool", "enabled":"bool",
+        "name":"str","template":"develop_template","money":"num","points":"num","sect":"num",
+        "description":"str", "icon":"str", "levels":"list", "reset_max":"bool",
+        "required_level":"num", "refund_percent":"num", "from_project":"str",
+        "notify":"bool", "unlock_text":"str", "extension":"str", "args":"str"
+      }
     },
     "character_profile": {
       "required": {"character":"str","op":"character_profile_op"},
@@ -885,7 +892,7 @@
   "enums": {
     "character_title_action": ["keep", "set", "hide", "reset"],
     "character_name_action": ["keep", "set", "reset"],
-    "develop_template": ["Poison_01", "Poison_10", "Poison_11", "Poison_20", "Medi_01", "Medi_02", "Medi_03", "Medi_04", "Medi_05", "Medi_22", "Knife_01", "Knife_10", "Knife_11", "Knife_12", "Knife_20", "Knife_21", "Ball_01", "Ball_10", "Ball_11", "Ball_20", "Melee_01", "Melee_10", "Melee_11", "Melee_12", "Melee_20", "Melee_21", "Melee_22", "Melee_30", "Melee_90", "Cloth_01", "Cloth_10", "Cloth_11", "Cloth_20", "Cloth_21", "Cloth_22", "Cloth_23", "Cloth_24", "Trap_01", "Trap_10", "Trap_11"],
+    "develop_template": ["new_Melee", "new_Cloth", "new_Knife", "new_Ball", "new_Trap", "new_Medi", "new_Poison", "Poison_01", "Poison_10", "Poison_11", "Poison_20", "Medi_01", "Medi_02", "Medi_03", "Medi_04", "Medi_05", "Medi_22", "Knife_01", "Knife_10", "Knife_11", "Knife_12", "Knife_20", "Knife_21", "Ball_01", "Ball_10", "Ball_11", "Ball_20", "Melee_01", "Melee_10", "Melee_11", "Melee_12", "Melee_20", "Melee_21", "Melee_22", "Melee_30", "Melee_90", "Cloth_01", "Cloth_10", "Cloth_11", "Cloth_20", "Cloth_21", "Cloth_22", "Cloth_23", "Cloth_24", "Trap_01", "Trap_10", "Trap_11"],
     "character_profile_op": ["meet", "forget", "unlock_biography", "lock_biography"],
     "music_op": [
       "play",

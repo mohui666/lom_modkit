@@ -656,6 +656,7 @@ impl App {
         self.scenario_selection = Default::default();
         self.advanced = Default::default();
         self.content_panel.reset();
+        self.development_panel = Default::default();
         self.vanilla = Default::default();
         self.original_context = Default::default();
         self.compose = None;
@@ -678,6 +679,7 @@ impl App {
         self.preview_elapsed = None;
         self.remember_source();
         self.catalog.sync_assets(&self.project.assets);
+        self.catalog.development_library = self.project.manifest["development_library"].clone();
         self.catalog.sync_story_titles(&self.project.stories);
         self.current = self.project.manifest["entry"]
             .as_str()

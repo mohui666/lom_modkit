@@ -9,7 +9,7 @@ use std::{
 };
 
 pub fn schema() -> Value {
-    json!({"request":"COMMAND request.json --json; paths are relative to request.json",
+    let mut schema = json!({"request":"COMMAND request.json --json; paths are relative to request.json",
         "extract-assets":{"required":["game","output"],"result":"private preview library under output"},
         "extract-story":{"required":["game"],"optional":["target"],"result":"script/translations, or chapter list if target omitted"},
         "extract-routes":{"required":["game"],"result":"official chapter routes"},
@@ -29,7 +29,10 @@ pub fn schema() -> Value {
         "prepare-event-playtest":{"required":["project","event_id","output"],"optional":["entry_mode","source_script","year","month","stage","values","include_official_events","developer_mode"],"result":"isolated event scenario .lommod, preserving conditions and priorities; no game writes or original context execution"},
         "playtest-event":{"required":["project","event_id","game"],"optional":["entry_mode","source_script","year","month","stage","values","include_official_events","developer_mode","runtime"],"side_effect":"installs a temporary event campaign and starts real scheduling; developer_mode explicitly enables in-game navigation in its isolated slot and requires original events"},
         "playtest-status":{"required":["game","request_id"],"result":"one status snapshot with execution evidence, last host observation and current process presence"},
-        "playtest":{"required":["project","script","game"],"optional":["node","runtime","simulate_result"],"side_effect":"installs preview/Host and starts playback; returns a queryable request_id, not a claim of visual acceptance"}})
+        "playtest":{"required":["project","script","game"],"optional":["node","runtime","simulate_result"],"side_effect":"installs preview/Host and starts playback; returns a queryable request_id, not a claim of visual acceptance"}});
+    schema["appearance"] = crate::workspace::appearance_cli::schema();
+    schema.as_object_mut().unwrap().extend(lom_core::development_tools::schema().as_object().unwrap().clone());
+    schema
 }
 
 pub fn run(args: &[String]) -> Option<Result<Value>> {
@@ -37,13 +40,23 @@ pub fn run(args: &[String]) -> Option<Result<Value>> {
     if command == "automation-schema" {
         return Some(Ok(schema()));
     }
+    if command == "appearance" {
+        let rest: Vec<_> = args.iter().map(String::as_str).filter(|arg| *arg != "--json").skip(1).collect();
+        if let Some(result) = crate::workspace::appearance_cli::simple(&rest) {
+            return Some(result);
+        }
+    }
     if !schema().get(command).is_some_and(Value::is_object) {
         return None;
     }
     Some((|| {
         let rest: Vec<_> = args.iter().filter(|arg| arg.as_str() != "--json").collect();
         ensure!(rest.len() == 2, "{command} 需要一个请求 JSON 文件");
-        let path = Path::new(rest[1]).canonicalize()?;
+        let path = if command.starts_with("csharp-") {
+            std::path::absolute(rest[1])?
+        } else {
+            Path::new(rest[1]).canonicalize()?
+        };
         let request = load_json(&path)?;
         execute(command, &request, path.parent().unwrap())
     })())
@@ -88,6 +101,9 @@ fn worker(game: &Path, args: &[String]) -> Result<Value> {
 }
 
 pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Value> {
+    if command.starts_with("csharp-") {
+        return lom_core::development_tools::execute(command,request,base);
+    }
     let contract = schema();
     let spec = contract.get(command).context("未知自动化命令")?;
     for key in request.as_object().context("请求必须是对象")?.keys() {
@@ -144,6 +160,7 @@ pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Val
             status["visual_review_performed"] = json!(false);
             Ok(status)
         }
+        "appearance" => crate::workspace::appearance_cli::execute(request, base),
         "asset-query" => crate::asset_query::query(request, base),
         "video-seek"|"video-note"=>{
             crate::video_render::timeline::locate(&file(base,request,"video")?,request,command=="video-note")

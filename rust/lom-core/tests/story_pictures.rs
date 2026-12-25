@@ -135,3 +135,58 @@ fn released_picture_package_can_be_edited_saved_exported_and_reopened() {
     package::write_package(entries, &tampered).unwrap();
     assert!(Project::open(&tampered).is_err());
 }
+
+#[test]
+fn development_icon_survives_release_and_removal_checks() -> anyhow::Result<()> {
+    for managed in [false, true] {
+        let mut p = picture_project("image", "picture");
+        let def = json!({"name":"配置","points":10,"template":"new_Medi","money":1,"sect":1,"icon":"user:demo.art"});
+        let mut node = json!({"id":"show","type":"develop","key":"pill"});
+        if managed {
+            node["library"] = json!(true);
+            p.manifest["development_library"]["pill"] = def;
+        } else {
+            node.as_object_mut()
+                .unwrap()
+                .extend(def.as_object().unwrap().clone());
+        }
+        p.stories.get_mut("main").unwrap()["nodes"] = json!([node,{"id":"end","type":"end"}]);
+        let issues = release::run_preflight(&p, release::Profile::Release, "1.8.9");
+        assert!(
+            !issues.iter().any(|issue| matches!(
+                issue.code.as_str(),
+                "unused_content"
+                    | "unused_critical_asset"
+                    | "missing_image"
+                    | "invalid_development_project"
+            )),
+            "{issues:?}"
+        );
+        let assets = p.assets.keys().cloned().collect::<Vec<_>>();
+        let stats = release::statistics_with_manifest(&p.stories, &p.manifest, Some(&assets));
+        assert_eq!(stats["images"], 1);
+        assert_eq!(stats["unused_assets"], 0);
+        let metadata = "assets/user/image/demo.art/content.json";
+        assert!(content_edit::remove(&mut p, metadata).is_err());
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("icon.lommod");
+        p.export(&file)?;
+        let reopened = Project::open_for_editing(&file)?;
+        assert!(reopened.assets.contains_key(metadata));
+        let row = if managed {
+            &mut p.manifest["development_library"]["pill"]
+        } else {
+            &mut p.stories.get_mut("main").unwrap()["nodes"][0]
+        };
+        row["icon"] = json!("user:demo.unknown");
+        let errors = release::run_preflight(&p, release::Profile::Release, "1.8.9");
+        for code in ["missing_image", "unused_content", "unused_critical_asset"] {
+            assert!(
+                errors.iter().any(|issue| issue.code == code),
+                "{code} {errors:?}"
+            );
+        }
+        assert!(p.export(&dir.path().join("missing.lommod")).is_err());
+    }
+    Ok(())
+}

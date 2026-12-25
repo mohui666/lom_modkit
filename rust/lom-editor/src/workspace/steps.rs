@@ -55,7 +55,7 @@ impl App {
             self.add_authored_node("native_action", Some(node));
         }
     }
-    fn add_authored_node(&mut self, kind: &str, preset: Option<Value>) {
+    pub(super) fn add_authored_node(&mut self, kind: &str, preset: Option<Value>) {
         if matches!(kind, "native_action" | "native_branch")
             && self.story().get("vanilla_import").is_some()
             && self.story()["vanilla_import"]["schema"] != 2
@@ -71,6 +71,9 @@ impl App {
         let mut node = self.new_story_node(kind);
         if let Some(Value::Object(preset)) = preset {
             let fields = node.as_object_mut().unwrap();
+            if kind == "develop" && preset.get("library") == Some(&Value::Bool(true)) {
+                fields.retain(|field,_| matches!(field.as_str(), "type" | "id"));
+            }
             fields.extend(preset);
             if lom_core::native_instructions::returns(&node) {
                 node.as_object_mut().unwrap().remove("wait_after");

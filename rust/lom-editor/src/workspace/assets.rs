@@ -21,7 +21,10 @@ impl App {
     }
 
     pub(super) fn assets(&mut self, ui: &mut egui::Ui) {
-        ui.strong(tr("作品素材"));
+        if self.development_panel.open {
+            self.show_development_library(ui);
+            return;
+        }
         self.inventory_ui(ui);
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
@@ -534,6 +537,7 @@ impl App {
         let key = format!("{prefix}/content.json");
         payload.insert(key.clone(), lom_core::project::Asset::from(lom_core::stable_json(&meta)?));
         self.project.assets.extend(payload);
+        self.development_panel.open = false;
         self.asset_selection = key;
         self.asset_dirty = true;
         self.status = format!("{}：{name}", tr("已导入"));

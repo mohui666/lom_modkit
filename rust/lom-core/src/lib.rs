@@ -5,6 +5,8 @@ pub mod analysis;
 pub mod builtin_music;
 pub mod character_profile;
 pub mod codegen;
+pub mod development;
+pub mod development_tools;
 pub mod conflicts;
 pub mod content;
 pub mod content_library;

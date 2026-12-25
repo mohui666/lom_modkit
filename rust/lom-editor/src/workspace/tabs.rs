@@ -34,6 +34,7 @@ struct Closing {
 }
 
 pub(super) struct Workspace {
+    appearance: Option<appearance::Studio>,
     tabs: Vec<Tab>,
     active: usize,
     next_id: u64,
@@ -269,6 +270,29 @@ impl Workspace {
         workspace
     }
 
+    pub(super) fn load_appearance(&mut self, ctx: &egui::Context, use_saved: bool, panel: Option<&str>) {
+        let mut studio = appearance::Studio::load(ctx,user_root().join("rust/appearance"),self.tabs[self.active].app.theme,use_saved);
+        if matches!(panel,Some("appearance"|"stickers")) {studio.show_designer(ctx,panel==Some("stickers"));}
+        self.appearance = Some(studio);
+    }
+
+    pub(super) fn appearance_frame(&mut self, ctx: &egui::Context) {
+        self.tabs[self.active].app.menu_toolbar(ctx);
+        self.strip(ctx);
+        let app = &mut self.tabs[self.active].app;
+        app.section_toolbar(ctx);
+        app.status_bar(ctx);
+        if app.story_panels_visible() {
+            app.sidebar(ctx);
+            app.step_palette(ctx);
+            app.right(ctx);
+        }
+        app.center(ctx);
+        if app.settings_open {
+            app.dialogs(ctx);
+        }
+    }
+
     fn with_session(ctx: &egui::Context, mut app: App, session_path: Option<PathBuf>) -> Self {
         let explicit_source = app.project.source.clone();
         let explicit_open = explicit_source.is_some()
@@ -276,6 +300,7 @@ impl Workspace {
             || app.source_browser.is_some();
         app.managed_tab = true;
         let mut workspace = Self {
+            appearance: None,
             tabs: vec![Tab {
                 id: 0,
                 app,
@@ -768,6 +793,9 @@ impl eframe::App for Workspace {
                 self.begin_close(Pending::Quit);
             }
         }
+        if let Some(studio) = &mut self.appearance {
+            studio.begin(ctx, &mut self.tabs[self.active].app.theme);
+        }
         self.tabs[self.active].app.shell.apply_layout(ctx);
         if !self.tabs[self.active].app.clean_screening() {
             self.tabs[self.active].app.menu_toolbar(ctx);
@@ -798,6 +826,9 @@ impl eframe::App for Workspace {
         }
         self.tabs[self.active].app.update(ctx, frame);
         self.actions(ctx);
+        if let Some(studio) = &mut self.appearance {
+            studio.finish(ctx, self.tabs[self.active].app.clean_screening());
+        }
         let session = self.session();
         if session != self.observed {
             self.observed = session;

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LoM.Development.example.rain</AssemblyName>
+    <GameRoot Condition="'$(GameRoot)'==''">C:\Program Files (x86)\Steam\steamapps\common\LegendOfMortal</GameRoot>
+    <Managed>$(GameRoot)/Mortal_Data/Managed</Managed>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Project.cs" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="$(GameRoot)/BepInEx/plugins/MortalModHost/MortalModHost.dll;$(GameRoot)/BepInEx/core/BepInEx.Core.dll;$(GameRoot)/BepInEx/core/BepInEx.Unity.Mono.dll;$(Managed)/Mortal.Core.dll;$(Managed)/UnityEngine.dll;$(Managed)/UnityEngine.CoreModule.dll;$(Managed)/netstandard.dll">
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

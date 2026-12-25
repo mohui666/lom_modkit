@@ -1423,7 +1423,7 @@ impl ToolsPanel {
             }
         });
         if !ready {
-            if ui.button("前往游戏配置，完成后即可安装作品").clicked(){self.manager.page=2;}
+            if ui.button(crate::i18n::tr("前往游戏配置，完成后即可安装作品")).clicked(){self.manager.page=2;}
         }
         if has_game && self.mod_scan.is_some() {
             ui.horizontal(|ui| {
@@ -1433,7 +1433,7 @@ impl ToolsPanel {
         } else if let Some(error) = &self.mods_error {
             crate::error_ui::show_with_actions(ui, error);
         } else if has_game && self.mods.rows.is_empty() {
-            ui.label("还没有安装标准 .lommod 包。");
+            ui.label(crate::i18n::tr("还没有安装标准 .lommod 包。"));
         }
         if self.mods_error.is_none() && self.mods.rows.iter().any(|m| m["enabled"] == true) {
             conflict_panel(ui, &self.mods.conflicts);
@@ -1456,7 +1456,7 @@ impl ToolsPanel {
                     if let Some(version)=item["manifest"]["version"].as_str(){ui.weak(format!("v{version}"));}
                     if let Some(author)=item["manifest"]["author"].as_str().filter(|a|!a.is_empty()){ui.weak(author);}
                     ui.label(tr(if enabled { "已启用" } else { "已停用" }));
-                    if item["error"].is_null() && ui.button("打开编辑").clicked(){self.manager.open=Some(path.into());}
+                    if item["error"].is_null() && ui.button(crate::i18n::tr("打开编辑")).clicked(){self.manager.open=Some(path.into());}
                     if ui
                         .add_enabled(
                             idle && (enabled || item["error"].is_null()),
@@ -1683,7 +1683,7 @@ impl ToolsPanel {
                 let assets = project.assets.keys().cloned().collect::<Vec<_>>();
                 self.present(
                     "项目统计",
-                    release::calculate_project_statistics(&project.stories, Some(&assets)),
+                    release::statistics_with_manifest(&project.stories, &project.manifest, Some(&assets)),
                 );
             }
             if ui
@@ -2361,7 +2361,8 @@ pub(crate) fn prepare_preview_with_mode(
             story["nodes"].as_array_mut().unwrap().extend(prelude);
         }
     }
-    preview.manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":game_tools::PREVIEW_ID,"campaign_id":game_tools::PREVIEW_ID,"name":format!("编辑器临时试玩：{script}"),"version":"0.0.0-preview","author":"lom_modkit","description":format!("从 {script}/{node} 开始的临时测试包"),"entry":script,"campaign":{"new_game":true,"disable_official_events":true}});
+    let manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":game_tools::PREVIEW_ID,"campaign_id":game_tools::PREVIEW_ID,"name":format!("编辑器临时试玩：{script}"),"version":"0.0.0-preview","author":"lom_modkit","description":format!("从 {script}/{node} 开始的临时测试包"),"entry":script,"campaign":{"new_game":true,"disable_official_events":true}});
+    crate::playtest::replace_manifest(&mut preview.manifest, manifest);
     mode.apply(&mut preview, script, node)?;
     Ok(preview)
 }
@@ -2508,7 +2509,7 @@ fn inspect_package(path: &std::path::Path) -> anyhow::Result<Value> {
             "1.1.3",
         ))?;
         report["unused_assets"] =
-            serde_json::to_value(release::unused_asset_paths(&project.stories, &assets))?;
+            serde_json::to_value(release::unused_project_assets(&project.stories, &project.manifest, &assets))?;
     }
     Ok(report)
 }

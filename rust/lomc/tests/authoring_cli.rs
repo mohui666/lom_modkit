@@ -255,3 +255,28 @@ fn deletions_require_save_as_and_unrelated_outputs_are_preserved() {
     );
     assert_eq!(fs::read(target.join("manifest.json")).unwrap(), original);
 }
+
+#[test]
+fn csharp_export_is_request_relative_and_never_overwrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = dir.path().join("plugin.json");
+    let args = ["csharp-export", request.to_str().unwrap()];
+    for invalid in [
+        json!({"extension":"../bad","output":"out"}),
+        json!({"extension":"demo.plugin","output":"out","typo":true}),
+    ] {
+        recipe(&request, &invalid);
+        assert_ne!(cli(&args).0, 0);
+        assert!(!dir.path().join("out").exists());
+    }
+    recipe(&request, &json!({"extension":"demo.plugin","output":"out"}));
+    let (code, report) = cli(&args);
+    assert_eq!(code, 0, "{report}");
+    let path = dir
+        .path()
+        .join("out/LoM.Development.demo.plugin/Project.cs");
+    assert!(fs::read_to_string(&path).unwrap().contains("demo.plugin"));
+    fs::write(&path, "edited").unwrap();
+    assert_ne!(cli(&args).0, 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "edited");
+}

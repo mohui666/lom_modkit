@@ -10,6 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Preview campaigns replace the work's identity and triggers, but their
+/// story steps still refer to the work's original development definitions.
+pub(crate) fn replace_manifest(manifest: &mut Value, mut preview: Value) {
+    if let Some(library) = manifest.get_mut("development_library") {
+        preview["development_library"] = library.take();
+    }
+    *manifest = preview;
+}
+
 #[derive(Default)]
 pub(crate) struct Coverage {
     pub nodes: std::collections::BTreeMap<String, bool>,

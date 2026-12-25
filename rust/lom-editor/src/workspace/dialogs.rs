@@ -205,6 +205,7 @@ impl App {
             let mut close = false;
             let mut selected = None;
             let mut theme = self.theme;
+            let mut choose_theme = false;
             let mut startup = self.check_updates_on_startup;
             let mut startup_changed = false;
             let mut auto_save = self.auto_save_project;
@@ -233,8 +234,15 @@ impl App {
                         .show(ui, |ui| {
                     match self.settings_page {
                         0 => {
-                            ui.strong(tr("界面主题"));
-                            shell::Theme::picker(ui, &mut theme);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.strong(tr("界面主题"));
+                                if ui.button(crate::i18n::key("appearance.menu")).on_hover_text(crate::i18n::key("appearance.hint")).clicked() {
+                                    appearance::open(ctx);
+                                    close = true;
+                                }
+                                ui.small("Ctrl + Alt + T");
+                            });
+                            choose_theme = shell::Theme::picker(ui, &mut theme);
                             ui.add_space(12.0);
                             ui.strong(tr("界面语言"));
                             for (locale, name) in crate::i18n::LOCALES.into_iter().zip(crate::i18n::NAMES) {
@@ -291,11 +299,12 @@ impl App {
                     shell::dialog_buttons(ui, |ui| { close |= ui.add_sized([80.0,30.0],egui::Button::new(tr("完成"))).clicked(); });
                 });
             let prefs = user_root().join("rust/preferences.json");
-            if theme != self.theme {
+            if choose_theme || theme != self.theme {
                 self.settings_error = self
                     .set_interface_theme(ctx, theme, &prefs)
                     .err()
                     .map(crate::error_ui::capture);
+                if self.settings_error.is_none() {appearance::builtin(ctx, theme);}
             }
             if auto_save_changed {
                 self.settings_error = self

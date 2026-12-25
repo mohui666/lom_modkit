@@ -757,6 +757,7 @@ impl App {
         if current.assets != self.last.assets {
             self.catalog.sync_assets(&self.project.assets);
         }
+        self.catalog.development_library = self.project.manifest["development_library"].clone();
         self.catalog.sync_story_titles(&self.project.stories);
         if self.pending_history.is_none() {
             self.pending_history = Some(self.last.clone());
@@ -792,6 +793,7 @@ impl App {
             self.project.assets = (*s.assets).clone();
             self.catalog.sync_assets(&self.project.assets);
         }
+        self.catalog.development_library = self.project.manifest["development_library"].clone();
         self.catalog.sync_story_titles(&self.project.stories);
         self.asset_dirty = false;
         if !self.project.stories.contains_key(&self.current) {

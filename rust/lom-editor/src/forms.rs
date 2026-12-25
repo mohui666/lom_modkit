@@ -10,6 +10,7 @@ mod combat_sections;
 mod custom_flags;
 pub(crate) use custom_flags::flag_summary;
 mod dice;
+pub(crate) mod development;
 mod parameter_defaults;
 mod performance;
 
@@ -42,6 +43,7 @@ pub struct Catalog {
     custom_flags: Option<std::collections::BTreeMap<String, (usize, usize)>>,
     pub schema: Value,
     pub data: Value,
+    pub(crate) development_library: Value,
     story_titles: std::collections::BTreeMap<String, String>,
     cached_options:
         std::cell::RefCell<std::collections::BTreeMap<(String, String), Vec<(String, String)>>>,
@@ -241,6 +243,7 @@ impl Catalog {
             schema: serde_json::from_str(include_str!("../data/authoring.json"))
                 .expect("embedded authoring schema"),
             data: lom_core::validate::editor_data().clone(),
+            development_library: Value::Null,
             custom_flags: None,
             story_titles: Default::default(),
             cached_options: Default::default(),
@@ -382,7 +385,11 @@ impl Catalog {
         match node["type"].as_str().unwrap_or("") {
             "native_action" => crate::native_forms::summary(node),
             "sound" if node["op"] == "fadeout" => if node["kind"] == "env" { "淡出环境音".into() } else { "淡出音效".into() },
-            "develop" => format!("解锁开发 · {}", node["name"].as_str().unwrap_or_default()),
+            "develop" => {
+                let key = node["key"].as_str().unwrap_or_default();
+                let row = if node["library"] == true { &self.development_library[key] } else { node };
+                format!("解锁开发 · {}", row["name"].as_str().unwrap_or(key))
+            }
             kind => self.label(kind),
         }
     }
@@ -1018,6 +1025,9 @@ impl Catalog {
             }
         }
         changed |= crate::native_forms::show(ui, node);
+        if kind == "develop" {
+            changed |= development::show(self, ui, node);
+        }
         if kind == "combat" {
             changed |= combat_sections::show(self, ui, node, &fields, node_ids, story_ids, &mut translated_row);
         }
@@ -1028,6 +1038,9 @@ impl Catalog {
             if let (Some(key), Some(label), Some(field_kind)) =
                 (field[0].as_str(), field[1].as_str(), field[2].as_str())
             {
+                if kind == "develop" {
+                    continue;
+                }
                 if matches!(kind.as_str(), "custom_flag" | "custom_flag_check") {
                     if key == "key" {
                         changed |= self.custom_flag_field(ui, node);
@@ -1524,9 +1537,6 @@ impl Catalog {
             if key == "order" {
                 ui.small(crate::i18n::key("editor.form.render_priority_hint"));
             }
-        }
-        if node["type"] == "develop" && key == "key" {
-            ui.label("剧情执行时解锁。继承原型的图标、类别、等级数和效果，原项目保持不变。同一项目请沿用编号。");
         }
         if node["type"] == "sound" && key == "op" && node["op"] == "fadeout" {
             ui.small(if node["kind"]=="sound" {"淡出当前剧情已播放的所有普通音效，不影响音乐、环境音和对白。"} else {"仅淡出当前环境音。"});

@@ -1,6 +1,6 @@
 # Python API 接口参考
 
-本文对应 1.8.8 配套 SDK；完整教程见 [对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.8/docs/chs/ai_cli.md)，SDK 中对应本地 `README.md`，命令参数见 [CLI 参数](cli_parameters.md)。Python 3.10+，只用标准库。SDK 必须从使用中的 exe 导出，不能复用已退役的旧 Python 编辑器模块。Windows 正式发布只提供该内置组件 exe，不另发 SDK 安装包。
+本文对应 1.8.9 配套 SDK；完整教程见 [对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.9/docs/chs/ai_cli.md)，SDK 中对应本地 `README.md`，命令参数见 [CLI 参数](cli_parameters.md)。Python 3.10+，只用标准库。SDK 必须从使用中的 exe 导出，不能复用已退役的旧 Python 编辑器模块。Windows 正式发布只提供该内置组件 exe，不另发 SDK 安装包。
 
 ```powershell
 .\lom-editor.exe --cli sdk -o .\authoring --json
@@ -36,7 +36,7 @@ chapter = Chapter(id="main", title="开场", nodes=[
 
 `Combat(character="user:demo.lamp", win="won", lose="lost", enemy_width=125, enemy_height=115, enemy_scale=95, background_width=110, background_height=110)` 把对手放入拓宽的区域，背景宽高各放大 10%。目标步骤和人物素材须已在工程中定义。构造函数核对字段和类型，跨节点引用与数值范围由 Rust 在构建和导出时检查。
 
-完整送信示例见[对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.8/docs/chs/ai_cli.md#从一个选择写到下一句称呼)，导出 SDK 后也能在本地 `README.md` 中找到。
+完整送信示例见[对象创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.9/docs/chs/ai_cli.md#从一个选择写到下一句称呼)，导出 SDK 后也能在本地 `README.md` 中找到。
 
 ## 可选演出助手
 
@@ -69,6 +69,36 @@ chapter = Chapter(id="main", title="登场与归位", nodes=[
 ```
 
 恢复依据是作者记录的 Show 声明，包括站位、立绘、方向和大小，不读取游戏当前状态，也不会因中途的 Move 自动更新记录。位置只是舞台锚点；半身或全身取决于实际素材，助手不根据锚点猜测裁切。已有章节可用 `NodeIds(chapter.nodes)` 避开其编号，其他手写节点仍可与这些助手混用。
+
+## 开发项目
+
+`Project(..., development_library=[...])` 接受同一作品内编号唯一的 `DevelopmentProject` 对象。可在多章调用 `unlock(id=..., goto=...)`。独立步骤继续用 `Develop`，必填 `key/name/template/money/points/sect`。库引用仅填 `key` 和 `library=True` 及通用流程字段。
+
+```python
+from lom_modkit import Chapter, DevelopmentProject, End, Project
+blade = DevelopmentProject(
+    key="rain_blade", name="听雨短剑", template="new_Melee",
+    levels=[{"points": 5, "stats": [{"key": "dexterity", "delta": 1}]}],
+    notify=True, unlock_text="获得听雨短剑图纸", enabled=True,
+)
+chapter = Chapter(id="main", title="图纸", nodes=[blade.unlock(id="learn"), End(id="done")])
+work = Project(id="demo", name="听雨", chapters=[chapter], development_library=[blade])
+```
+
+`enabled=False` 只在游戏锻造或炼丹的候选列表中隐藏该项目。项目仍可被编辑和引用，剧情正常解锁，等级、点数和 C# 回调不受影响。示例 `development_example.py` 可直接运行，扩展源码和回调说明在 SDK 的 `development-csharp/` 目录。
+
+下列操作相互独立。编译时会运行工程的构建脚本，只处理可信工程。安装前退出游戏，使用 1.8.9 或更新的 Host。
+
+```python
+from lom_modkit import CLI
+cli = CLI("C:/Tools/lom-editor.exe")
+ext, game = "example.rain", "D:/Games/LegendOfMortal"
+folder = cli.csharp_export(ext, "plugins")["project"]
+built = cli.csharp_build(ext, folder, game)
+installed = cli.csharp_install(ext, folder, game, sha256=built["sha256"])
+```
+
+第一次安装无需覆盖参数。若明确要替换同名旧 DLL，给 `csharp_install` 传 `replace=True`。绑定示例时给 `DevelopmentProject` 传入 `extension="example.rain", args="double"`。显示开关不会禁用插件。
 
 ## 工程与执行
 
@@ -107,6 +137,24 @@ entry 默认首章；mode=story/addon/sandbox/vanilla_patch，最后一种需要
 `playtest` 用 `cli.operation("playtest", project=..., script=..., game=...)`，返回 request_id 后再按需调用一次 `playtest_status`。sent／game_started 不表示目标脚本已进入；chapter_entered／node_entered 来自实际 Host Lua／节点证据，restart_required 需退出游戏后重发。`playtest_event` 对 story_entry 默认实际播放原版前置章，沿真实调度确认所测事件 ID、event_entered 和 event_node_entered；准备章不算成功，event_not_triggered 表示已到原版目标却未进入所测事件。SDK 不自动轮询，所有状态都不代替连续画面验收。
 
 `render_video` 默认游戏自动播放速度，选项预设从 0 编号。未指定或预设项因条件未解锁时，选首个可用项。每次经过的实际选择见[成片索引](cli_parameters.md#游戏原生视频)中的 `visits[].selected_option`。后台 Worker 用任务独立的 Host、临时包与存档，结束后退出。它取游戏原生合成帧和音轨，普通试玩与视频均关闭可见、隐藏水印；包身份和存档归属仍校验。CPU／GPU 与音轨生成会实际执行，SDK 方法等到成片落盘才返回，实时进度需直接读取 CLI stderr。
+
+### 编辑器外观
+
+使用 `CLI("lom-editor.exe")` 调用本机编辑器的外观管理功能。相对路径以 Python 进程的工作目录为准。完整字段见 [外观、配色与贴图](cli_parameters.md#外观配色与贴图)。
+
+```python
+from lom_modkit import CLI
+
+cli = CLI("lom-editor.exe")
+print(cli.appearance("schema"))
+print(cli.appearance("targets", query="设置")["targets"])
+theme = cli.appearance("create", name="松间灯火", base="mist",
+    colors=[{"target":"preview", "slot":"background", "color":"#E5EFEB"}],
+    stickers=[{"op":"add", "path":"lantern.gif", "target":"chapters", "layer":"back"}])
+cli.appearance("edit", id=theme["id"], stickers=[{"op":"set", "index":0, "opacity":170}])
+cli.appearance("apply", id=theme["id"])
+cli.appearance("export", id=theme["id"], output="松间灯火.lomtheme")
+```
 
 ### 指定战斗结果与回看视频
 
@@ -150,7 +198,7 @@ cli.operation("video-note", video="雨夜.mp4", seconds=83, text="核对停顿")
 | `ChoiceStep` | node、option（0 基下标） |
 | `RouteTest` | name、story，choices=()、reaches_node=()、reaches_ending=True、flags/variables/initial_flags/initial_variables |
 
-素材对象的 `.ref` 是 user:namespace.name，供节点引用；`Project(assets=[...])` 自动生成内嵌 content.json 与资源路径映射。高级 metadata 及嵌套玩法字段沿用 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.8.8/docs/chs/user_content.md)，Rust 负责语义校验。翻译路径用 `cli.run("texts", chapter_path)` 查询；默认语言不重复放入 translations。
+素材对象的 `.ref` 是 user:namespace.name，供节点引用；`Project(assets=[...])` 自动生成内嵌 content.json 与资源路径映射。高级 metadata 及嵌套玩法字段沿用 [用户内容](https://github.com/mohui666/lom_modkit/blob/v1.8.9/docs/chs/user_content.md)，Rust 负责语义校验。翻译路径用 `cli.run("texts", chapter_path)` 查询；默认语言不重复放入 translations。
 
 ```python
 chapter = Chapter(..., _editor={"tests":[
@@ -177,6 +225,6 @@ except CLIError as error:
 
 构造参数问题抛 TypeError/ValueError，文件缺失抛 FileNotFoundError；Rust 命令失败抛 CLIError，含 result 和 returncode。不要捕获后仍声称成功。build 不自动执行游戏；open_editor 会开窗口，playtest/playtest_event/render_video/capture-effects 会执行明确的游戏操作。
 
-复杂可运行示例和一键重跑方法见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.8/docs/chs/ai_cli.md#复杂样例与重跑)，SDK 根目录也提供 `complex_story.py` 和本地 `README.md`。
+复杂可运行示例和一键重跑方法见 [创作指南](https://github.com/mohui666/lom_modkit/blob/v1.8.9/docs/chs/ai_cli.md#复杂样例与重跑)，SDK 根目录也提供 `complex_story.py` 和本地 `README.md`。
 
 画外音使用 `Say(id="voice", mode="offscreen", text="救命！", speaker_name="？？？")`，不需要人物或立绘。临时高亮使用 `Dim(character="player", dimmed=False, mode="until_dialogue")`；解除持续亮暗使用 `Dim(character="player", dimmed=False, mode="auto")`。这些选项需要 Host 1.5.1，SDK 应由配套编辑器重新导出。

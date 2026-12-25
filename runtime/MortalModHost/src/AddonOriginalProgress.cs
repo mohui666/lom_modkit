@@ -45,9 +45,14 @@ namespace MortalModHost
         {
             if (snapshot == null || string.IsNullOrWhiteSpace(snapshot.CurrentScene))
                 throw new InvalidOperationException("原版存档不存在或已损坏。");
-            if (IsModScript(snapshot.StartStoryScript) || IsModScript(snapshot.CurrentStoryScript)
-                || snapshot.CurrentScene == "Combat" && snapshot.CurrentSceneKey == GameplaySceneTransition.ModCombatKey)
+            if (HasModScript(snapshot)
+                || snapshot.CurrentScene == "Combat" && snapshot.CurrentSceneKey == GameplaySession.ModCombatKey)
                 throw new InvalidOperationException("此存档包含 MOD 剧情或战斗上下文，请从对应玩法读取。");
+        }
+
+        internal static bool HasModScript(GameSave snapshot)
+        {
+            return IsModScript(snapshot.StartStoryScript) || IsModScript(snapshot.CurrentStoryScript);
         }
 
         internal static bool IsBattle(GameSave snapshot)

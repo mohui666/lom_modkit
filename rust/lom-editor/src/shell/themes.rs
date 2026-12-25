@@ -103,7 +103,8 @@ impl Theme {
         )
     }
 
-    pub fn picker(ui: &mut egui::Ui, current: &mut Self) {
+    pub fn picker(ui: &mut egui::Ui, current: &mut Self) -> bool {
+        let mut clicked = false;
         let gap = ui.spacing().item_spacing.x;
         let columns = if ui.available_width() >= 410. { 3 } else { 2 };
         let width = (ui.available_width() + gap) / columns as f32 - gap;
@@ -150,11 +151,13 @@ impl Theme {
                         );
                     }
                     if response.clicked() {
+                        clicked = true;
                         *current = choice;
                     }
                 }
             });
         }
+        clicked
     }
 
     pub fn from_id(id: &str) -> Self {

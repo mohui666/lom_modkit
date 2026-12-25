@@ -26,6 +26,12 @@
 - 旧作品先 `Project.open(cli, path)`，保留 source、campaign_id、元数据和资源。recipe 省略 assets 仍从 source 读取。增删内容另存新目录。不要手改 Lua 或重算校验绕过源码归属检查。
 - `cli.build(project, 新目录)` 后检查体检、编译与重开。用 `cli.export(...)` 导出时再核对包。`CLIError.result` 的 issues/errors 可按 story_id、node_id 定位。勿以伪造初始旗标消除警告。
 
+## 自定义开发项目
+
+- 1.8.9 起用 `schema project`、`schema nodes` 和 SDK 的 `development_example.py`。复用项目时在 `manifest.development_library` 存定义，用 `DevelopmentProject.unlock(id=...)` 或 `Develop(key=..., library=True)` 引用。旧独立配置保留原字段。不要直接改生成表 `development_projects`。
+- `enabled=false` 只隐藏游戏锻造和炼丹列表中的项目。保留编辑器选择、剧情解锁、前置关系、进度和扩展参数。验证前置项目同类、等级可达、图标为作品内 `user:` 图片。改完跑预检、导出和重开。解锁提示只在首次生效。
+- `csharp-export` 生成独立源码。`csharp-build` 会执行受信任工程的构建脚本，`csharp-install` 会写入游戏目录，按用户要求分别执行。核对编号和摘要，退出游戏后安装。作品包不包含 DLL。C# 编译成功不代表游戏已执行回调。
+
 ## 站位与时间
 
 `cli.query_assets(...)` 看实际立绘，`cli.render_preview(...)` 或 `render_previews(...)` 看舞台图和连续帧。检查脸、衣袖、缩放、朝向和遮挡。锚点不等于身体边界。递物和搀扶要先靠近，若素材无法表现接触就用文字或取景交代。换表情保留站位。跨路线汇合前分别看人物、背景、遮罩、称呼和旗标。

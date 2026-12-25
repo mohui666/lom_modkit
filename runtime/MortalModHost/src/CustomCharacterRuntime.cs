@@ -295,6 +295,12 @@ namespace MortalModHost
             return Actors.TryGetValue(raw, out actor) ? actor.Holder : null;
         }
 
+        internal static void InvalidateMood(CharacterMoodPanel panel)
+        {
+            foreach (var actor in Actors.Values)
+                if (actor.Mood == panel) actor.ShownMood = null;
+        }
+
         internal static void UpdateMoods()
         {
             Stage stage = Stage.GetActiveStage();
