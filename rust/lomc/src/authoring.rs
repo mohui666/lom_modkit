@@ -99,6 +99,15 @@ pub fn sdk(target: &Path) -> Result<Value> {
         };
     }
     let files = [
+        (target.join("lom-modkit.vsix"), crate::vscode::bundle()?),
+        (
+            target.join("vscode.md"),
+            include_bytes!("../../../tools/vscode-lom/README.md").to_vec(),
+        ),
+        (
+            target.join("developer_api.md"),
+            include_bytes!("../../../docs/chs/developer_api.md").to_vec(),
+        ),
         (
             package.join("authoring.py"),
             include_bytes!("../../../python/lom_modkit/authoring.py").to_vec(),
@@ -183,12 +192,12 @@ pub fn sdk(target: &Path) -> Result<Value> {
         lom_core::project::atomic_write(&path, &bytes)?;
     }
     Ok(
-        json!({"ok":true,"output":target,"node_types":validate::node_schema()["nodes"].as_object().unwrap().len()}),
+        json!({"ok":true,"output":target,"node_types":validate::node_schema()["nodes"].as_object().unwrap().len(),"vscode":target.join("lom-modkit.vsix")}),
     )
 }
 
 pub fn read(path: &Path) -> Result<Value> {
-    let project = Project::open_for_editing(path)?;
+    let project = Project::open_read_only_for_editing(path)?;
     let source = path.canonicalize()?;
     Ok(json!({"ok":true,"project":{
         "source":source,"manifest":project.manifest,"stories":project.stories,
@@ -237,7 +246,7 @@ pub fn build(request: &Path, output: &Path) -> Result<Value> {
             recipe.get("mode").is_none() && recipe.get("target").is_none(),
             "修改已有工程时请保留原模式，在 manifest 中明确修改配置"
         );
-        Project::open(&base.join(source.as_str().context("source 必须是路径字符串")?))?
+        Project::open_read_only(&base.join(source.as_str().context("source 必须是路径字符串")?))?
     } else {
         match recipe
             .get("mode")

@@ -30,18 +30,45 @@ namespace MortalModHost
     {
         private static readonly Dictionary<string, DevelopmentExtension> Extensions =
             new Dictionary<string, DevelopmentExtension>(StringComparer.Ordinal);
+        private static List<object> _registered;
 
         // Never resolve types, load assemblies or evaluate expressions from a package.
         public static void Register(string id, DevelopmentExtension extension)
         {
             if (string.IsNullOrWhiteSpace(id) || extension == null) throw new ArgumentException("无效开发扩展");
             Extensions.Add(id, extension);
+            _registered = null;
         }
 
         public static void Unregister(string id, DevelopmentExtension extension)
         {
             if (Extensions.TryGetValue(id, out var current) && ReferenceEquals(current, extension))
+            {
                 Extensions.Remove(id);
+                _registered = null;
+            }
+        }
+
+        internal static List<object> Registered()
+        {
+            if (_registered != null) return _registered;
+            var rows = new List<object>();
+            // Leave space in the 256 KiB snapshot for watch values and errors.
+            int remaining = 96 * 1024;
+            foreach (var pair in Extensions)
+            {
+                if (rows.Count >= 256) break;
+                if (pair.Key.Length > 192) continue;
+                var name = pair.Value.GetType().Assembly.GetName();
+                var row = new Dictionary<string,object> {
+                    {"id",pair.Key},{"name",name.Name},{"version",name.Version?.ToString() ?? ""}
+                };
+                int size = System.Text.Encoding.UTF8.GetByteCount(ScenarioState.ToJson(row)) + 1;
+                if (size > remaining) continue;
+                rows.Add(row);
+                remaining -= size;
+            }
+            return _registered = rows;
         }
 
         internal static DevelopmentExtension Find(string id)

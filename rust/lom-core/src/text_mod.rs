@@ -241,6 +241,15 @@ fn pages(text: &str) -> Vec<&str> {
 
 mod recognize;
 
+// Reuse the same checked aliases when adding a short script to an open
+// chapter. The caller still resolves IDs against the project's live catalog.
+pub(crate) fn known_actor(name: &str) -> Option<&'static str> {
+    ACTORS.get(name)?.get("id")?.as_str()
+}
+pub(crate) fn known_portrait<'a>(actor: &'a Value, hint: &str) -> Option<&'a str> {
+    recognize::portrait(actor, hint)
+}
+
 #[derive(Default)]
 struct Chapter {
     line: usize,

@@ -229,13 +229,27 @@ impl Tail {
         let mut file = fs::File::open(path)?;
         file.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = Vec::new();
-        file.take(256 * 1024).read_to_end(&mut bytes)?;
+        const READ_LIMIT: usize = 256 * 1024;
+        file.take(READ_LIMIT as u64).read_to_end(&mut bytes)?;
         let mut events = Vec::new();
         for line in bytes.split_inclusive(|&c| c == b'\n') {
             if !line.ends_with(b"\n") {
+                ensure!(
+                    !events.is_empty() || line.len() < READ_LIMIT,
+                    "试玩记录单行超过读取上限"
+                );
                 break;
             }
-            let item: Value = serde_json::from_slice(line)?;
+            // Deliver the complete prefix before diagnosing the failing line.
+            // The caller can retry a concurrent write without skipping visits.
+            let item: Value = match serde_json::from_slice(line) {
+                Ok(item) => item,
+                Err(_) if !events.is_empty() => break,
+                Err(e) => return Err(e).context("无法读取试玩记录行"),
+            };
+            if !events.is_empty() && (item["request_id"] != id || item["seq"] != self.seq + 1) {
+                break;
+            }
             ensure!(
                 item["request_id"] == id && item["seq"] == self.seq + 1,
                 "试玩记录不连续或请求编号不符"
@@ -271,6 +285,7 @@ pub(crate) fn observe(root: PathBuf, report: &Value, started: Instant, sender: S
         let mut reached = false;
         let mut timed_out = false;
         let mut idle = Instant::now();
+        let mut read_errors = 0;
         loop {
             if !reached && confirmed(&report, &script, &node) {
                 reached = true;
@@ -295,14 +310,37 @@ pub(crate) fn observe(root: PathBuf, report: &Value, started: Instant, sender: S
             {
                 return;
             }
-            if let Ok(events) = tail.read(&path, &id) {
-                for item in events {
+            match tail.read(&path, &id) {
+                Ok(events) => {
+                    read_errors = 0;
+                    for item in events {
                     idle = Instant::now();
                     let terminal = matches!(
                         item["kind"].as_str(),
                         Some("limit" | "replaced" | "exit" | "stopped" | "aborted")
                     );
                     if tx.send(item).is_err() || terminal {
+                        return;
+                    }
+                    }
+                }
+                Err(e)
+                    if tail.offset == 0
+                        && e.downcast_ref::<std::io::Error>()
+                            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) => {}
+                Err(e) => {
+                    // A writer may hold a short exclusive lock on Windows.
+                    // Bounded retries keep corrupt records from looking live forever.
+                    read_errors += 1;
+                    if read_errors >= 4 {
+                        report["state"] = json!("failed");
+                        report["ok"] = json!(false);
+                        report["message"] = json!(format!(
+                            "试玩记录 {} · 第 {} 条读取失败，检查游戏端日志并重新试玩。{e:#}",
+                            path.display(),
+                            tail.seq + 1
+                        ));
+                        let _ = tx.send(report);
                         return;
                     }
                 }
@@ -361,6 +399,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tail.read(&p, "ok").unwrap().len(), 1);
+    }
+    #[test]
+    fn complete_prefix_is_delivered_before_route_damage_is_reported() {
+        let tmp = lom_core::workdir::create().unwrap();
+        let file = tmp.path().join("run.route");
+        let mut tail = Tail::default();
+        let first = "{\"request_id\":\"ok\",\"seq\":1}\n";
+        for bad in [
+            "broken\n",
+            "{\"request_id\":\"other\",\"seq\":2}\n",
+            "{\"request_id\":\"ok\",\"seq\":3}\n",
+        ] {
+            fs::write(&file, format!("{first}{bad}")).unwrap();
+            if tail.seq == 0 {
+                assert_eq!(tail.read(&file, "ok").unwrap().len(), 1);
+            }
+            assert!(tail.read(&file, "ok").is_err());
+            assert_eq!(tail.offset, first.len() as u64);
+        }
+        fs::write(&file, format!("{first}{}", "x".repeat(256 * 1024))).unwrap();
+        assert!(tail.read(&file, "ok").is_err());
+        fs::write(
+            &file,
+            format!("{first}{{\"request_id\":\"ok\",\"seq\":2}}\n"),
+        )
+        .unwrap();
+        assert_eq!(tail.read(&file, "ok").unwrap()[0]["seq"], 2);
+        fs::write(&file, first).unwrap();
+        assert!(tail.read(&file, "ok").is_err());
     }
     #[test]
     fn synthetic_outcomes_replace_only_the_isolated_fight() {

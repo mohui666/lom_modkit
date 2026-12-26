@@ -1,6 +1,6 @@
 //! Chapter-scoped workspaces. A proposal can only be applied to the revision it
 //! was prepared against. All commits use the editor's ordinary undo mechanism.
-mod checks;
+pub(super) mod checks;
 mod live;
 mod manuscript;
 mod presets;
@@ -373,7 +373,7 @@ impl App {
 
 /// Place an ordinary presentation block on every incoming edge of the
 /// destination. Keep original statements and segment boundaries addressable.
-fn insert_before(s: &mut Value, at: usize, mut block: Vec<Value>) -> Result<()> {
+pub(super) fn insert_before(s: &mut Value, at: usize, mut block: Vec<Value>) -> Result<()> {
     if block.is_empty() {
         return Ok(());
     }

@@ -1,5 +1,11 @@
 # 开发项目 C# 扩展
 
+旧版示例若指定了固定 Host 版本，升级后会被 BepInEx 拒绝加载。请保留已有回调，只将 `Project.cs` 的 Host 依赖改为下列范围，然后重新编译并替换扩展 DLL。
+
+```csharp
+[BepInDependency("com.mohui666.mortalmodhost", ">=1.8.9")]
+```
+
 1. 安装 .NET SDK，退出游戏，用编辑器更新游戏 Host 到 1.8.9 或更高版本。
 2. 在开发项目填入扩展编号 `example.rain`，参数填 `double`。同一编号可供多个项目使用，按 `p.ModId` 和 `p.ProjectId` 区分作品和项目。
 3. 在本目录运行 `dotnet build Development.csproj -c Release`。自定义游戏位置时附加 `"-p:GameRoot=D:\Games\LegendOfMortal"`，换成实际路径。

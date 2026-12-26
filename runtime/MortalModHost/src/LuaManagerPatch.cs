@@ -29,6 +29,29 @@ namespace MortalModHost
         private static string _pendingAbortReason;
         private static LuaManager _resumingManager;
         private static bool _chapterInitRequested;
+        private static PendingExit _exitRequested;
+
+        private sealed class PendingExit
+        {
+            internal string Name, Key, NextScene;
+        }
+
+        // Verified LuaManager.Init starts SceneController.UnloadLoading without
+        // awaiting it. A synchronous end node can otherwise create Loading1 twice.
+        // Capture the request only during our own MoonSharp Resume. The owning
+        // LuaEnvironment coroutine also owns the wait, so F5 reset cancels both.
+        internal static bool DeferEarlyExit(LuaManager manager, SceneController scenes,
+            string name, string key, string nextScene)
+        {
+            bool owned = manager != null && ReferenceEquals(_resumingManager, manager)
+                && EnvironmentLease.Active != null;
+            if (!SceneTransitionPolicy.CanDeferExit(owned, scenes.CurrentScene, name,
+                    scenes.IsPrepare, scenes.IsLoading) || Plugin.IsSceneReadyForModNavigation(scenes))
+                return false;
+            if (_exitRequested == null)
+                _exitRequested = new PendingExit { Name = name, Key = key, NextScene = nextScene };
+            return true;
+        }
 
         internal static bool HasPendingAbort
         {
@@ -294,7 +317,7 @@ namespace MortalModHost
         }
 
         /// <summary>
-        /// 统一 fail-closed：先停当前 LuaManager 的全部协程，再绕过任务判定直接回官方 Free。
+        /// 先停演出，保留仍在执行的原版 Story 读取遮罩卸载，确认就绪后直接回 Free。
         /// 已经建立的披露保持到 Free 场景真正抵达；若转场失败，Plugin 的 IMGUI 安全遮罩继续覆盖。
         /// </summary>
         internal static bool AbortActivePlayback(
@@ -306,6 +329,7 @@ namespace MortalModHost
             string registeredName = null)
         {
             bool firstAttempt = string.IsNullOrEmpty(_pendingAbortReason);
+            if (firstAttempt) DevDebugSession.Aborted(category,reason,error);
             CustomDiceSession.Clear();
             DialogueWritingPatch.Clear();
             VideoRenderRuntime.Fail(reason);
@@ -345,7 +369,9 @@ namespace MortalModHost
             }
             try
             {
-                if (instance != null)
+                var current = SceneController.Instance;
+                if (instance != null && (current == null || current.CurrentScene != "Story"
+                    || Plugin.IsSceneReadyForModNavigation(current)))
                     instance.StopAllCoroutines();
             }
             catch (Exception ex)
@@ -370,7 +396,8 @@ namespace MortalModHost
                 if (string.Equals(currentScene, "Title", StringComparison.Ordinal)
                     || string.Equals(currentScene, "Free", StringComparison.Ordinal))
                     return true;
-                if (scenes.IsPrepare || scenes.IsLoading)
+                if (scenes.IsPrepare || scenes.IsLoading
+                    || (currentScene == "Story" && !Plugin.IsSceneReadyForModNavigation(scenes)))
                 {
                     _abortRequested = true;
                     if (!_abortBusyLogged)
@@ -533,12 +560,16 @@ namespace MortalModHost
                 bool startNextChapter = false;
                 LuaManager previousManager = _resumingManager;
                 bool previousChapterRequest = _chapterInitRequested;
+                PendingExit previousExit = _exitRequested;
+                PendingExit exit = null;
                 try
                 {
                     _resumingManager = manager;
                     _chapterInitRequested = false;
+                    _exitRequested = null;
                     yielded = coroutine.Coroutine.Resume();
                     startNextChapter = _chapterInitRequested;
+                    exit = _exitRequested;
                 }
                 catch (Exception ex)
                 {
@@ -548,6 +579,7 @@ namespace MortalModHost
                 {
                     _resumingManager = previousManager;
                     _chapterInitRequested = previousChapterRequest;
+                    _exitRequested = previousExit;
                 }
                 if (failure != null)
                 {
@@ -558,19 +590,42 @@ namespace MortalModHost
                         null, failure, "lua_runtime", errorPackage, scriptName);
                     yield break;
                 }
-                if (startNextChapter)
+                if (exit != null || startNextChapter)
                 {
-                    // Give the outgoing chapter its cleanup and avoid growing the
-                    // call stack when several short chapters chain in one scene.
-                    yield return null;
-                    if (manager != null && ReferenceEquals(EnvironmentLease.Active, env) && !HasPendingAbort)
+                    // SetNextScript can already have replaced ScriptName. Keep
+                    // that exact owner and let the outgoing chapter unwind.
+                    if (manager == null) yield break;
+                    string expected = manager.ScriptName;
+                    float deadline = Time.realtimeSinceStartup + SceneTransitionPolicy.ExitTimeoutSeconds;
+                    if (exit != null) Log?.LogInfo("短剧情等待 Story 读取遮罩卸载后转到 " + exit.Name);
+                    while (true)
                     {
-                        try { manager.Init(); }
-                        catch (Exception ex)
+                        yield return null;
+                        var scenes = SceneController.Instance;
+                        if (scenes == null || manager == null || env == null) yield break;
+                        bool owned = ReferenceEquals(EnvironmentLease.Active, env)
+                            && manager.ScriptName == expected && !HasPendingAbort;
+                        var step = SceneTransitionPolicy.CheckExit(owned, scenes.CurrentScene,
+                            scenes.IsPrepare, scenes.IsLoading, Plugin.IsSceneReadyForModNavigation(scenes),
+                            Time.realtimeSinceStartup, deadline);
+                        if (step == SceneTransitionPolicy.ExitStep.Cancel) yield break;
+                        if (step == SceneTransitionPolicy.ExitStep.Change) break;
+                        if (step == SceneTransitionPolicy.ExitStep.TimedOut)
                         {
-                            AbortActivePlayback("mod 脚本 " + scriptName + " 换章失败",
-                                manager, ex, "lua_transition", null, scriptName);
+                            AbortActivePlayback("mod 脚本 " + scriptName + " 等待 Story 读取遮罩卸载超时",
+                                manager, null, "lua_transition_timeout", null, scriptName);
+                            yield break;
                         }
+                    }
+                    try
+                    {
+                        if (exit != null) manager.ChangeScene(exit.Name, exit.Key, exit.NextScene);
+                        else manager.Init();
+                    }
+                    catch (Exception ex)
+                    {
+                        AbortActivePlayback("mod 脚本 " + scriptName + " 转场失败",
+                            manager, ex, "lua_transition", null, scriptName);
                     }
                     yield break;
                 }
@@ -700,7 +755,7 @@ namespace MortalModHost
                     DialogueWritingPatch.Clear();
                     CaptureTraceState(script);
                     RuntimeTrace.NodeEnter(ArgString(args, 0), ArgString(args, 1));
-                    PlaytestReview.Node();
+                    PlaytestReview.Node(script,ArgString(args,1));
                     if (PlaytestStatusRuntime.Tracked && RuntimeTrace.Active)
                         PlaytestStatusRuntime.NodeEntered(RuntimeTrace.CurrentMod, RuntimeTrace.CurrentStory, RuntimeTrace.CurrentNode);
                     if (VideoRenderRuntime.OnNode(ArgString(args, 1)))
@@ -1421,24 +1476,39 @@ namespace MortalModHost
             return (int)value;
         }
 
-        private static void CaptureTraceState(Script script)
+        [ThreadStatic] private static Dictionary<string,string> _traceScratch;
+        internal static void CaptureTraceState(Script script)
         {
             if (!RuntimeTrace.Active || script == null) return;
-            RuntimeTrace.ReplaceFlags(ReadDebugTable(script.Globals.Get("modflags")));
-            RuntimeTrace.ReplaceVariables(ReadDebugTable(script.Globals.Get("modvars")));
+            // RuntimeTrace copies the values under its lock. Reuse the staging
+            // table only on this thread and release references after each node.
+            var scratch = _traceScratch ?? new Dictionary<string,string>(StringComparer.Ordinal);
+            _traceScratch = null;
+            bool keep = true;
+            try
+            {
+                ReadDebugTable(script.Globals.Get("modflags"),scratch);
+                RuntimeTrace.ReplaceFlags(scratch);
+                keep = scratch.Count <= 4096;
+                scratch.Clear();
+                ReadDebugTable(script.Globals.Get("modvars"),scratch);
+                RuntimeTrace.ReplaceVariables(scratch);
+            }
+            finally
+            {
+                if (keep && scratch.Count <= 4096) { scratch.Clear(); _traceScratch = scratch; }
+            }
         }
 
-        private static Dictionary<string, string> ReadDebugTable(DynValue value)
+        private static void ReadDebugTable(DynValue value, Dictionary<string,string> result)
         {
-            var result = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (value == null || value.Type != DataType.Table || value.Table == null) return result;
+            if (value == null || value.Type != DataType.Table || value.Table == null) return;
             foreach (TablePair pair in value.Table.Pairs)
             {
                 string key = pair.Key != null ? pair.Key.ToPrintString() : "";
                 if (key.Length == 0) continue;
                 result[key] = pair.Value != null ? pair.Value.ToPrintString() : "nil";
             }
-            return result;
         }
 
         private static bool ArgBool(MoonSharp.Interpreter.CallbackArguments args, int index, bool fallback)

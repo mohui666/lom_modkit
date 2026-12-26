@@ -1,5 +1,23 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-26 属性条件默认值与静默奖励
+
+定向复核安装版的 `Mortal.Core.GameStatType`，心相（心理衛生）的 `StringValue` 为 `mental`。`Mortal.Story.LuaManager.GetStatData(string,int)` 与 `Mortal.Story.StatModifyManager.Player(string,int,string,int)` 均按这个字符串查找属性。分支表单和全节点样例使用同一编号，旧工程保留作者填写的键。
+
+## 2026-12-26 短剧情返回与读取遮罩
+
+定向复核当前安装的 `Mortal.Story.LuaManager.Init()`、`ChangeScene(string name, string key, string nextScene)` 和 `Mortal.Core.SceneController.UnloadLoading()`。`Init` 启动异步卸载后立即执行 Lua。`ChangeScene` 仅检查 `IsPrepare`、`IsLoading`，返回自由场景前还会更新任务并选择 `LoadStory()` 或 `LoadFree()`。卸载协程完成时才清空 `_currentLoadingScene`。
+
+实机用「获得物品 → 结束」复现了两个不同场景实例同时叫 `Loading1`。前一次卸载清空名称后，第二次加载的遮罩仍覆盖已进入的 Free。`ScenarioReturnPatch` 限定在 Host 正在推进的 MOD Lua，沿用原 `ChangeScene` 入口，在结算事件前保留请求。只有 Story 已就绪、旧遮罩未卸完的同步返回才延后。卸载完成后重新走原入口，保留任务调度和存档语义。换场或取消试玩时放弃旧请求。连续短章的 `Init()` 也要等旧遮罩退出。等待超出 30 秒即报告 `lua_transition_timeout`，保留原版卸载协程，待场景就绪再安全退出。
+
+隔离副本实测两轮连续返回，另在探针中把 Story 的原版卸载延后 31.2 秒验证超时分支。独立行囊检查通过 `Mortal.Free.FreeManager.PlayerStatus(bool)` 进入状态页，依次由原版行囊、杂物、物品按钮触发 `Mortal.Core.ItemStatPanel.OnItemSelected(IGameItem)`，比对实际标题、图标、数量和包含用途的说明。
+
+## 2026-12-26 隔离 F5 的断点、选项与状态观察
+
+对当前安装定向复核 `Fungus.MenuDialog.AddOption(string,bool,LuaEnvironment,Closure)` 和 `Mortal.Core.CustomMenuDialog` 的同签名重写。重写可能不显示不可选按钮，基类可能再次接收同一闭包。Host 只在带请求编号的 F5 中登记选项闭包，以 `MenuDialog.CallLuaClosure(LuaEnvironment,Closure)` 实际接收的对象确认零基序号。两个选项指向同一步时仍可区分，未知回调保留为未知。暂停沿用现有 `mod_trace_node` 与 `RuntimeDebugControl.BeforeNode` 的执行前协程让出点。
+
+监视复核 `PlayerStatManagerData.GameTime` 和 `GameTime.Year/Month/Stage`（`MonthStageType` 1 上旬、2 中旬、3 下旬），`PlayerStatData.Get`、`GameStat.Value/FinalValue`、`LuaManager.GetStatData(string,int)`、`MissionManagerData.GetFlag`、`FlagData.State`、`ItemDatabase.GetItem`、`ItemData.CurrentCount` 和 `SaveSystem.CurrentSlot`。本次仅写隔离试玩槽，经已存在的 `StatModifyManager.SetPlayer/SetCharacter/SetFlag` 和 Host 的物品、任务桥接修改。日期和天赋只读。加速仅向当前 `Fungus.Writer` 对应的 `DialogInput.SetNextLineFlag()` 发送推进，在剧情暂停和选项激活时停止。界面拾取在作者主动点击后以图形范围匹配已记录实例。
+
 ## 2026-12-21 附加剧情直达与整章检定
 
 定向核对已安装的 `Mortal.Core.SaveSystem.NewGameData()`，它会初始化角色、任务、物品、日期并将默认序章写入当前槽。直达沿用附加玩法的空槽选择和依赖记录，在初始化后调用 `PlayerStatManagerData.SetStoryScript/SetStartScript` 和 `SaveSystem.SaveGameData()`，再 `SceneController.LoadStory()`。补丁保留原版章节名，由原有注册表决定生效的覆盖。附加事件仅播放对应脚本，不建立待结算事件。
@@ -108,6 +126,10 @@
 ## 2026-11-13 补齐原版注册旗标目录
 
 本次实时只读核对当前 Windows 游戏 `MissionManagerData.FlagsCollection/GetFlag(string)`、`FlagCollectionData.List/Get(string)`、`FlagData.DevNote/ResetData()`。`GetFlag` 按任务管理器持有的集合查找，目录生成因此改为沿这些真实集合引用读取全部 1068 个旗标，补入旧目录未收录的 310 个编号，包括 `M00032`（崆峒留学·瑞笙参战）。883 项有原始开发备注，52 项有可明确解析的数值说明；没有备注或数值含义不明确时保持未知，不猜测。常规目录重建保留这份已核对的完整集合，不再只留下旧 Lua 字面调用出现的编号。未改写官方资产、游戏文件或存档；这是接口与资源核对，不是本次实机读写验证。
+
+## 物品用途文字（1.9.0）
+
+在本机 `Mortal.Core.dll` 定向核对 `Mortal.Core.ItemStatPanel.OnItemSelected(IGameItem item)`。行囊通过 `item.GetDescKey()` 获取本地化说明后写入说明文本。`Misc.GetDescKey()` 和 `SpecialItem.GetDescKey()` 分别使用 `Misc/Desc/` 和 `Special/Desc/` 加物品 ID。Host 在 `CustomGameplayRuntime.EnsurePackage` 注册作品的 `description`。编辑器将用途作为该说明的独立段落，不修改游戏类型、检查条件或物品效果。
 
 ## 2026-11-12 原版旗标用途目录（1.5.12）
 

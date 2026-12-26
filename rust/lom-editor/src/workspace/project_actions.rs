@@ -699,6 +699,13 @@ impl App {
         self.revision_tools = Default::default();
         self.desk = None;
         self.review = Default::default();
+        self.live_cache = Default::default();
+        self.live_compile = None;
+        self.asset_rows = Default::default();
+        self.developer = Default::default();
+        self.media_lab = Default::default();
+        self.debug_lab = Default::default();
+        self.authoring_lab = Default::default();
         self.link_draft = None;
         self.split = None;
         self.routes = None;
@@ -746,6 +753,10 @@ impl App {
         self.repair_legacy_portrait_overrides();
     }
     pub(super) fn save(&mut self, as_new: bool) -> bool {
+        if !self.dev_ready_to_write() {
+            self.cancel_pending_action();
+            return false;
+        }
         if !self.apply_pending_drafts() {
             return false;
         }
@@ -769,9 +780,11 @@ impl App {
         self.queue_project_save(path, automatic)
     }
     pub(super) fn export(&mut self) {
-        if !self.apply_pending_drafts() {
-            return;
+        if self.apply_pending_drafts() && self.dev_check_export(None) {
+            self.export_confirmed();
         }
+    }
+    pub(super) fn export_confirmed(&mut self) {
         if !self.check_before_run_or_export() {
             return;
         }
@@ -796,7 +809,12 @@ impl App {
         self.export_player_package(crate::play_bundle::Format::Zip);
     }
     pub(super) fn export_player_package(&mut self, format: crate::play_bundle::Format) {
-        if self.apply_pending_drafts() && self.check_before_run_or_export() {
+        if self.apply_pending_drafts() && self.dev_check_export(Some(format)) {
+            self.export_player_confirmed(format);
+        }
+    }
+    pub(super) fn export_player_confirmed(&mut self, format: crate::play_bundle::Format) {
+        if self.check_before_run_or_export() {
             self.flush();
             let directory = self.export_dialog_directory().map(Path::to_path_buf);
             if let Some(path) = self

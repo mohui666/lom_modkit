@@ -20,7 +20,7 @@
     {
       "id": "quiet_stat",
       "type": "stat",
-      "key": "morale",
+      "key": "mental",
       "delta": 1,
       "show_message": false
     },
@@ -60,7 +60,7 @@
       "entries": [
         {
           "kind": "stat",
-          "key": "morale",
+          "key": "mental",
           "amount": 1
         }
       ]
@@ -68,7 +68,7 @@
     {
       "id": "shown_stat",
       "type": "stat",
-      "key": "morale",
+      "key": "mental",
       "delta": 1,
       "show_message": true
     },

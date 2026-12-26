@@ -34,6 +34,32 @@ namespace MortalModHost
                 "SceneController 正在 Prepare/Loading 时必须拒绝并发切场景");
             Assert(!SceneTransitionPolicy.IsReady(false, false, "Loading1"),
                 "目标场景已激活但 Loading1 尚未卸载时也必须等待，不能重复载入读取场景");
+            Assert(SceneTransitionPolicy.CanDeferExit(true, "Story", "Free", false, false)
+                && SceneTransitionPolicy.CanDeferExit(true, "Story", "Title", false, false),
+                "过短 MOD 剧情可以等待 Story 读取遮罩撤下再返回");
+            Assert(!SceneTransitionPolicy.CanDeferExit(false, "Story", "Free", false, false)
+                && !SceneTransitionPolicy.CanDeferExit(true, "Free", "Free", false, false)
+                && !SceneTransitionPolicy.CanDeferExit(true, "Story", "Combat", false, false)
+                && !SceneTransitionPolicy.CanDeferExit(true, "Story", "Free", true, false)
+                && !SceneTransitionPolicy.CanDeferExit(true, "Story", "Free", false, true),
+                "原版、第三方 MOD、其他场景、战斗及已开始的转场不应被截留");
+            var limit = SceneTransitionPolicy.ExitTimeoutSeconds;
+            Assert(SceneTransitionPolicy.CheckExit(true,"Story",false,false,false,1,limit)
+                    == SceneTransitionPolicy.ExitStep.Wait
+                && SceneTransitionPolicy.CheckExit(true,"Story",false,false,true,2,limit)
+                    == SceneTransitionPolicy.ExitStep.Change
+                && SceneTransitionPolicy.CheckExit(true,"Story",false,false,false,limit,limit)
+                    == SceneTransitionPolicy.ExitStep.TimedOut,
+                "仅在卸载完成后继续；不能无限等待或超时强行重复加载");
+            Assert(SceneTransitionPolicy.CheckExit(false,"Story",false,false,true,2,limit)
+                    == SceneTransitionPolicy.ExitStep.Cancel
+                && SceneTransitionPolicy.CheckExit(true,"Title",false,false,true,2,limit)
+                    == SceneTransitionPolicy.ExitStep.Cancel
+                && SceneTransitionPolicy.CheckExit(true,"Story",true,false,false,2,limit)
+                    == SceneTransitionPolicy.ExitStep.Cancel
+                && SceneTransitionPolicy.CheckExit(true,"Story",false,true,false,2,limit)
+                    == SceneTransitionPolicy.ExitStep.Cancel,
+                "重启试玩、退出或另一次转场必须取消旧剧情的待办操作");
         }
 
         private static void TestLegacyPackageRejected()

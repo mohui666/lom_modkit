@@ -109,6 +109,7 @@ namespace MortalModHost
                 throw new InvalidOperationException("指定气泡的人物尚未登场：" + id);
             if (icon == "auto" && x == 0f && y == 0f) Forget(controller);
             else Overrides[controller] = new Setting { Icon = icon, Offset = new Vector2(x, y) };
+            DevDebugSession.Track(controller.Mood.gameObject,"mood",id);
             if (controller.State.dimmed) controller.Mood.Hide();
             else controller.ShowMood();
         }
@@ -134,6 +135,11 @@ namespace MortalModHost
         {
             var actor = options.character as StoryCharacterController;
             if (!ModDisclosure.Active || actor == null) return;
+            if (actor.State != null && actor.State.holder != null && actor.Data != null)
+            {
+                DevDebugSession.Track(actor.State.holder.gameObject,"character",actor.Data.Id);
+                if (actor.Mood != null) DevDebugSession.Track(actor.Mood.gameObject,"mood",actor.Data.Id);
+            }
             float delay = Mathf.Max(options.fadeDuration, options.moveDuration);
             if (delay > 0f) Waiting[actor] = Time.time + delay;
             else Waiting.Remove(actor);

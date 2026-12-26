@@ -31,7 +31,20 @@ namespace MortalModHost
 
         private static readonly List<Animation> Active = new List<Animation>();
 
-        internal static unsafe bool Load(Texture2D texture, byte[] bytes, bool markNonReadable = false)
+        internal static bool Load(Texture2D texture, byte[] bytes, bool markNonReadable = false, string resource = null)
+        {
+            long begin = DevDebugSession.Timer();
+            if (begin == 0) return LoadContent(texture,bytes,markNonReadable);
+            bool ok = false;
+            try { return ok = LoadContent(texture,bytes,markNonReadable); }
+            finally
+            {
+                string action = bytes != null && IsGif(bytes) ? "GIF 首帧" : "图片解码";
+                DevDebugSession.Asset(resource == null ? action : action + " " + resource,bytes?.Length ?? 0,begin,ok);
+            }
+        }
+
+        private static unsafe bool LoadContent(Texture2D texture, byte[] bytes, bool markNonReadable)
         {
             if (!IsGif(bytes)) return texture.LoadImage(bytes, markNonReadable);
             if (!NativeHostKernel.IsAvailable) return false;

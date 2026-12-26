@@ -198,21 +198,29 @@ fn release_editor_history_memory_pressure() {
     }
     assert_eq!(app.undo.len(), 100);
     memory("history_after_100_edits");
-    for _ in 0..50 {
+    let mut undo = Vec::with_capacity(50);
+    for i in (49..99).rev() {
+        let start = Instant::now();
         app.undo();
+        undo.push(start.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(
+            app.project.stories["main"]["nodes"][1999]["text"],
+            format!("内存编辑 {i}")
+        );
     }
-    assert_eq!(
-        app.project.stories["main"]["nodes"][1999]["text"],
-        "内存编辑 49"
-    );
+    report_timings("20000_undo", &mut undo);
     memory("history_after_50_undo");
-    for _ in 0..50 {
+    let mut redo = Vec::with_capacity(50);
+    for i in 50..100 {
+        let start = Instant::now();
         app.redo();
+        redo.push(start.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(
+            app.project.stories["main"]["nodes"][1999]["text"],
+            format!("内存编辑 {i}")
+        );
     }
-    assert_eq!(
-        app.project.stories["main"]["nodes"][1999]["text"],
-        "内存编辑 99"
-    );
+    report_timings("20000_redo", &mut redo);
     memory("history_after_50_redo");
     for id in 1..10 {
         assert_eq!(
@@ -224,18 +232,19 @@ fn release_editor_history_memory_pressure() {
     memory("history_after_close");
 }
 
+fn report_timings(label: &str, values: &mut [f64]) {
+    values.sort_by(f64::total_cmp);
+    println!(
+        "STRESS {label} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
+        values[values.len() / 2],
+        values[values.len() * 95 / 100],
+        values[values.len() - 1]
+    );
+}
+
 #[test]
 #[ignore = "manual release-build stress profile of editor frame and edit latency"]
 fn release_editor_stress_profile() {
-    fn report(label: &str, values: &mut [f64]) {
-        values.sort_by(f64::total_cmp);
-        println!(
-            "STRESS {label} p50_ms={:.3} p95_ms={:.3} max_ms={:.3}",
-            values[values.len() / 2],
-            values[values.len() * 95 / 100],
-            values[values.len() - 1]
-        );
-    }
     let cases = std::env::var("LOM_STRESS_NODES")
         .ok()
         .map(|value| vec![value.parse::<usize>().unwrap()])
@@ -283,8 +292,8 @@ fn release_editor_stress_profile() {
             drop(snapshot);
             drop(full);
         }
-        report(&format!("{per_chapter}_f5_copy"), &mut deep_copy);
-        report(&format!("{per_chapter}_f5_snapshot"), &mut freeze);
+        report_timings(&format!("{per_chapter}_f5_copy"), &mut deep_copy);
+        report_timings(&format!("{per_chapter}_f5_snapshot"), &mut freeze);
         let ctx = egui::Context::default();
         let draw = |app: &mut App, mode: usize| {
             let mut parts = [0.0; 4];
@@ -333,7 +342,7 @@ fn release_editor_stress_profile() {
                 .into_iter()
                 .enumerate()
             {
-                report(&format!("{per_chapter}_{label}_{part}"), &mut parts[i]);
+                report_timings(&format!("{per_chapter}_{label}_{part}"), &mut parts[i]);
             }
         }
         app.view = View::Stage;
@@ -354,7 +363,7 @@ fn release_editor_stress_profile() {
             app.track();
             edit.push(start.elapsed().as_secs_f64() * 1000.0);
         }
-        report(&format!("{per_chapter}_edit_capture"), &mut edit);
+        report_timings(&format!("{per_chapter}_edit_capture"), &mut edit);
         // Include the frame after each keystroke: idle frames reuse the preview,
         // whereas typing used to discard every prefix and replay the chapter.
         for parallel in [false, true] {
@@ -390,7 +399,7 @@ fn release_editor_stress_profile() {
                 .into_iter()
                 .enumerate()
             {
-                report(&format!("{per_chapter}_{kind}_{part}"), &mut editing[i]);
+                report_timings(&format!("{per_chapter}_{kind}_{part}"), &mut editing[i]);
             }
         }
         let saved = tempfile::tempdir().unwrap();
@@ -410,7 +419,7 @@ fn release_editor_stress_profile() {
             start.elapsed().as_secs_f64() * 1000.0
         );
         if !saving_frames.is_empty() {
-            report(&format!("{per_chapter}_saving_frame"), &mut saving_frames);
+            report_timings(&format!("{per_chapter}_saving_frame"), &mut saving_frames);
         }
         assert!(app.error.is_none(), "{:?}", app.error);
         assert!(!app.dirty());
@@ -511,5 +520,20 @@ fn profile_whole_editor_edits() {
             app.redo();
             assert_eq!(app.story()["nodes"][count - 1], line);
         }
+        // Include the first complete frame after each jump, with the same
+        // selection path as a click on a different step in the sidebar.
+        app.view = View::Stage;
+        draw(&mut app);
+        let mut jumps = Vec::with_capacity(36);
+        for i in 1..=36 {
+            let selected = i * 7919 % count;
+            let start = Instant::now();
+            app.select_step(selected, false, false);
+            draw(&mut app);
+            jumps.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(app.selected, selected);
+            assert!(app.error.is_none(), "{:?}", app.error);
+        }
+        report_timings(&format!("{count}_select_frame"), &mut jumps);
     }
 }

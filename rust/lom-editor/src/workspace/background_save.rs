@@ -250,6 +250,7 @@ impl App {
                 recovery.document != self.document_revision
                     || recovery.pending_content
                     || self.content_panel.has_pending()
+                    || self.has_dev_draft()
             }
             None => self.dirty(),
         }
@@ -424,7 +425,7 @@ impl App {
     pub(super) fn start_recovery_write(&mut self, input: recovery::RecoveryWrite) {
         let repaint = self.background_save.repaint.clone();
         let revision = self.document_revision;
-        let pending_content = input.pending_content.is_some();
+        let pending_content = input.pending_content.is_some() || self.has_dev_draft();
         let (send, result) = mpsc::channel();
         match std::thread::Builder::new()
             .name("project-recovery".into())

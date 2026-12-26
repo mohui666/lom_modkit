@@ -31,7 +31,7 @@ namespace MortalModHost
     {
         public const string GUID = "com.mohui666.mortalmodhost";
         public const string NAME = "MortalModHost";
-        public const string VERSION = "1.8.9";
+        public const string VERSION = "1.9.0";
 
         internal static Plugin Instance { get; private set; }
 
@@ -659,6 +659,7 @@ namespace MortalModHost
             }
             if (!_enabled.Value || !_runtimeReady) { DevelopmentNavigationRuntime.Clear(); return; }
             PlaytestReview.Tick();
+            DevDebugSession.Tick();
             var reviewKeyboard = Keyboard.current;
             if (!VideoRenderRuntime.Busy && reviewKeyboard != null && reviewKeyboard.shiftKey.isPressed
                 && !reviewKeyboard.ctrlKey.isPressed && !reviewKeyboard.altKey.isPressed)

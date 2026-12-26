@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 struct Branch {
     at: usize,
     via: Vec<String>,
+    choices: Vec<(usize, usize)>,
     seen: Vec<u64>,
     visited: usize,
     state: Value,
@@ -33,6 +34,7 @@ struct Issue {
     kind: &'static str,
     why: String,
     via: String,
+    choices: Vec<(usize, usize)>,
     approx: bool,
 }
 impl Issue {
@@ -57,6 +59,7 @@ impl Report {
             kind,
             why,
             via: b.via.join(" → "),
+            choices: b.choices.clone(),
             approx,
         });
     }
@@ -190,7 +193,7 @@ fn framing(
         }
     }
 }
-pub(super) struct Checks {
+pub(in crate::workspace) struct Checks {
     preview: Preview,
     todo: Vec<Branch>,
     by_id: std::collections::HashMap<String, usize>,
@@ -201,14 +204,47 @@ pub(super) struct Checks {
     show: usize,
 }
 impl Checks {
-    pub(super) fn new(a: &App) -> Self {
-        let s = a.story();
-        let by_id: std::collections::HashMap<String, usize> = nodes(s)
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (field(n, "id").into(), i))
-            .collect();
-        let todo = by_id
+    // The multi-size view uses the same branch limits, layouts and bounds
+    // as the single-size check. Each pass gets a fresh set of pixel bounds.
+    pub(in crate::workspace) fn at_size(a: &App, size: [u32; 2]) -> Self {
+        let mut checks = Self::new(a);
+        checks.preview.resolution = size;
+        checks
+    }
+    pub(in crate::workspace) fn poll(&mut self, a: &App, ctx: &egui::Context) -> bool {
+        self.advance(a, ctx);
+        self.todo.is_empty()
+    }
+    // Retain decoded portraits and the chapter index across resolutions.
+    // The caller checks the chapter and document revision between passes.
+    pub(in crate::workspace) fn next_size(&mut self, a: &App, size: [u32; 2]) {
+        self.preview.resolution = size;
+        self.todo = Self::start(a.story(), &self.by_id);
+        self.bounds.clear();
+        self.report = Report::default();
+        self.work = 0;
+        self.branches = 1;
+        self.show = 0;
+    }
+    pub(in crate::workspace) fn flags(&self) -> (usize, bool, bool) {
+        (self.work, self.report.estimated, self.report.limited)
+    }
+    pub(in crate::workspace) fn framing_issues(
+        &self,
+    ) -> impl Iterator<Item = (usize, &'static str, &str, &str, &[(usize, usize)], bool)> {
+        self.report.rows.iter().filter(|r| !r.acting()).map(|r| {
+            (
+                r.node,
+                r.kind,
+                r.why.as_str(),
+                r.via.as_str(),
+                r.choices.as_slice(),
+                r.approx,
+            )
+        })
+    }
+    fn start(s: &Value, by_id: &std::collections::HashMap<String, usize>) -> Vec<Branch> {
+        by_id
             .get(field(s, "start"))
             .map(|&at| Branch {
                 at,
@@ -217,7 +253,16 @@ impl Checks {
                 ..Default::default()
             })
             .into_iter()
+            .collect()
+    }
+    pub(super) fn new(a: &App) -> Self {
+        let s = a.story();
+        let by_id: std::collections::HashMap<String, usize> = nodes(s)
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (field(n, "id").into(), i))
             .collect();
+        let todo = Self::start(s, &by_id);
         let mut preview = screening::clean_view(a);
         preview.prepare_images(&a.last.assets, false);
         Self {
@@ -307,6 +352,11 @@ impl Checks {
                     if let Some(&to) = self.by_id.get(&id) {
                         let mut fork = b.clone();
                         fork.at = to;
+                        if fork.choices.len() < 96 {
+                            fork.choices.push((b.at, to));
+                        } else {
+                            self.report.limited = true;
+                        }
                         if fork.via.len() == 8 {
                             fork.via.remove(0);
                         }

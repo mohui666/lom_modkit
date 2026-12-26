@@ -30,6 +30,8 @@
       "assembly": "Mortal.Story.dll",
       "type": "Mortal.Story.LuaManager",
       "required_fragments": [
+        "public int GetStatData(string name, int sign)",
+        "EnumUtils.TryParseByStringValue<GameStatType>(name,",
         "public void Init()",
         "StartCoroutine(SceneController.Instance.UnloadLoading());",
         "ExecuteLuaScript();",
@@ -354,6 +356,57 @@
       "required_fragments": [
         "public ShopItem(ItemData item, int count)",
         "public int Count { get; private set; }"
+      ]
+    },
+    {
+      "assembly": "Mortal.Core.dll",
+      "type": "Mortal.Core.GameStatType",
+      "required_fragments": [
+        "[StringValue(\"mental\")]",
+        "心理衛生 = 6"
+      ]
+    },
+    {
+      "assembly": "Mortal.Story.dll",
+      "type": "Mortal.Story.StatModifyManager",
+      "required_fragments": [
+        "public void Player(string name, int value, string mode, int display)",
+        "EnumUtils.TryParseByStringValue<GameStatType>(name,"
+      ]
+    },
+    {
+      "assembly": "Mortal.Core.dll",
+      "type": "Mortal.Core.ItemStatPanel",
+      "required_fragments": [
+        "public void OnItemSelected(IGameItem item)",
+        "GetString(item.GetDescKey())"
+      ]
+    },
+    {
+      "assembly": "Fungus.dll",
+      "type": "Fungus.MenuDialog",
+      "required_fragments": [
+        "public virtual bool AddOption(string text, bool interactable, LuaEnvironment luaEnv, Closure callBack)",
+        "protected IEnumerator CallLuaClosure(LuaEnvironment luaEnv, Closure callback)",
+        "public virtual Button[] CachedButtons",
+        "public virtual int DisplayedOptionsCount",
+        "public virtual bool IsActive()"
+      ]
+    },
+    {
+      "assembly": "Mortal.Core.dll",
+      "type": "Mortal.Core.CustomMenuDialog",
+      "required_fragments": [
+        "public override bool AddOption(string text, bool interactable, LuaEnvironment luaEnv, Closure callBack)"
+      ]
+    },
+    {
+      "assembly": "Mortal.Core.dll",
+      "type": "Mortal.Core.GameTime",
+      "required_fragments": [
+        "public int Year;",
+        "public int Month;",
+        "public MonthStageType Stage;"
       ]
     },
     {

@@ -580,6 +580,46 @@ pub fn choice_unlocked(
     flags: &Value,
     custom: &Value,
 ) -> Option<bool> {
+    choice_with_observations(row, stats, game_flags, flags, custom, &Value::Null)
+}
+
+// Values recorded *before* a step. Runtime actions which can change these
+// values still stop offline execution; an observation never simulates a write.
+fn observed_predicate(rule: &Value, observed: &Value) -> Option<bool> {
+    let lookup = |name: &str, field: &str| observed.get(format!("{name}:{}", text(rule, field)));
+    let v = match text(rule, "type") {
+        "affinity_check" => lookup("affinity", "character")?,
+        "talent_check" => lookup("talent", "talent")?,
+        "persistent_check" => lookup("persistent", "key")?,
+        "item_check" => {
+            let count = observed
+                .get(format!(
+                    "item:{}:{}",
+                    text(rule, "category"),
+                    text(rule, "item")
+                ))?
+                .as_u64()?;
+            return Some((count > 0) ^ (rule["invert"] == true));
+        }
+        "quest_check" => {
+            return Some(lookup("quest", "quest")?.as_str()? == rule["state"].as_str()?)
+        }
+        _ => return None,
+    };
+    Some(compare(
+        v.as_f64()?,
+        text(rule, "op"),
+        rule["value"].as_f64()?,
+    ))
+}
+fn choice_with_observations(
+    row: &Value,
+    stats: &Value,
+    game_flags: &Value,
+    flags: &Value,
+    custom: &Value,
+    observed: &Value,
+) -> Option<bool> {
     if text(row, "text").starts_with('~') {
         return Some(false);
     }
@@ -609,7 +649,7 @@ pub fn choice_unlocked(
                     _ => None,
                 }
             }
-            _ => None,
+            _ => observed_predicate(rule, observed),
         };
         if value == Some(any) {
             return value;
@@ -713,7 +753,38 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
             );
         }
         if let Some(initial) = case.get("initial") {
-            fields(initial, &["variables", "flags", "custom_flags"], "initial")?;
+            fields(
+                initial,
+                &[
+                    "variables",
+                    "flags",
+                    "custom_flags",
+                    "observed",
+                    "game_flags",
+                ],
+                "initial",
+            )?;
+            for field in ["observed", "game_flags"] {
+                ensure!(
+                    initial.get(field).is_none_or(Value::is_object),
+                    "initial.{field} 需要对象"
+                );
+            }
+            for (name, value) in initial["observed"].as_object().into_iter().flatten() {
+                let valid = match name.split_once(':') {
+                    Some(("quest", id)) => !id.is_empty() && value.is_string(),
+                    Some(("item", id)) => {
+                        id.split_once(':')
+                            .is_some_and(|(c, k)| !c.is_empty() && !k.is_empty())
+                            && value.is_u64()
+                    }
+                    Some(("talent" | "affinity" | "persistent", id)) => {
+                        !id.is_empty() && value.is_i64()
+                    }
+                    _ => false,
+                };
+                ensure!(valid, "initial.observed.{name} 类型或编号无效");
+            }
         }
         if let Some(actions) = case.get("actions") {
             fields(actions, &["choices"], "actions")?;
@@ -724,6 +795,8 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                 &[
                     "reaches_node",
                     "reaches_ending",
+                    "route",
+                    "route_prefix",
                     "variables",
                     "flags",
                     "custom_flags",
@@ -737,6 +810,24 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             .as_array()
                             .is_some_and(|rows| rows.iter().all(Value::is_string)),
                     "assert.reaches_node 必须是节点 ID 或 ID 数组"
+                );
+            }
+            if assertions.get("route_prefix").is_some() {
+                ensure!(
+                    assertions.get("route").is_none() && assertions.get("reaches_ending").is_none(),
+                    "检查前段不能同时断言完整路线或结局"
+                );
+            }
+            if let Some(route) = assertions
+                .get("route")
+                .or_else(|| assertions.get("route_prefix"))
+            {
+                ensure!(
+                    route.as_array().is_some_and(|a| !a.is_empty()
+                        && a.iter().all(|v| v.as_array().is_some_and(
+                            |pair| pair.len() == 2 && pair.iter().all(Value::is_string)
+                        ))),
+                    "assert.route 需要按经过顺序填写 [章节, 步骤] 数组"
                 );
             }
             ensure!(
@@ -766,6 +857,9 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
             .get("variables")
             .cloned()
             .unwrap_or(json!({}));
+        let mut game_flags = case["initial"].get("game_flags").cloned();
+        let observed = &case["initial"]["observed"];
+        let prefix = case["assert"]["route_prefix"].as_array();
         let mut custom_flags = case["initial"]
             .get("custom_flags")
             .cloned()
@@ -785,17 +879,24 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
         for (key, v) in case["initial"]["flags"].as_object().into_iter().flatten() {
             flags[key] = json!(truth(v));
         }
-        let mut actions: BTreeMap<String, VecDeque<usize>> = BTreeMap::new();
+        let mut actions: BTreeMap<&str, BTreeMap<&str, VecDeque<&Value>>> = BTreeMap::new();
         for action in case["actions"]["choices"].as_array().into_iter().flatten() {
-            fields(action, &["node", "option"], "选项测试动作")?;
+            fields(action, &["story", "node", "option", "text"], "选项测试动作")?;
+            ensure!(
+                action.get("story").is_none_or(Value::is_string)
+                    && action.get("text").is_none_or(Value::is_string),
+                "choice 动作中的 story 和 text 必须是字符串"
+            );
             ensure!(
                 action["node"].is_string() && action["option"].is_u64(),
                 "choice 动作需要 node 和非负整数 option"
             );
             actions
-                .entry(text(action, "node").into())
+                .entry(text(action, "story"))
                 .or_default()
-                .push_back(action["option"].as_u64().unwrap() as usize);
+                .entry(text(action, "node"))
+                .or_default()
+                .push_back(action);
         }
         let mut visited = Vec::new();
         let mut sid = text(case, "story").to_string();
@@ -818,7 +919,34 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                     .context("节点不存在")?;
                 let n = &ns[index];
                 visited.push(json!([sid, nid]));
+                // A prefix only proves arrival. Never execute the final
+                // boundary step (e.g. a battle or reward) to claim success.
+                if prefix.is_some_and(|rows| rows.len() == visited.len()) {
+                    return Ok(());
+                }
                 let kind = text(n, "type");
+                if checks(kind) && kind != "custom_flag_check" {
+                    let result = match kind {
+                        "stat_check" => variables[text(n, "key")]
+                            .as_f64()
+                            .zip(n["value"].as_f64())
+                            .map(|(a, b)| compare(a, text(n, "op"), b)),
+                        "flag_check" => match text(n, "source") {
+                            "mod" => Some(truth(&flags[text(n, "flag")]) ^ (n["invert"] == true)),
+                            "flag_value" => game_flags.as_ref().unwrap_or(&variables)
+                                [text(n, "flag")]
+                            .as_f64()
+                            .zip(n["value"].as_f64())
+                            .map(|(a, b)| compare(a, text(n, "op"), b)),
+                            _ => None,
+                        },
+                        _ => observed_predicate(n, observed),
+                    };
+                    if let Some(taken) = result {
+                        nid = text(n, if taken { "success" } else { "failure" }).to_owned();
+                        continue;
+                    }
+                }
                 if [
                     "raw",
                     "dice",
@@ -868,6 +996,11 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                     "flag" => flags[text(n, "flag")] = json!(true),
                     "stat_set" => variables[text(n, "key")] = n["value"].clone(),
                     "stat" | "game_flag" => {
+                        let variables = if kind == "game_flag" {
+                            game_flags.as_mut().unwrap_or(&mut variables)
+                        } else {
+                            &mut variables
+                        };
                         let key = if kind == "stat" {
                             text(n, "key")
                         } else {
@@ -896,7 +1029,12 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                             let holds = if source == "mod" {
                                 truth(&flags[key]) ^ (row["invert"] == true)
                             } else {
-                                let value = variables.get(key).with_context(|| {
+                                let source_values = if source == "flag_value" {
+                                    game_flags.as_ref().unwrap_or(&variables)
+                                } else {
+                                    &variables
+                                };
+                                let value = source_values.get(key).with_context(|| {
                                     format!("UNSUPPORTED: {source} {key} 没有初值")
                                 })?;
                                 if source == "condition" {
@@ -934,7 +1072,12 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                                 2.0
                             }
                         } else {
-                            let Some(value) = variables.get(key) else {
+                            let source_values = if source == "flag_value" {
+                                game_flags.as_ref().unwrap_or(&variables)
+                            } else {
+                                &variables
+                            };
+                            let Some(value) = source_values.get(key) else {
                                 bail!("UNSUPPORTED: {source} {key} 没有初值");
                             };
                             if source == "condition" {
@@ -961,15 +1104,31 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                         }
                     }
                     "choice" => {
-                        let option = actions
-                            .get_mut(&nid)
+                        let action = actions
+                            .get_mut(sid.as_str())
+                            .and_then(|m| m.get_mut(nid.as_str()))
                             .and_then(VecDeque::pop_front)
+                            .or_else(|| {
+                                actions
+                                    .get_mut("")
+                                    .and_then(|m| m.get_mut(nid.as_str()))
+                                    .and_then(VecDeque::pop_front)
+                            })
                             .with_context(|| {
                                 format!("UNSUPPORTED: choice {nid} 没有 actions.choices")
                             })?;
+                        let option = action["option"]
+                            .as_u64()
+                            .and_then(|v| usize::try_from(v).ok())
+                            .context("选项序号越界")?;
                         let row = n["options"].get(option).context("choice option 越界")?;
+                        ensure!(
+                            action.get("text").is_none_or(|t| *t == row["text"]),
+                            "{sid}/{nid} 第 {} 项文字或次序已变化，请核对测试用例",
+                            option + 1
+                        );
                         let slot = option + 1;
-                        match choice_unlocked(row, &variables, &variables, &flags, &custom_flags) {
+                        match choice_with_observations(row,&variables,game_flags.as_ref().unwrap_or(&variables),&flags,&custom_flags,observed) {
                             Some(true) => {}
                             Some(false) => bail!("{sid}/{nid} 第 {slot} 个选项尚未解锁，请检查初值或选择其他选项"),
                             None => bail!("UNSUPPORTED: {sid}/{nid} 第 {slot} 个选项缺少条件初值或需要游戏存档"),
@@ -1028,6 +1187,31 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
             Ok(()) => {
                 let mut failures = Vec::new();
                 let assertions = &case["assert"];
+                if let Some(route) = assertions["route"].as_array().or(prefix) {
+                    if route != &visited {
+                        let pos = route
+                            .iter()
+                            .zip(&visited)
+                            .take_while(|(a, b)| a == b)
+                            .count();
+                        let where_at = |v: Option<&Value>| {
+                            v.map_or_else(|| "已结束".into(), |p| format!("{}/{}", p[0], p[1]))
+                        };
+                        failures.push(format!(
+                            "第 {} 步首次分歧，预期 {}，实际 {}",
+                            pos + 1,
+                            where_at(route.get(pos)),
+                            where_at(visited.get(pos))
+                        ));
+                    }
+                    if actions
+                        .values()
+                        .flat_map(|m| m.values())
+                        .any(|v| !v.is_empty())
+                    {
+                        failures.push("仍有未执行的选择".into());
+                    }
+                }
                 let required = if assertions["reaches_node"].is_string() {
                     vec![assertions["reaches_node"].clone()]
                 } else {
@@ -1073,7 +1257,11 @@ pub fn run_story_tests(stories: &BTreeMap<String, Value>, cases: &Value) -> Resu
                 (
                     if failures.is_empty() { "pass" } else { "fail" },
                     if failures.is_empty() {
-                        "断言通过".into()
+                        if prefix.is_some() {
+                            "已验证到达边界步骤，后续效果需实机复测".into()
+                        } else {
+                            "断言通过".into()
+                        }
                     } else {
                         failures.join("；")
                     },

@@ -568,6 +568,8 @@ impl App {
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             return;
         };
+        self.authoring_lab
+            .remember_edit(&self.current, &story["nodes"][index], &node);
         story["nodes"][index] = node;
         let Some(snapshot) = snapshot else {
             self.track();
@@ -680,6 +682,7 @@ impl App {
             || self.asset_dirty
             || self.content_panel.has_pending()
             || self.advanced.has_pending()
+            || self.has_dev_draft()
     }
     pub(super) fn mark_saved(&mut self) {
         self.saved = self.last.clone();
@@ -821,6 +824,7 @@ impl App {
         self.pending_history = None;
         self.needs_compile = true;
         self.multiselect.clear();
+        self.selection_anchor = Some((self.current.clone(), self.selected));
     }
     pub(super) fn history_label(&self, redo: bool) -> String {
         use crate::i18n::{key, message};

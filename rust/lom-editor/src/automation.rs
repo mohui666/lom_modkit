@@ -31,6 +31,9 @@ pub fn schema() -> Value {
         "playtest-status":{"required":["game","request_id"],"result":"one status snapshot with execution evidence, last host observation and current process presence"},
         "playtest":{"required":["project","script","game"],"optional":["node","runtime","simulate_result"],"side_effect":"installs preview/Host and starts playback; returns a queryable request_id, not a claim of visual acceptance"}});
     schema["appearance"] = crate::workspace::appearance_cli::schema();
+    schema["dev-project"] = json!({"required":["project","action"],"optional":["other","base","resolve","expected_revision","candidate_revision","edits","script","node","route","output"],
+        "actions":["revision","patch","diff","merge","checks","reproduce"],
+        "result":"Preview by default. Writes to a new directory require expected_revision. Merge also requires candidate_revision from a resolved preview. Edits address a story and optional node ID with a relative JSON Pointer path and value or remove=true."});
     schema.as_object_mut().unwrap().extend(lom_core::development_tools::schema().as_object().unwrap().clone());
     schema
 }
@@ -121,6 +124,7 @@ pub(crate) fn execute(command: &str, request: &Value, base: &Path) -> Result<Val
         );
     }
     match command {
+        "dev-project" => lom_core::devtools::request::execute(request, base),
         "playtest-status" => {
             let mut status = lom_core::game_tools::read_preview_status(
                 &file(base, request, "game")?,

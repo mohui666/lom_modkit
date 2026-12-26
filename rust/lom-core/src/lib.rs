@@ -2,11 +2,13 @@
 pub mod activity_menu;
 pub mod address;
 pub mod analysis;
+pub mod authoring_lab;
 pub mod builtin_music;
 pub mod character_profile;
 pub mod codegen;
 pub mod development;
 pub mod development_tools;
+pub mod devtools;
 pub mod conflicts;
 pub mod content;
 pub mod content_library;

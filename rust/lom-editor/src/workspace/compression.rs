@@ -307,6 +307,8 @@ fn prepare(project: &Project, mode: Mode, progress: &Progress) -> Result<Preview
 
 #[derive(Default)]
 pub(super) struct Dialog {
+    warnings: Vec<String>,
+    confirmed: bool,
     mode: Mode,
     worker: Option<JoinHandle<Result<Preview>>>,
     progress: Arc<Progress>,
@@ -363,9 +365,14 @@ impl Stats {
 }
 impl App {
     pub(super) fn request_compression(&mut self) {
-        if self.apply_pending_drafts() && self.check_before_run_or_export() {
+        if self.dev_ready_to_write()
+            && self.apply_pending_drafts()
+            && self.check_before_run_or_export()
+        {
             self.flush();
-            self.compression = Some(Dialog::default());
+            let mut dialog = Dialog::default();
+            dialog.warnings = developer::export_warnings(&self.project);
+            self.compression = Some(dialog);
         }
     }
     pub(super) fn compression_dialog(&mut self, ctx: &egui::Context) {
@@ -390,6 +397,17 @@ impl App {
             ui.set_width(485.0_f32.min(ctx.content_rect().width() - 64.));
             close |= shell::dialog_header(ui, &key("compress.title"));
             ui.small(key("compress.copy"));
+            if !dialog.warnings.is_empty() {
+                egui::ScrollArea::vertical()
+                    .id_salt("compression-warnings")
+                    .max_height(96.)
+                    .show(ui, |ui| {
+                        for warning in &dialog.warnings {
+                            ui.colored_label(ui.visuals().warn_fg_color, warning);
+                        }
+                    });
+                ui.checkbox(&mut dialog.confirmed, key("dev.accept_warning"));
+            }
             let old = dialog.mode;
             ui.add_enabled_ui(!running, |ui| {
                 for (mode, id) in [
@@ -442,7 +460,13 @@ impl App {
             ui.add_space(6.);
             ui.horizontal(|ui| {
                 if let Some(preview) = &dialog.preview {
-                    if ui.button(key("compress.save")).clicked() {
+                    if ui
+                        .add_enabled(
+                            dialog.confirmed || dialog.warnings.is_empty(),
+                            egui::Button::new(key("compress.save")),
+                        )
+                        .clicked()
+                    {
                         let id = self.project.manifest["id"].as_str().unwrap_or("mod");
                         if let Some(path) = self
                             .export_dialog()

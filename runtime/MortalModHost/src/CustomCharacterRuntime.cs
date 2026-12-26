@@ -160,6 +160,7 @@ namespace MortalModHost
             ApplyFacing(actor, facing);
             actor.Holder.SetActive(true);
             actor.Visible = true;
+            DevDebugSession.Track(actor.Holder,"character",raw);
             Focus(raw);
             if (_host != null && fade > 0f)
                 actor.FadeRoutine = _host.StartCoroutine(FadeImage(actor.Image, 0f, 1f, fade));
@@ -203,6 +204,7 @@ namespace MortalModHost
                 Place(actor, string.IsNullOrEmpty(from) ? to : from);
                 actor.Holder.SetActive(true);
                 actor.Visible = true;
+                DevDebugSession.Track(actor.Holder,"character",raw);
             }
             RectTransform dest = FindPosition(to);
             if (dest == null)
@@ -241,6 +243,7 @@ namespace MortalModHost
             actor.MoodOffset = new Vector2(x, y);
             actor.Mood.SetPosition(x * actor.BodyScale, y * actor.BodyScale);
             actor.MoodIcon = icon == "auto" ? null : icon;
+            DevDebugSession.Track(actor.Mood.gameObject,"mood",raw);
             UpdateMoods();
         }
 
@@ -675,7 +678,7 @@ namespace MortalModHost
             }
 
             Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!GifImageRuntime.Load(texture, bytes, true))
+            if (!GifImageRuntime.Load(texture, bytes, true, content.Id))
             {
                 UnityEngine.Object.Destroy(texture);
                 if (Log != null) Log.LogWarning("自定义角色立绘解码失败：" + actor.RawId + "/" + portrait);

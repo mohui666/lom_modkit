@@ -228,6 +228,7 @@ namespace MortalModHost
                 TestLocalization();
                 TestRuntimeCompatibility();
                 TestRuntimeTrace();
+                DevDebugTests.Run(modsDir);
                 TestRuntimeEnvironmentLease();
                 TestLegacyLuaSessions();
                 TestStructuredRuntimeError();

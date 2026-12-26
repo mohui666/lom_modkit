@@ -33,12 +33,26 @@ namespace MortalModHost
                 if (Texture != null) UObject.Destroy(Texture);
             }
 
-            internal void Invoke(Action<DevelopmentExtension> call)
+            internal void Invoke(string callback,Action<DevelopmentExtension> call,
+                object input = null,Func<string> output = null)
             {
                 var ext = DevelopmentApi.Find(ExtensionId);
                 if (ext == null) return;
+                long start = DevDebugSession.WatchingExtensions ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+                Exception failure = null;
                 try { call(ext); }
-                catch (Exception ex) { Debug.LogError("开发扩展 " + ExtensionId + " 执行失败：" + ex); }
+                catch (Exception ex)
+                {
+                    failure = ex;
+                    Debug.LogError("开发扩展 " + ExtensionId + " 执行失败：" + ex);
+                }
+                finally
+                {
+                    if (start != 0)
+                        DevDebugSession.Extension(Context,ExtensionId,callback,
+                            input?.ToString(),failure == null ? output?.Invoke() : null,failure,
+                            System.Diagnostics.Stopwatch.GetTimestamp()-start);
+                }
             }
         }
         private static readonly Dictionary<string,Entry> Items = new Dictionary<string,Entry>();
@@ -89,7 +103,7 @@ namespace MortalModHost
                 || content.Type != "image" || content.Bytes == null)
                 throw new ArgumentException("找不到开发项目图标：" + raw);
             e.Texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!GifImageRuntime.Load(e.Texture, content.Bytes)) throw new ArgumentException("开发项目图标解码失败：" + raw);
+            if (!GifImageRuntime.Load(e.Texture, content.Bytes, resource: content.Id)) throw new ArgumentException("开发项目图标解码失败：" + raw);
             e.Icon = Sprite.Create(e.Texture, new Rect(0, 0, e.Texture.width, e.Texture.height), new Vector2(.5f,.5f), 100);
             Traverse.Create(e.Item).Field("_icon").SetValue(e.Icon);
         }
@@ -151,11 +165,11 @@ namespace MortalModHost
                 Items.Add(key, entry);
             }
             catch { entry.Dispose(); throw; }
-            entry.Invoke(ext => ext.OnCreated(entry.Context, restoring));
+            entry.Invoke("OnCreated",ext => ext.OnCreated(entry.Context, restoring),restoring);
             var missing = entry.ExtensionId.Length > 0 && DevelopmentApi.Find(entry.ExtensionId) == null;
             if (missing) Debug.LogWarning("开发项目缺少 C# 插件：" + entry.ExtensionId);
             if (restoring) return;
-            entry.Invoke(ext => ext.OnUnlocked(entry.Context));
+            entry.Invoke("OnUnlocked",ext => ext.OnUnlocked(entry.Context));
             if (missing || row.TryGetValue("notify", out var notify) && notify is bool enabled && enabled)
             {
                 var text = Field(row,"unlock_text");
@@ -176,7 +190,8 @@ namespace MortalModHost
         {
             if (!Find(item, out var e) || e.ExtensionId.Length == 0) return;
             int original = points, adjusted = points;
-            e.Invoke(ext => adjusted = Math.Max(0,ext.AdjustPoints(e.Context,original)));
+            e.Invoke("AdjustPoints",ext => adjusted = ext.AdjustPoints(e.Context,original),original,() => adjusted.ToString());
+            adjusted = Math.Max(0,adjusted);
             points = Math.Min(adjusted, int.MaxValue - Math.Max(item.CurrentPoints,0));
         }
 
@@ -187,17 +202,17 @@ namespace MortalModHost
             if (e.Effects != null && level > 0 && level <= e.Effects.Length)
                 foreach (var effect in e.Effects[level-1])
                     PlayerStatManagerData.Instance.Stats.Add(effect.Key,effect.Value);
-            e.Invoke(ext => ext.OnLevelUp(e.Context,level));
+            e.Invoke("OnLevelUp",ext => ext.OnLevelUp(e.Context,level),level);
         }
 
         internal static void Selected(string key)
         {
-            if (key != null && Items.TryGetValue(key, out var e)) e.Invoke(ext => ext.OnSelected(e.Context));
+            if (key != null && Items.TryGetValue(key, out var e)) e.Invoke("OnSelected",ext => ext.OnSelected(e.Context));
         }
 
         internal static void Loaded()
         {
-            foreach (var e in Items.Values.ToArray()) e.Invoke(ext => ext.OnRestored(e.Context));
+            foreach (var e in Items.Values.ToArray()) e.Invoke("OnRestored",ext => ext.OnRestored(e.Context));
         }
 
         internal static int RefundPoints(UpgradeItemData item, int original)
@@ -215,7 +230,7 @@ namespace MortalModHost
         {
             if (!Find(item, out var e) || e.ExtensionId.Length == 0) return true;
             bool allowed = false;
-            e.Invoke(ext => allowed = ext.CanDevelop(e.Context));
+            e.Invoke("CanDevelop",ext => allowed = ext.CanDevelop(e.Context),null,() => allowed.ToString());
             return allowed;
         }
 

@@ -55,6 +55,10 @@ fn dictionaries() -> &'static [Value; 4] {
             include_str!("../data/i18n/activity.json"),
             include_str!("../data/i18n/appearance.json"),
             include_str!("../data/i18n/development.json"),
+            include_str!("../data/i18n/developer.json"),
+            include_str!("../data/i18n/media_lab.json"),
+            include_str!("../data/i18n/debug_lab.json"),
+            include_str!("../data/i18n/authoring_lab.json"),
         ] {
             let messages: Value = serde_json::from_str(source).expect("feature UI translations");
             for (key, translations) in messages.as_object().expect("message dictionary") {
@@ -91,13 +95,15 @@ fn normalize(text: &str) -> String {
         .to_owned()
 }
 pub fn key(name: &str) -> String {
+    key_ref(name).to_owned()
+}
+pub fn key_ref(name: &str) -> &str {
     let all = dictionaries();
     let i = LOCALE.load(Ordering::Relaxed);
     all[i][name]
         .as_str()
         .or_else(|| all[0][name].as_str())
         .unwrap_or(name)
-        .to_owned()
 }
 
 /// Named values stay separate from translated text and are substituted once.
@@ -364,7 +370,7 @@ mod tests {
     #[test]
     fn static_message_references_exist_in_all_locales() {
         let references = regex::Regex::new(
-            r#"(?:i18n::(?:key|message|message_for_locale)|\bkey)\(\s*"([a-z][a-z0-9_.]+)""#,
+            r#"(?:i18n::(?:key|key_ref|message|message_for_locale)|\bkey|\bkey_ref)\(\s*"([a-z][a-z0-9_.]+)""#,
         )
         .unwrap();
         for path in production_sources() {

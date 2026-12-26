@@ -84,6 +84,17 @@ impl App {
         {
             return;
         }
+        if !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::D,
+                )
+            })
+        {
+            self.toggle_developer();
+            return;
+        }
         if self.quick_tools_shortcuts(ctx) {
             return;
         }
@@ -537,6 +548,7 @@ impl App {
                             ui.close();
                         }
                     });
+                    self.developer_menu(ui);
                     ui.menu_button(crate::i18n::key("menu.help_item"), |ui| {
                         if modern { ui.set_style(ctx.style()); }
                         if ui
@@ -551,20 +563,46 @@ impl App {
                             self.open_feedback(None);
                         }
                     });
+                    // horizontal_wrapped reports the full next line as available_width().
+                    // Only the remainder of this row can host a right-aligned group.
+                    let room = ui.available_rect_before_wrap().width();
+                    let dropdown = room < 585.;
+                    let group_export = room < 335.;
+                    let group_play = room < 225.;
+                    if room < 96. { ui.end_row(); }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("video.title")))
-                            .on_hover_text(crate::i18n::key("video.hint")).clicked() {
-                            self.open_video_export();
+                        let mut more_actions = |ui: &mut egui::Ui| {
+                            if dropdown && modern { ui.set_style(ctx.style()); }
+                            if group_play && ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("usability.testing.story"))).clicked() {
+                                self.play_current();
+                                ui.close();
+                            }
+                            if group_export && ui.button(crate::i18n::key("usability.export.title")).clicked() {
+                                self.request_export(ctx);
+                                ui.close();
+                            }
+                            if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("video.title")))
+                                .on_hover_text(crate::i18n::key("video.hint")).clicked() {
+                                self.open_video_export();
+                                if dropdown { ui.close(); }
+                            }
+                            if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("movie.title")))
+                                .on_hover_text(crate::i18n::key("movie.sidecar")).clicked() {
+                                self.open_movie(ctx);
+                                if dropdown { ui.close(); }
+                            }
+                            if ui.add_enabled(self.test_event_id().is_some(), egui::Button::new(crate::i18n::key("usability.testing.event")))
+                                .on_hover_text(crate::i18n::key("usability.testing.event_hint")).clicked() {
+                                self.open_event_test(ctx);
+                                if dropdown { ui.close(); }
+                            }
+                        };
+                        if dropdown {
+                            ui.menu_button(crate::i18n::key("dev.more"), more_actions);
+                        } else {
+                            more_actions(ui);
                         }
-                        if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("movie.title")))
-                            .on_hover_text(crate::i18n::key("movie.sidecar")).clicked() {
-                            self.open_movie(ctx);
-                        }
-                        if ui.add_enabled(self.test_event_id().is_some(), egui::Button::new(crate::i18n::key("usability.testing.event")))
-                            .on_hover_text(crate::i18n::key("usability.testing.event_hint")).clicked() {
-                            self.open_event_test(ctx);
-                        }
-                        if ui
+                        if !group_play && ui
                             .add_enabled(
                                 cfg!(windows),
                                 if modern {
@@ -579,16 +617,17 @@ impl App {
                         {
                             self.play_current();
                         }
-                        if ui
-                            .add(
-                                egui::Button::new(crate::i18n::key("usability.export.title"))
-                                    .fill(if modern {
-                                        ui.visuals().text_color().gamma_multiply(0.12)
-                                    } else {
-                                        ui.visuals().selection.bg_fill
-                                    }),
-                            )
-                            .clicked()
+                        if !group_export
+                            && ui
+                                .add(
+                                    egui::Button::new(crate::i18n::key("usability.export.title"))
+                                        .fill(if modern {
+                                            ui.visuals().text_color().gamma_multiply(0.12)
+                                        } else {
+                                            ui.visuals().selection.bg_fill
+                                        }),
+                                )
+                                .clicked()
                         {
                             self.request_export(ctx);
                         }
@@ -623,6 +662,9 @@ impl App {
             .frame(surface(ctx, false))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let tab_width =
+                        ((ui.available_width() - 36. - 4. * ui.spacing().item_spacing.x) / 4.)
+                            .clamp(65., 112.);
                     for (section, label) in [
                         (Section::Story, "剧情编辑"),
                         (Section::Materials, "素材管理"),
@@ -631,7 +673,7 @@ impl App {
                     ] {
                         if ui
                             .add_sized(
-                                [112.0, 30.0],
+                                [tab_width, 30.0],
                                 egui::Button::selectable(self.section() == section, tr(label)),
                             )
                             .clicked()
@@ -780,37 +822,32 @@ impl App {
             && !(self.center == Center::Tools && self.tools_panel.page == ToolPage::Maintenance)
     }
     pub(super) fn material_navigation(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr("素材管理"));
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(self.center == Center::Assets && !self.development_panel.open, tr("作品素材"))
-                .clicked()
-                && self.apply_pending_drafts()
-            {
-                self.development_panel.open = false;
-                self.center = Center::Assets;
-            }
-            if ui.selectable_label(self.center == Center::Assets && self.development_panel.open, crate::i18n::key("development.title"))
-                .clicked() && self.apply_pending_drafts()
-            {
-                self.development_panel.open = true;
-                self.center = Center::Assets;
-            }
-            for (page, label) in [
-                (ToolPage::Previews, "游戏预览素材"),
-                (ToolPage::Library, "共享内容库"),
-            ] {
-                if ui
-                    .selectable_label(
-                        self.center == Center::Tools && self.tools_panel.page == page,
-                        tr(label),
-                    )
-                    .clicked()
-                {
-                    self.open_tool_page(page);
+        let mut target = if self.center == Center::Assets {
+            usize::from(self.development_panel.open)
+        } else if self.tools_panel.page == ToolPage::Previews {
+            2
+        } else {
+            3
+        };
+        if super::developer::chrome::tabs(
+            ui,
+            &mut target,
+            &[
+                (0, tr("作品素材")),
+                (1, crate::i18n::key("development.title")),
+                (2, tr("游戏预览素材")),
+                (3, tr("共享内容库")),
+            ],
+        ) {
+            match target {
+                0 | 1 if self.apply_pending_drafts() => {
+                    self.development_panel.open = target == 1;
+                    self.center = Center::Assets;
                 }
+                2 => self.open_tool_page(ToolPage::Previews),
+                3 => self.open_tool_page(ToolPage::Library),
+                _ => {}
             }
-        });
-        ui.separator();
+        }
     }
 }

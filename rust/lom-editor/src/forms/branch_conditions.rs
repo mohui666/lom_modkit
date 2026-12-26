@@ -145,7 +145,9 @@ fn edit_condition(catalog: &Catalog, ui: &mut Ui, row: &mut Value) -> bool {
     if changed {
         let flag = row["flag"].as_str().unwrap_or("").to_owned();
         *row = match source.as_str() {
-            "stat" => json!({"source":source,"stat":"morale","op":">=","value":0}),
+            "stat" => {
+                json!({"source":source,"stat":super::DEFAULT_BRANCH_STAT,"op":">=","value":0})
+            }
             "game" => json!({"source":source,"flag":flag,"op":"==","value":0}),
             "flag_value" => json!({"source":source,"flag":flag,"op":">=","value":0}),
             _ => json!({"source":source,"flag":flag}),

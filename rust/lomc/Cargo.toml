@@ -9,6 +9,7 @@ default-run = "lomc"
 lom-core.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false }

@@ -56,6 +56,19 @@ namespace MortalModHost
             return States.TryGetValue(questId, out state) ? state : "inactive";
         }
 
+        internal static void SetForPreview(ModPackage package, string slot, string questId, string state)
+        {
+            if (!ModPlayModeSession.OwnsPreviewSlot(package,slot))
+                throw new InvalidOperationException("任务调试只能用于本次 F5 隔离槽");
+            DevDebugPlan.ValidateEdit("quest:" + questId,state);
+            EnsureOwner(package);
+            RequireQuestId(questId);
+            if (state == "inactive") { States.Remove(questId); return; }
+            if (States.Count >= 256 && !States.ContainsKey(questId))
+                throw new InvalidOperationException("单个 MOD 战役最多允许 256 个任务");
+            States[questId] = state;
+        }
+
         internal static void Reset()
         {
             _owner = "";

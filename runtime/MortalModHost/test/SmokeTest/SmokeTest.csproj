@@ -66,6 +66,9 @@
     <Compile Include="..\..\src\RuntimeTrace.cs" />
     <Compile Include="..\..\src\StructuredRuntimeError.cs" />
     <Compile Include="..\..\src\RuntimeDebugControl.cs" />
+    <Compile Include="..\..\src\DevDebugPlan.cs" />
+    <Compile Include="..\..\src\DevRoute.cs" />
+    <Compile Include="..\..\src\DevDebugLog.cs" />
     <Compile Include="..\..\src\RuntimeCompatibility.cs" />
     <Compile Include="..\..\src\RuntimeEnvironmentLease.cs" />
     <Compile Include="..\..\src\ModDisclosurePolicy.cs" />

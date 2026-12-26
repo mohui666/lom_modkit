@@ -82,7 +82,7 @@ namespace MortalModHost
             StopFade();
             DestroyVisual();
             Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!GifImageRuntime.Load(texture, content.Bytes))
+            if (!GifImageRuntime.Load(texture, content.Bytes, resource: content.Id))
             {
                 UnityEngine.Object.Destroy(texture);
                 Warn("自定义背景解码失败：" + raw);
@@ -123,6 +123,7 @@ namespace MortalModHost
             _texture = texture;
             _backgroundReference = raw;
             RenderPriorityRuntime.TrackUi(root, "background");
+            DevDebugSession.Track(root,"background");
             float duration = Mathf.Max(0f, seconds);
             SetAlpha(image, duration > 0f ? 0f : 1f);
             root.AddComponent<StoryBackgroundLayer>().Bind(stage, image);
@@ -182,7 +183,7 @@ namespace MortalModHost
             StopCgFade();
             DestroyCgVisual();
             Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!GifImageRuntime.Load(texture, content.Bytes))
+            if (!GifImageRuntime.Load(texture, content.Bytes, resource: content.Id))
             {
                 UnityEngine.Object.Destroy(texture);
                 Warn("自定义 CG 解码失败：" + raw);
@@ -235,6 +236,7 @@ namespace MortalModHost
             _cgSprite = sprite;
             _cgTexture = texture;
             RenderPriorityRuntime.TrackUi(root, "custom_cg");
+            DevDebugSession.Track(root,"custom_cg");
             float duration = Mathf.Max(0f, seconds);
             SetAlpha(image, duration > 0f ? 0f : 1f);
             if (_host != null && duration > 0f)
@@ -293,7 +295,7 @@ namespace MortalModHost
 
             DestroyOverlay(slot);
             Texture2D texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            if (!GifImageRuntime.Load(texture, content.Bytes))
+            if (!GifImageRuntime.Load(texture, content.Bytes, resource: content.Id))
             {
                 UnityEngine.Object.Destroy(texture);
                 Warn("插图解码失败：" + raw);
@@ -352,6 +354,7 @@ namespace MortalModHost
             };
             Overlays[slot] = visual;
             RenderPriorityRuntime.TrackUi(root, "overlay", slot);
+            DevDebugSession.Track(root,"overlay",slot);
             float target = Mathf.Clamp01(opacityPercent / 100f);
             float duration = Mathf.Max(0f, seconds);
             SetAlpha(image, duration > 0f ? 0f : target);

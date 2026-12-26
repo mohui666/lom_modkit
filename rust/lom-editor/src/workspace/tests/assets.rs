@@ -1042,3 +1042,153 @@ fn development_library_conversion_preserves_flow_and_refuses_conflicting_definit
         .get("a")
         .is_none());
 }
+
+#[test]
+fn inventory_form_limits_width_and_keeps_the_usage_editable_after_resize() {
+    use egui::accesskit::{Action, ActionRequest, Role};
+    let mut app = app();
+    let mut project = Project::new();
+    let k = "assets/user/item/ui.test/content.json";
+    project.assets.insert(
+        k.into(),
+        serde_json::to_vec(&json!({
+            "schema":1,"content_schema":1,"id":"ui.test","type":"item","name":"信物",
+            "category":"special","description":"家传信物","cost":120,"files":{"main":"icon.png"}
+        }))
+        .unwrap(),
+    );
+    project.assets.insert(
+        "assets/user/item/ui.test/icon.png".into(),
+        include_bytes!(
+            "../../../../../samples/showcase3/assets/user/item/showcase.courier_token/icon.png"
+        )
+        .to_vec(),
+    );
+    app.install(project);
+    app.center = Center::Assets;
+    app.asset_selection = k.into();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let frame = |app: &mut App, width, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 960.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.center(ctx),
+        )
+        .platform_output
+        .accesskit_update
+        .unwrap()
+    };
+    for width in [720., 920., 1366., 1660., 2560.] {
+        frame(&mut app, width, vec![]);
+        let tree = frame(&mut app, width, vec![]);
+        let fields = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::MultilineTextInput)
+            .map(|(_, n)| n.bounds().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(fields.len(), 2, "{width} px");
+        let first = fields[0];
+        assert!(
+            first.x1 - first.x0 <= 740. && first.x1 - first.x0 >= 300.,
+            "{width} {fields:?}"
+        );
+        assert!(
+            first.x0 >= 0. && first.x1 <= f64::from(width),
+            "{width} {fields:?}"
+        );
+        let preview = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| {
+                (n.value() == Some(&crate::i18n::key("dev.item_preview"))
+                    || n.label() == Some(&crate::i18n::key("dev.item_preview")))
+                .then(|| n.bounds())
+                .flatten()
+            })
+            .expect("visible title for the native inventory text preview");
+        if width >= 1366. {
+            assert!(preview.x0 > first.x1, "{width} {first:?} {preview:?}");
+        } else {
+            assert!(preview.y0 > fields[1].y1, "{width} {fields:?} {preview:?}");
+        }
+        println!(
+            "inventory {width} body={:.0} preview_x={:.0} preview_y={:.0}",
+            first.x1 - first.x0,
+            preview.x0,
+            preview.y0
+        );
+    }
+    let tree = frame(&mut app, 1366., vec![]);
+    let target = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::MultilineTextInput)
+        .nth(1)
+        .unwrap()
+        .0;
+    frame(
+        &mut app,
+        1366.,
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Focus,
+            target,
+            data: None,
+        })],
+    );
+    frame(&mut app, 1366., vec![egui::Event::Text("拿给掌门".into())]);
+    frame(&mut app, 720., vec![]);
+    assert!(app.apply_pending_drafts());
+    assert_eq!(
+        app.project.assets[k].json().unwrap()["description"],
+        "家传信物\n\n用途：拿给掌门"
+    );
+}
+
+#[test]
+#[ignore = "manual wall-clock comparison of the original and optimized asset panel"]
+fn measure_author_asset_frames() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    for n in [20, 1000] {
+        for i in 0..n {
+            let id = format!("demo.item{i:04}");
+            app.project.assets.insert(format!("assets/user/item/{id}/content.json"),
+                serde_json::to_vec(&json!({"id":id, "type":"item", "name":format!("行囊信物 {i}"), "description":"客人留下的信物","category":"special", "files":{"main":"icon.png"}})).unwrap());
+        }
+        app.asset_selection = "assets/user/item/demo.item0000/content.json".into();
+        app.catalog.sync_assets(&app.project.assets);
+        let mut measurements = Vec::new();
+        for i in 0..32 {
+            let start = std::time::Instant::now();
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(820., 950.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.assets(ui));
+                },
+            );
+            assert!(!output.shapes.is_empty());
+            if i >= 2 {
+                measurements.push(start.elapsed().as_micros());
+            }
+        }
+        measurements.sort();
+        println!(
+            "panel size={n} count=30 median_us={} p95_us={}",
+            measurements[15], measurements[28]
+        );
+    }
+}

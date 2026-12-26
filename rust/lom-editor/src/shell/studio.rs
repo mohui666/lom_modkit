@@ -176,6 +176,19 @@ pub fn icon(p: &Painter, center: Pos2, kind: &str, c: Color32) {
             path(&[(-7., 3.), (-3., -1.), (1., 3.), (4., 0.), (7., 3.)]);
             p.circle_filled(pt(2., -3.), 1.3, c);
         }
+        "box" => {
+            path(&[
+                (0., -7.5),
+                (6.5, -4.),
+                (6.5, 3.5),
+                (0., 7.5),
+                (-6.5, 3.5),
+                (-6.5, -4.),
+                (0., -7.5),
+            ]);
+            path(&[(-6.5, -4.), (0., -0.5), (6.5, -4.)]);
+            path(&[(0., -0.5), (0., 7.5)]);
+        }
         "game" => {
             path(&[
                 (-5., -4.),
@@ -223,6 +236,12 @@ pub fn icon(p: &Painter, center: Pos2, kind: &str, c: Color32) {
             ]);
             path(&[(-4., -2.), (4., -2.)]);
             path(&[(-4., 1.), (1., 1.)]);
+        }
+        "check" => path(&[(-6., 0.), (-2., 4.), (6., -5.)]),
+        "warn" => {
+            p.circle_stroke(center, 7., s);
+            path(&[(0., -3.), (0., 0.5)]);
+            p.circle_filled(pt(0., 3.5), 0.9, c);
         }
         "wait" => {
             p.circle_stroke(center, 7., s);

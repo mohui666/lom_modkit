@@ -1,4 +1,5 @@
-//! Per-tab playtest log. Store only identifiers, timing and content fingerprints.
+//! Per-tab, local-only playtest observations. State keys are explicitly watched
+//! by the author during development. Player feedback remains a separate format.
 use super::*;
 use crate::i18n::key;
 use crate::playtest::{replayable, Mode, Observer};
@@ -13,13 +14,21 @@ pub(super) struct Visit {
     pub node: String,
     pub(super) digest: String,
     marked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) option: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) occurrence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) time_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) watch: BTreeMap<String, String>,
 }
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Run {
     version: String,
-    mode: String,
-    started: u64,
-    request: String,
+    pub(super) mode: String,
+    pub(super) started: u64,
+    pub(super) request: String,
     pub steps: Vec<Visit>,
     state: String,
     timing: Value,
@@ -141,22 +150,25 @@ fn validate_feedback(p: &Path) -> anyhow::Result<Value> {
     Ok(f)
 }
 impl Run {
-    fn summary(&self) -> String {
-        let title = if self.late && self.timing["enter_ms"].is_null() {
+    pub(super) fn incomplete(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "failed" | "event_not_triggered" | "restart_required" | "disconnected"
+        )
+    }
+    pub(super) fn summary(&self) -> String {
+        let title = if self.incomplete() {
+            tag("failed")
+        } else if self.late && self.timing["enter_ms"].is_null() {
             tag("timeout")
         } else if !self.timing["enter_ms"].is_null() {
             format!("{}  {} ms", tag("entered"), self.timing["enter_ms"])
-        } else if matches!(
-            self.state.as_str(),
-            "failed" | "event_not_triggered" | "restart_required" | "disconnected"
-        ) {
-            tag("failed")
         } else {
             tag("waiting")
         };
         format!("{} · {}  {}", tag(&self.mode), title, self.last)
     }
-    fn push(&mut self, entry: &Value, source: &Snapshot) -> Option<Visit> {
+    pub(super) fn push(&mut self, entry: &Value, source: &Snapshot) -> Option<Visit> {
         let kind = entry["kind"].as_str().unwrap_or("");
         if kind.is_empty() {
             self.state = entry["state"].as_str().unwrap_or("failed").to_owned();
@@ -172,6 +184,22 @@ impl Run {
             self.reason = entry["message"].as_str().unwrap_or("").to_owned();
             if let Some(script) = entry["current_script"].as_str() {
                 self.last = format!("{script}/{}", entry["current_node"].as_str().unwrap_or("…"));
+            }
+            return None;
+        }
+        if kind == "choice" {
+            let script = entry["script"].as_str()?;
+            let node = entry["node"].as_str()?;
+            let occurrence = entry["occurrence"].as_u64()?;
+            let option = usize::try_from(entry["option"].as_u64()?).ok()?;
+            let original = source.stories.get(script)?.observed_node(node)?;
+            original["options"].as_array()?.get(option)?;
+            if let Some(step) = self.steps.iter_mut().rev().find(|step| {
+                step.script == script && step.node == node && step.occurrence == Some(occurrence)
+            }) {
+                // A duplicate callback or a subsequent unrelated visit cannot
+                // overwrite a choice that was actually observed.
+                step.option.get_or_insert(option);
             }
             return None;
         }
@@ -196,6 +224,16 @@ impl Run {
             node: node.into(),
             digest: digest(original),
             marked: kind == "mark",
+            occurrence: entry["occurrence"].as_u64(),
+            time_ms: entry["time_ms"].as_u64(),
+            watch: entry["watch"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .take(64)
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect(),
+            option: None,
         };
         self.steps.push(step.clone());
         step.marked.then_some(step)
@@ -203,6 +241,23 @@ impl Run {
 }
 
 impl History {
+    pub(super) fn playtest_status(&self) -> Value {
+        let Some(run) = self.runs.last() else {
+            return json!({"active":false});
+        };
+        json!({"active":self.observer.is_some(),"mode":run.mode,"state":run.state,
+            "step_count":run.steps.len(),"location":run.last,"timed_out":run.late})
+    }
+    pub(super) fn generation(&self) -> u64 {
+        self.changed
+    }
+    pub(super) fn debug_request(&self) -> Option<&str> {
+        self.observer.as_ref()?;
+        self.runs
+            .last()
+            .map(|r| r.request.as_str())
+            .filter(|s| !s.is_empty())
+    }
     pub(super) fn latest_checks(&self, ui: &mut egui::Ui, event: Option<&str>) {
         ui.strong(key("schedule.received"));
         let checks = self
@@ -430,7 +485,10 @@ impl App {
                 match observer.events.try_recv() {
                     Ok(event) => {
                         if let Some(kind) = event["kind"].as_str() {
-                            review.live = matches!(kind, "enter" | "mark").then(|| event.clone());
+                            if kind != "choice" {
+                                review.live =
+                                    matches!(kind, "enter" | "mark").then(|| event.clone());
+                            }
                         }
                         if let Some(mark) = Arc::make_mut(run).push(&event, source) {
                             review.pending = Some(mark);
@@ -961,6 +1019,41 @@ impl App {
 mod tests {
     use super::*;
     #[test]
+    fn delayed_choice_attaches_to_its_visit_and_legacy_records_remain_unknown() {
+        let mut p = Project::new();
+        p.stories.get_mut("main").unwrap()["nodes"] = json!([{
+            "id":"menu","type":"choice","options":[{"text":"甲","goto":"end"},{"text":"乙","goto":"end"}]
+        }]);
+        let snap = snapshot(&p);
+        let mut r = Run::default();
+        for i in [1, 2] {
+            r.push(
+                &json!({"kind":"enter","script":"main","node":"menu","occurrence":i,
+                "time_ms":12,"watch":{"stat:123":"9"}}),
+                &snap,
+            );
+        }
+        for (n, i) in [(2, 9), (1, 1), (1, 0), (3, 0), (2, 0)] {
+            r.push(
+                &json!({"kind":"choice","script":"main","node":"menu","occurrence":n,"option":i}),
+                &snap,
+            );
+        }
+        assert_eq!(r.steps.len(), 2);
+        assert_eq!(r.steps[0].option, Some(1));
+        assert_eq!(r.steps[1].option, Some(0));
+        assert_eq!(r.steps[0].watch["stat:123"], "9");
+        assert_eq!(r.steps[0].time_ms, Some(12));
+        let roundtrip: Run = serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
+        assert_eq!(roundtrip.steps[1].option, Some(0));
+        let old: Visit = serde_json::from_value(
+            json!({"script":"main","node":"menu","digest":"old","marked":false}),
+        )
+        .unwrap();
+        assert_eq!(old.option, None);
+        assert!(old.watch.is_empty());
+    }
+    #[test]
     fn feedback_locates_the_second_identical_line_only_for_the_same_mod_and_version() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("feedback.json");
@@ -1155,6 +1248,7 @@ mod tests {
                 node: id,
                 digest: digest(&node),
                 marked: false,
+                ..Default::default()
             });
             nodes.push(node);
         }
@@ -1204,6 +1298,7 @@ mod tests {
                             node: n["id"].as_str().unwrap().into(),
                             digest: digest(n),
                             marked: false,
+                            ..Default::default()
                         })
                         .collect(),
                     ..Default::default()

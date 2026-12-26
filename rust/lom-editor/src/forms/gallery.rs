@@ -40,7 +40,7 @@ pub(super) fn enabled(ctx: &egui::Context) -> bool {
 }
 // Only rows referring to one specific actor have a portrait. Avoid carrying
 // stale character fields from a narration or a global action into the list.
-fn step_face(n: &Value) -> Option<(&str, &str)> {
+pub(crate) fn step_face(n: &Value) -> Option<(&str, &str)> {
     let id = n["character"].as_str()?.trim();
     if id.is_empty() {
         return None;

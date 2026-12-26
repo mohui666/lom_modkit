@@ -26,6 +26,19 @@ fn sdk_bundles_the_complete_skill_and_checks_conflicts_before_writing() {
     let args = ["sdk", "-o", target.to_str().unwrap()];
     let (code, report) = cli(&args);
     assert_eq!(code, 0, "{report}");
+    let mut vsix =
+        zip::ZipArchive::new(fs::File::open(target.join("lom-modkit.vsix")).unwrap()).unwrap();
+    let metadata: Value =
+        serde_json::from_reader(vsix.by_name("extension/package.json").unwrap()).unwrap();
+    assert_eq!(metadata["version"], env!("CARGO_PKG_VERSION"));
+    for file in [
+        "extension.vsixmanifest",
+        "extension/extension.js",
+        "extension/language.js",
+        "extension/project.js",
+    ] {
+        assert!(vsix.by_name(file).unwrap().size() > 64);
+    }
     for section in ["", "agents", "references", "scripts"] {
         for entry in fs::read_dir(original.join(section)).unwrap() {
             let file = entry.unwrap().path();

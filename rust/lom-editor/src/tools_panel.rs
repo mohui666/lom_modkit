@@ -1,5 +1,6 @@
 //! Auxiliary native workflows share the same in-memory project as authoring.
 use eframe::egui;
+use crate::workspace::debug_lab::{self, Launch};
 use lom_core::{content_library, game_tools, project::Project, release};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -299,6 +300,7 @@ impl ToolsPanel {
         script: &str,
         node: &str,
         mode: crate::playtest::Mode,
+        debug: Option<Launch>,
     ) -> Option<crate::playtest::Observer> {
         if self.job.is_some() {
             self.report_title = self.job_title.clone();
@@ -317,7 +319,15 @@ impl ToolsPanel {
                 if game.join("Mortal.exe").is_file() {
                     game_tools::matching_installed_mod(&game, &project.manifest)?;
                 }
-                play_with_mode(project, &script, &node, &game, &runtime, &mode)
+                play_with_options(
+                    project,
+                    &script,
+                    &node,
+                    &game,
+                    &runtime,
+                    &mode,
+                    debug.as_ref(),
+                )
             })();
             if let Ok(report) = &result {
                 crate::playtest::observe(game, report, started, sender);
@@ -355,6 +365,7 @@ impl ToolsPanel {
     pub(crate) fn play_event(
         &mut self,
         prepared: crate::scenario_test::EventPreview,
+        debug: Option<Launch>,
     ) -> Option<crate::playtest::Observer> {
         if self.job.is_some() {
             self.report_open = true;
@@ -365,7 +376,7 @@ impl ToolsPanel {
         let runtime = self.runtime.clone();
         let (observer, sender) = crate::playtest::Observer::new();
         self.background("剧情试玩", move || {
-            let report = play_event_tracked(&prepared, &game, &runtime)?;
+            let report = play_event_with_plan(&prepared, &game, &runtime, debug.as_ref())?;
             crate::playtest::observe(game, &report, started, sender);
             Ok(report)
         });
@@ -2113,9 +2124,32 @@ pub(crate) fn play_with_mode(
     runtime: &std::path::Path,
     mode: &crate::playtest::Mode,
 ) -> anyhow::Result<Value> {
-    let id = uuid::Uuid::new_v4().simple().to_string();
+    play_with_options(project, script, node, game, runtime, mode, None)
+}
+
+struct PlaytestRequest<'a> {
+    id: &'a str,
+    debug: Option<&'a Launch>,
+}
+
+fn play_with_options(
+    project: Project,
+    script: &str,
+    node: &str,
+    game: &std::path::Path,
+    runtime: &std::path::Path,
+    mode: &crate::playtest::Mode,
+    debug: Option<&Launch>,
+) -> anyhow::Result<Value> {
+    let id = debug
+        .map(|d| d.request.clone())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
     let request_id = id.as_str();
-    match play_project_request(project, script, node, game, runtime, request_id, mode) {
+    let request = PlaytestRequest {
+        id: request_id,
+        debug,
+    };
+    match play_project_request(project, script, node, game, runtime, request, mode) {
         Ok(mut result) => {
             result["request_id"] = json!(request_id);
             result["test_mode"] = json!(mode.label());
@@ -2141,11 +2175,19 @@ pub(crate) fn play_event_tracked(
     game: &std::path::Path,
     runtime: &std::path::Path,
 ) -> anyhow::Result<Value> {
-    let identity = Project::new();
-    let request_id = identity.manifest["campaign_id"]
-        .as_str()
-        .and_then(|id| id.strip_prefix("campaign_"))
-        .ok_or_else(|| anyhow::anyhow!("无法生成试玩编号"))?;
+    play_event_with_plan(prepared, game, runtime, None)
+}
+
+fn play_event_with_plan(
+    prepared: &crate::scenario_test::EventPreview,
+    game: &std::path::Path,
+    runtime: &std::path::Path,
+    debug: Option<&Launch>,
+) -> anyhow::Result<Value> {
+    let id = debug
+        .map(|d| d.request.clone())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    let request_id = id.as_str();
     let script = prepared.event["script"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("事件缺少 script"))?;
@@ -2172,6 +2214,7 @@ pub(crate) fn play_event_tracked(
         let setup = prepared.project.manifest["entry"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("事件测试包缺少入口"))?;
+        debug_lab::stage(game, debug)?;
         game_tools::request_tracked_event_preview_with_developer(
             game,
             setup,
@@ -2222,7 +2265,7 @@ fn play_project_request(
     node: &str,
     game: &std::path::Path,
     runtime: &std::path::Path,
-    request_id: &str,
+    request: PlaytestRequest<'_>,
     mode: &crate::playtest::Mode,
 ) -> anyhow::Result<Value> {
     let started = std::time::Instant::now();
@@ -2249,7 +2292,7 @@ fn play_project_request(
         crate::error_location::issue_report(&errors, &project)
     );
     let check_ms = started.elapsed().as_millis();
-    let mut report = send_project_preview(project, script, node, game, runtime, request_id, mode)?;
+    let mut report = send_project_preview(project, script, node, game, runtime, request, mode)?;
     report["timing"]["check_ms"] = json!(check_ms);
     Ok(report)
 }
@@ -2260,9 +2303,10 @@ fn send_project_preview(
     node: &str,
     game: &std::path::Path,
     runtime: &std::path::Path,
-    request_id: &str,
+    request: PlaytestRequest<'_>,
     mode: &crate::playtest::Mode,
 ) -> anyhow::Result<Value> {
+    let request_id = request.id;
     let started = std::time::Instant::now();
     // The caller has completed preflight. Export and installation still
     // perform their package and ownership checks.
@@ -2299,6 +2343,7 @@ fn send_project_preview(
     game_tools::remove_preview_packages(game)?;
     game_tools::install_mod(game, &package, true)?;
     let install = started.elapsed();
+    debug_lab::stage(game, request.debug)?;
     game_tools::request_tracked_preview(game, script, node, request_id)?;
     if !was_running {
         game_tools::launch_game()?;
