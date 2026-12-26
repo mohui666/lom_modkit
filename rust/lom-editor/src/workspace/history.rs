@@ -151,12 +151,11 @@ fn share_blocks(values: &[Value], old: Option<&SnapshotBlocks>) -> SnapshotBlock
 }
 
 fn materialize_blocks(blocks: &SnapshotBlocks) -> Value {
-    Value::Array(
-        blocks
-            .iter()
-            .flat_map(|block| block.iter().cloned())
-            .collect(),
-    )
+    let mut rows = Vec::with_capacity(blocks.iter().map(|block| block.len()).sum());
+    for block in blocks.iter() {
+        rows.extend_from_slice(block);
+    }
+    Value::Array(rows)
 }
 
 fn equal_fields_except(a: &Value, b: &Value, excluded: &str) -> bool {
@@ -395,6 +394,15 @@ impl StorySnapshot {
             offset = end;
         }
         true
+    }
+
+    pub(super) fn snapshot_rows(&self) -> usize {
+        self.nodes
+            .iter()
+            .chain(&self.origins)
+            .flat_map(|blocks| blocks.iter())
+            .map(|block| block.len())
+            .sum()
     }
 
     pub(super) fn steps(&self) -> impl Iterator<Item = &Value> {

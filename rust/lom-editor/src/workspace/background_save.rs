@@ -86,12 +86,95 @@ impl ProjectMetadata {
 
 impl Snapshot {
     pub(super) fn materialize_stories(&self) -> lom_core::project::Stories {
-        self.stories
-            .iter()
-            .map(|(id, story)| (id.clone(), story.to_value()))
-            .collect::<BTreeMap<_, _>>()
-            .into()
+        // Only immutable chapter reconstruction can run concurrently. One
+        // writer still checks ownership and commits the complete project.
+        // Multiple tabs, F5 and recovery must share the same helper budget.
+        static HELPERS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let serial = || {
+            self.stories
+                .iter()
+                .map(|(id, story)| (id.clone(), story.to_value()))
+                .collect::<BTreeMap<_, _>>()
+                .into()
+        };
+        if self.stories.len() < 2 {
+            return serial();
+        }
+        let rows: usize = self.stories.values().map(|s| s.snapshot_rows()).sum();
+        if rows < 8192 {
+            return serial();
+        }
+        let Ok(_permit) = HELPERS.try_lock() else {
+            return serial();
+        };
+        let workers = std::thread::available_parallelism()
+            .map_or(1, |n| n.get().saturating_sub(1))
+            .min(4)
+            .min(rows / 4096);
+        if workers < 2 {
+            return serial();
+        }
+        self.rebuild_chapters(workers)
     }
+
+    fn rebuild_chapters(&self, workers: usize) -> lom_core::project::Stories {
+        let stories = self.stories.iter().collect::<Vec<_>>();
+        let mut batches = stories.chunks(stories.len().div_ceil(workers));
+        let first = batches.next().unwrap();
+        let rebuild = |batch: &[(&String, &std::sync::Arc<history::StorySnapshot>)]| {
+            batch
+                .iter()
+                .map(|&(id, story)| (id.clone(), story.to_value()))
+                .collect::<Vec<_>>()
+        };
+        std::thread::scope(|scope| {
+            let mut jobs = Vec::new();
+            let mut result = BTreeMap::new();
+            for batch in batches {
+                match std::thread::Builder::new()
+                    .name("lom-snapshot".into())
+                    .spawn_scoped(scope, move || rebuild(batch))
+                {
+                    Ok(job) => jobs.push(job),
+                    Err(_) => result.extend(rebuild(batch)),
+                }
+            }
+            result.extend(rebuild(first));
+            for job in jobs {
+                result.extend(job.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+            }
+            result.into()
+        })
+    }
+}
+
+#[test]
+fn concurrent_reconstruction_keeps_every_chapter_and_original_row_in_order() {
+    let mut project = Project::new();
+    project.stories.clear();
+    for (i, count) in [0, 1, 31, 32, 33, 79, 8100].into_iter().enumerate() {
+        let id = format!("chapter_{}", 21 - i);
+        let mut story = json!({"id":id,"title":"校对","nodes":(0..count).map(|j|
+            json!({"id":format!("n{j}"),"text":format!("第 {i} 章第 {j} 行")})
+        ).collect::<Vec<_>>()});
+        if i == 5 {
+            story["vanilla_import"] = json!({"target":"test","origins":story["nodes"]});
+        }
+        project.stories.insert(id, story);
+    }
+    let saved = snapshot(&project);
+    let expected = project.stories.clone();
+    project.stories.get_mut("chapter_15").unwrap()["nodes"][4]["text"] = json!("另一次编辑");
+    assert_eq!(saved.stories["chapter_16"].snapshot_rows(), 158);
+    for workers in [2, 3, 4] {
+        assert_eq!(saved.rebuild_chapters(workers), expected);
+    }
+    assert_eq!(saved.materialize_stories(), expected);
+    assert_ne!(project.stories, expected);
+    project.stories.retain(|id, _| id == "chapter_15");
+    assert_eq!(snapshot(&project).materialize_stories(), project.stories);
+    project.stories.clear();
+    assert_eq!(snapshot(&project).materialize_stories(), project.stories);
 }
 
 pub(super) fn project_from_snapshot(snapshot: &Snapshot, metadata: ProjectMetadata) -> Project {
