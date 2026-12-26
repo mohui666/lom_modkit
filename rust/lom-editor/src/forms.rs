@@ -3,6 +3,8 @@ use eframe::egui::{self, Color32, RichText, Ui};
 use serde_json::{json, Value};
 
 mod branch_conditions;
+// Mortal.Core.GameStatType.心理衛生, shared with the authoring dock.
+pub(crate) const DEFAULT_BRANCH_STAT: &str = "mental";
 mod choice_unlock;
 #[cfg(test)]
 mod camera_characters_tests;
@@ -1287,7 +1289,7 @@ impl Catalog {
             if node["source"] == "stat" {
                 if let Some(map) = node.as_object_mut() {
                     map.remove("flag");
-                    map.entry("stat").or_insert(json!("morale"));
+                    map.entry("stat").or_insert(json!(DEFAULT_BRANCH_STAT));
                 }
             } else if let Some(map) = node.as_object_mut() {
                 map.remove("stat");
@@ -6624,7 +6626,7 @@ mod conditional_tests {
                 &["op", "value"],
             ),
             (
-                json!({"type":"branch","source":"stat","stat":"morale","cases":[{"value":1,"goto":"end"}]}),
+                json!({"type":"branch","source":"stat","stat":DEFAULT_BRANCH_STAT,"cases":[{"value":1,"goto":"end"}]}),
                 &["stat"],
             ),
             (

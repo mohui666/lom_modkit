@@ -1,13 +1,18 @@
 use crate::i18n::tr;
+use crate::workspace::developer::chrome;
 use anyhow::Context;
 use eframe::egui;
-use lom_core::{content_edit, project::{Asset, Assets, Project}};
+use lom_core::{
+    content_edit,
+    project::{Asset, Assets, Project},
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 #[path = "content_alignment.rs"]
 mod alignment;
 #[path = "support_editor.rs"]
 mod support_editor;
+mod thumbnail;
 
 /// The content input needed by recovery, without UI state or texture caches.
 pub(crate) struct PendingContentSnapshot {
@@ -40,6 +45,7 @@ fn apply_content_input(
 
 #[derive(Default)]
 pub struct ContentPanel {
+    references: Option<(u64, String, Value, Value, Vec<lom_core::editing::SearchHit>)>,
     key: String,
     source: Option<Asset>,
     draft: Value,
@@ -50,7 +56,7 @@ pub struct ContentPanel {
     portrait_prefix: String,
     message: String,
     message_is_error: bool,
-    preview: Option<(String, egui::TextureHandle, Option<crate::gif_preview::Player>)>,
+    preview: thumbnail::Cache,
     replace_shared: bool,
     animation_frame: Option<usize>,
     animation_playing: bool,
@@ -60,6 +66,10 @@ pub struct ContentPanel {
     alignment_textures: BTreeMap<String, (egui::TextureHandle, [u32; 2])>,
 }
 impl ContentPanel {
+    pub(crate) fn thumbnail_pending(&mut self, ctx: &egui::Context) -> bool {
+        self.preview.pending(ctx)
+    }
+
     fn is_extension(&self) -> bool {
         self.draft["type"] == "character"
             && self.draft["extends"]
@@ -119,7 +129,7 @@ impl ContentPanel {
             self.draft["files"]["main"] = json!(name);
         }
         self.files.insert(name, asset);
-        self.preview = None;
+        self.preview.clear();
         Ok(())
     }
 
@@ -172,7 +182,7 @@ impl ContentPanel {
             self.portrait = portrait;
             self.slot = 1;
         }
-        self.preview = None;
+        self.preview.clear();
         Ok(paths.len())
     }
     fn set_message(&mut self, result: anyhow::Result<String>) {
@@ -209,7 +219,7 @@ impl ContentPanel {
         self.key.clear();
         self.source = None;
         self.files.clear();
-        self.preview = None;
+        self.preview.clear();
         self.animation_frame = None;
         self.animation_playing = false;
         self.message.clear();
@@ -288,7 +298,7 @@ impl ContentPanel {
                 .unwrap_or_default();
             self.baseline = self.draft.clone();
             self.files.clear();
-            self.preview = None;
+            self.preview.clear();
             self.alignment_textures.clear();
             self.animation_frame = None;
             self.animation_playing = false;
@@ -301,6 +311,8 @@ impl ContentPanel {
         ui: &mut egui::Ui,
         project: &mut Project,
         selection: &mut String,
+        catalog: &crate::forms::Catalog,
+        revision: u64,
     ) -> bool {
         let mut changed = self.select(project, selection);
         self.alignment_dragging = false;
@@ -313,9 +325,47 @@ impl ContentPanel {
             ui.label(tr("内容元数据无效"));
             return changed;
         }
-        ui.separator();
-        let symbol = format!("user:{}", self.draft["id"].as_str().unwrap_or(""));
-        let kind = self.draft["type"].as_str().unwrap_or("").to_owned();
+        let kind = self.draft["type"].as_str().unwrap_or_default().to_owned();
+        let width = ui.available_width();
+        let right = (width * 0.34).clamp(285., 378.);
+        ui.spacing_mut().item_spacing.x = 16.;
+        if width >= 842. {
+            ui.horizontal_top(|ui| {
+                chrome::column(ui, width - right - 16., |ui| {
+                    chrome::pane(ui, |ui| self.asset_fields(ui, project, catalog, &kind));
+                });
+                chrome::column(ui, right, |ui| {
+                    changed |= chrome::pane(ui, |ui| {
+                        self.asset_sidebar(ui, project, key, &kind, revision)
+                    });
+                });
+            });
+        } else {
+            chrome::limit(ui, 740., |ui| {
+                chrome::pane(ui, |ui| self.asset_fields(ui, project, catalog, &kind));
+                changed |= chrome::pane(ui, |ui| {
+                    self.asset_sidebar(ui, project, key, &kind, revision)
+                });
+            });
+        }
+        changed
+    }
+    fn asset_fields(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        catalog: &crate::forms::Catalog,
+        kind: &str,
+    ) {
+        chrome::title(
+            ui,
+            crate::i18n::key(if kind == "item" {
+                "dev.item_details"
+            } else {
+                "dev.properties"
+            }),
+        );
+        ui.add_space(2.);
         if kind == "character" {
             if self.draft["intro"].is_null() && ui.button(tr("添加介绍卡")).clicked() {
                 self.draft["intro"] = json!({"name":self.draft["name"],"title":"","text":"","image_scale":100,"image_x":0,"image_y":0});
@@ -324,9 +374,21 @@ impl ContentPanel {
                 self.draft.as_object_mut().unwrap().remove("intro");
             }
         }
-        let mut catalog = crate::forms::Catalog::new();
-        catalog.sync_assets(&project.assets);
-        catalog.field(ui, &mut self.draft, "name", "名称", "str", false, &[], &[]);
+        let caption = ui.label(tr("名称"));
+        let mut name = self.draft["name"].as_str().unwrap_or("").to_owned();
+        let id = self.draft["id"].as_str().unwrap_or_default();
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut name)
+                    .id_salt(("content-name", id))
+                    .margin(egui::Margin::symmetric(9, 7))
+                    .desired_width((ui.available_width() - 20.).clamp(80., 380.)),
+            )
+            .labelled_by(caption.id)
+            .changed()
+        {
+            self.draft["name"] = json!(name);
+        }
         if kind == "audio" {
             catalog.field(
                 ui,
@@ -351,7 +413,7 @@ impl ContentPanel {
                 &[],
             );
             ui.small(crate::i18n::key("workspace.content.extension_hint"));
-            crate::character_profile_panel::content(ui, &mut self.draft, &catalog);
+            crate::character_profile_panel::content(ui, &mut self.draft, catalog);
             for (key, label, field_kind) in [
                 ("title", "称号", "str"),
                 ("scale", "立绘缩放（%）", "float"),
@@ -391,17 +453,14 @@ impl ContentPanel {
                 });
             }
         }
-        if lom_core::content::GAMEPLAY_TYPES.contains(&kind.as_str()) {
-            gameplay_fields(ui, &mut self.draft, &catalog);
+        if lom_core::content::GAMEPLAY_TYPES.contains(&kind) {
+            gameplay_fields(ui, &mut self.draft, catalog);
         }
         if kind == "skill" {
             self.animation_controls(ui, project);
         }
         // Preserve the complete metadata editor, including future fields.
         ui.collapsing(tr("高级属性"), |ui| {
-            if ui.button(tr("复制引用")).clicked() {
-                ui.ctx().copy_text(symbol.clone());
-            }
             let mut values = self.draft.clone();
             values.as_object_mut().map(|o| {
                 o.remove("id");
@@ -413,6 +472,67 @@ impl ContentPanel {
                 self.draft = values;
             }
         });
+    }
+    fn asset_sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &mut Project,
+        key: &str,
+        kind: &str,
+        revision: u64,
+    ) -> bool {
+        let mut changed = false;
+        let symbol = format!("user:{}", self.draft["id"].as_str().unwrap_or_default());
+        chrome::title(
+            ui,
+            crate::i18n::key(match kind {
+                "item" => "dev.item_preview",
+                "talent" | "audio" => "dev.asset_info",
+                _ => "dev.asset_preview",
+            }),
+        );
+        if !matches!(kind, "talent" | "audio") {
+            let fill = chrome::canvas(ui);
+            egui::Frame::NONE
+                .fill(fill)
+                .inner_margin(egui::Margin::same(12))
+                .corner_radius(6)
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    self.preview_file(ui, project, key, kind);
+                    if kind == "item" {
+                        ui.vertical_centered(|ui| {
+                            chrome::title(ui, self.draft["name"].as_str().unwrap_or_default());
+                        });
+                        ui.add_space(3.);
+                        let desc = self.draft["description"].as_str().unwrap_or_default();
+                        if !desc.is_empty() {
+                            ui.add(egui::Label::new(desc).wrap());
+                        }
+                    }
+                });
+        }
+        ui.horizontal(|ui| {
+            let w = (ui.available_width() - 95.).max(70.);
+            ui.add_sized(
+                [w, 22.],
+                egui::Label::new(egui::RichText::new(&symbol).monospace().small()).truncate(),
+            )
+            .on_hover_text(&symbol);
+            if ui.small_button(tr("复制引用")).clicked() {
+                ui.ctx().copy_text(symbol.clone());
+            }
+        });
+        ui.separator();
+        if kind != "talent" {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(crate::i18n::key("dev.asset_file"));
+                if let Some(name) = self.draft["files"]["main"].as_str() {
+                    ui.add(egui::Label::new(egui::RichText::new(name).weak()).truncate())
+                        .on_hover_text(name);
+                }
+            });
+        }
         let extension = self.is_extension();
         let mut remove_portrait = false;
         if kind != "talent" {
@@ -438,21 +558,27 @@ impl ContentPanel {
                 _ => tr(label),
             };
             self.slot = self.slot.min(slots.len() - 1);
-            egui::ComboBox::from_id_salt("content-file-slot")
-                .selected_text(format!(
-                    "{}{}",
-                    slot_label(self.slot, slots[self.slot]),
-                    if self.slot == 0 { " *" } else { "" }
-                ))
-                .show_ui(ui, |ui| {
-                    for (i, label) in slots.iter().enumerate() {
-                        ui.selectable_value(
-                            &mut self.slot,
-                            i,
-                            format!("{}{}", slot_label(i, label), if i == 0 { " *" } else { "" }),
-                        );
-                    }
-                });
+            if slots.len() > 1 {
+                egui::ComboBox::from_id_salt("content-file-slot")
+                    .selected_text(format!(
+                        "{}{}",
+                        slot_label(self.slot, slots[self.slot]),
+                        if self.slot == 0 { " *" } else { "" }
+                    ))
+                    .show_ui(ui, |ui| {
+                        for (i, label) in slots.iter().enumerate() {
+                            ui.selectable_value(
+                                &mut self.slot,
+                                i,
+                                format!(
+                                    "{}{}",
+                                    slot_label(i, label),
+                                    if i == 0 { " *" } else { "" }
+                                ),
+                            );
+                        }
+                    });
+            }
             if extension && self.slot == 0 {
                 ui.small(crate::i18n::key("workspace.content.extension_main_hint"));
             }
@@ -462,11 +588,13 @@ impl ContentPanel {
                     && ui.button(tr("恢复使用默认立绘头像")).clicked()
                 {
                     self.draft.as_object_mut().unwrap().remove("avatar");
-                    self.preview = None;
+                    self.preview.clear();
                 }
             }
             if kind == "character" && self.slot == 8 {
-                ui.small(tr("用于游戏「状态 → 人际」的角色列表。留空时使用默认缩略图。"));
+                ui.small(tr(
+                    "用于游戏「状态 → 人际」的角色列表。留空时使用默认缩略图。",
+                ));
                 if self.draft["social_thumbnail"].is_string()
                     && ui.button(tr("移除自定义缩略图")).clicked()
                 {
@@ -474,7 +602,7 @@ impl ContentPanel {
                         .as_object_mut()
                         .unwrap()
                         .remove("social_thumbnail");
-                    self.preview = None;
+                    self.preview.clear();
                 }
             }
             if self.slot == 1 {
@@ -578,6 +706,7 @@ impl ContentPanel {
         if kind == "character" && (!extension || self.slot == 1) {
             self.alignment_controls(ui, project, key);
         }
+
         // Keep in-progress typing intact (including spaces). Leaving the input,
         // choosing a file, switching resources, or saving commits the draft.
         if !self.alignment_dragging
@@ -611,7 +740,31 @@ impl ContentPanel {
                 }
             }
         });
-        let refs = content_edit::story_references(project, &self.draft);
+        // References depend on the project revision and the extension's current portrait
+        // slots, not on every keystroke in a name, description, or usage field.
+        if self
+            .references
+            .as_ref()
+            .is_none_or(|(v, id, ext, portraits, _)| {
+                *v != revision
+                    || *id != symbol
+                    || *ext != self.draft["extends"]
+                    || *portraits != self.draft["portraits"]
+            })
+        {
+            self.references = Some((
+                revision,
+                symbol.clone(),
+                self.draft["extends"].clone(),
+                self.draft["portraits"].clone(),
+                content_edit::story_references(project, &self.draft),
+            ));
+        }
+        let refs = self
+            .references
+            .as_ref()
+            .map(|row| row.4.as_slice())
+            .unwrap_or_default();
         ui.collapsing(
             crate::i18n::message(
                 "workspace.content.references",
@@ -622,13 +775,46 @@ impl ContentPanel {
                     ui.label(format!(
                         "{}/{} · {} · {}",
                         r.story_id,
-                        r.node_id.unwrap_or_default(),
+                        r.node_id.as_deref().unwrap_or_default(),
                         r.field,
                         r.value
                     ));
                 }
             },
         );
+
+        ui.collapsing(tr("共享库与导出"), |ui| {
+            let root = lom_core::content::default_repository_root();
+            ui.checkbox(
+                &mut self.replace_shared,
+                tr("允许替换共享库同 ID 内容（旧内容移入 .trash）"),
+            );
+            if ui
+                .add_enabled(!self.has_pending(), egui::Button::new(tr("保存到共享库")))
+                .clicked()
+            {
+                let result = content_edit::store_shared(&root, project, key, self.replace_shared)
+                    .map(|b| {
+                        format!(
+                            "已保存到共享库；备份：{}",
+                            b.map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "首次创建".into())
+                        )
+                    });
+                self.set_message(result);
+            }
+            if ui.button(tr("从共享库移入回收目录")).clicked() {
+                let result =
+                    content_edit::remove_shared(&root, self.draft["id"].as_str().unwrap_or(""))
+                        .map(|p| format!("已保留于 {}", p.display()));
+                self.set_message(result);
+            }
+        });
+        self.show_message(ui);
+        changed
+    }
+
+    fn preview_file(&mut self, ui: &mut egui::Ui, project: &Project, key: &str, kind: &str) {
         if kind != "audio" {
             let file = if kind == "skill" && self.animation_frame.is_some() {
                 self.draft["animation"]["frames"]
@@ -666,78 +852,16 @@ impl ContentPanel {
             if let Some(name) = file {
                 let asset = format!("{}{name}", key.strip_suffix("content.json").unwrap_or(""));
                 if let Some(bytes) = self.files.get(name).or_else(|| project.assets.get(&asset)) {
-                    let cache = format!("{asset}:{}", bytes.revision());
-                    if self.preview.as_ref().is_none_or(|(k, _, _)| *k != cache) {
-                        self.preview = bytes.read().ok().and_then(|bytes| {
-                            if lom_core::gif_image::is_gif(&bytes) {
-                                crate::gif_preview::Player::load(&bytes, 512).ok().map(
-                                    |(gif, _)| {
-                                        let texture = ui.ctx().load_texture(
-                                            &cache,
-                                            egui::ImageData::Color(gif.first()),
-                                            egui::TextureOptions::LINEAR,
-                                        );
-                                        (cache, texture, Some(gif))
-                                    },
-                                )
-                            } else {
-                                image::load_from_memory(&bytes).ok().map(|image| {
-                                    let pixels = image.thumbnail(1024, 1024).to_rgba8();
-                                    let texture = ui.ctx().load_texture(
-                                        &cache,
-                                        egui::ColorImage::from_rgba_unmultiplied(
-                                            [pixels.width() as usize, pixels.height() as usize],
-                                            pixels.as_raw(),
-                                        ),
-                                        egui::TextureOptions::LINEAR,
-                                    );
-                                    (cache, texture, None)
-                                })
-                            }
-                        });
-                    }
-                    if let Some((_, texture, gif)) = &mut self.preview {
-                        if let Some(pixels) = gif.as_mut().and_then(|gif| gif.update(ui.ctx())) {
-                            texture.set(egui::ImageData::Color(pixels), egui::TextureOptions::LINEAR);
-                        }
-                        ui.add(
-                            egui::Image::new(&*texture)
-                                .max_width(ui.available_width())
-                                .max_height(300.0),
-                        );
-                    }
+                    self.preview.show(
+                        ui,
+                        bytes,
+                        name,
+                        kind,
+                        self.animation_playing && self.animation_frame.is_some(),
+                    );
                 }
             }
         }
-        ui.collapsing(tr("共享库与导出"), |ui| {
-            let root = lom_core::content::default_repository_root();
-            ui.checkbox(
-                &mut self.replace_shared,
-                tr("允许替换共享库同 ID 内容（旧内容移入 .trash）"),
-            );
-            if ui
-                .add_enabled(!self.has_pending(), egui::Button::new(tr("保存到共享库")))
-                .clicked()
-            {
-                let result = content_edit::store_shared(&root, project, key, self.replace_shared)
-                    .map(|b| {
-                        format!(
-                            "已保存到共享库；备份：{}",
-                            b.map(|p| p.display().to_string())
-                                .unwrap_or_else(|| "首次创建".into())
-                        )
-                    });
-                self.set_message(result);
-            }
-            if ui.button(tr("从共享库移入回收目录")).clicked() {
-                let result =
-                    content_edit::remove_shared(&root, self.draft["id"].as_str().unwrap_or(""))
-                        .map(|p| format!("已保留于 {}", p.display()));
-                self.set_message(result);
-            }
-        });
-        self.show_message(ui);
-        changed
     }
     fn append_animation_frames(
         &mut self,
@@ -794,7 +918,7 @@ impl ContentPanel {
         lom_core::content::normalize_content_metadata(&next)?;
         self.draft = next;
         self.files.extend(files);
-        self.preview = None;
+        self.preview.clear();
         self.animation_frame = Some(0);
         self.animation_playing = false;
         Ok(())
@@ -1118,36 +1242,133 @@ fn consumable_effect_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crat
         });
     }
 }
+// ItemStatPanel.OnItemSelected reads the single localized GetDescKey() string.
+// Preserve the v3 representation, including manual old lines. Never rewrite on view.
+fn split_item_description(s: &str) -> (&str, &str, &str) {
+    let mut at = 0;
+    for line in s.split_inclusive('\n') {
+        for prefix in ["用途：", "用途:", "Usage: ", "용도：", "용도: "] {
+            if line.starts_with(prefix) {
+                let before = &s[..at];
+                let body = before
+                    .strip_suffix("\r\n\r\n")
+                    .or_else(|| before.strip_suffix("\n\n"))
+                    .or_else(|| before.strip_suffix("\r\n"))
+                    .or_else(|| before.strip_suffix('\n'))
+                    .unwrap_or(before);
+                return (body, &s[at + prefix.len()..], prefix);
+            }
+        }
+        at += line.len();
+    }
+    (
+        s,
+        "",
+        if crate::i18n::locale() == "ko" {
+            "용도: "
+        } else {
+            "用途："
+        },
+    )
+}
+fn item_description(body: &str, purpose: &str, prefix: &str) -> String {
+    if purpose.is_empty() {
+        return body.into();
+    }
+    let gap = if body.is_empty() { "" } else { "\n\n" };
+    format!("{body}{gap}{prefix}{purpose}")
+}
+fn item_text_fields(ui: &mut egui::Ui, draft: &mut Value) {
+    let raw = draft["description"].as_str().unwrap_or("");
+    let (text, usage, prefix) = split_item_description(raw);
+    let (mut text, mut usage) = (text.to_owned(), usage.to_owned());
+    let id = draft["id"].as_str().unwrap_or_default();
+    let body = ui.label(tr("说明"));
+    let changed = ui
+        .add(
+            egui::TextEdit::multiline(&mut text)
+                .id_salt(("item-description", id))
+                .margin(egui::Margin::symmetric(9, 7))
+                .desired_rows(if ui.ctx().content_rect().width() < 820. {
+                    2
+                } else {
+                    3
+                })
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(body.id)
+        .changed();
+    let label = ui.label(crate::i18n::key("dev.item_usage"));
+    let usage_changed = ui
+        .add(
+            egui::TextEdit::multiline(&mut usage)
+                .id_salt(("item-usage", id))
+                .hint_text(crate::i18n::key("dev.purpose_empty"))
+                .margin(egui::Margin::symmetric(9, 7))
+                .desired_rows(2)
+                .desired_width(f32::INFINITY),
+        )
+        .labelled_by(label.id)
+        .changed();
+    if changed || usage_changed {
+        draft["description"] = json!(item_description(&text, &usage, prefix));
+    }
+    ui.weak(crate::i18n::key("dev.usage_hint"));
+}
 fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms::Catalog) {
     ui.add_space(8.0);
-    catalog.field(
-        ui,
-        draft,
-        "description",
-        "说明",
-        "multiline",
-        false,
-        &[],
-        &[],
-    );
+    if draft["type"] != "item" {
+        catalog.field(
+            ui,
+            draft,
+            "description",
+            "说明",
+            "multiline",
+            false,
+            &[],
+            &[],
+        );
+    }
     match draft["type"].as_str().unwrap_or("") {
         "talent" => {
             ui.small(crate::i18n::key("editor.content.talent_no_effect"));
         }
         "item" => {
             let old_category = draft["category"].clone();
-            choice(
-                ui,
-                draft,
-                "category",
-                "物品类别",
-                &[
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.;
+                let mut selected = draft["category"].as_str().unwrap_or("misc").to_owned();
+                let labels = [
                     ("misc", "杂物"),
                     ("special", "贵重品"),
                     ("consumable", "消耗品"),
-                ],
-            );
-            integer(ui, draft, "cost", "基础价格", 0, 999999);
+                ];
+                ui.label(tr("物品类别"));
+                egui::ComboBox::from_id_salt("item-category")
+                    .selected_text(tr(labels
+                        .iter()
+                        .find(|(id, _)| *id == selected)
+                        .map_or(&*selected, |v| v.1)))
+                    .show_ui(ui, |ui| {
+                        for (id, label) in labels {
+                            ui.selectable_value(&mut selected, id.to_owned(), tr(label));
+                        }
+                    });
+                if draft["category"] != selected {
+                    draft["category"] = json!(selected);
+                }
+                ui.label(tr("基础价格"));
+                let mut cost = draft["cost"].as_i64().unwrap_or_default();
+                if ui
+                    .add(egui::DragValue::new(&mut cost).range(0..=999999))
+                    .changed()
+                {
+                    draft["cost"] = json!(cost);
+                }
+            });
+            ui.separator();
+            chrome::title(ui, crate::i18n::key("dev.fields_item"));
+            item_text_fields(ui, draft);
             if draft["category"] == "consumable" {
                 if old_category != "consumable" {
                     draft["use_in"] = json!("field");
@@ -1155,7 +1376,7 @@ fn gameplay_fields(ui: &mut egui::Ui, draft: &mut Value, catalog: &crate::forms:
                 }
                 consumable_effect_fields(ui, draft, catalog);
             }
-            ui.weak(tr("通过物品节点发放或消耗，也可加入自定义商店。"));
+            ui.separator();
         }
         "martial" => {
             integer(ui, draft, "cost", "秘籍价格", 0, 999999);
@@ -1742,6 +1963,65 @@ mod tests {
     }
 
     #[test]
+    fn item_purpose_round_trip_preserves_legacy_body_and_clears_without_a_label() {
+        let original = "梁家《无常针》谱，只传给梁家后人。";
+        let legacy = format!("{original}\r\n\r\n用途：剧情里没有判定或收走它的地方");
+        let (body, usage, prefix) = split_item_description(&legacy);
+        assert_eq!(body, original);
+        assert_eq!(usage, "剧情里没有判定或收走它的地方");
+        let updated = item_description(body, "交给掌门\n可换取信物", prefix);
+        assert_eq!(updated, format!("{original}\n\n用途：交给掌门\n可换取信物"));
+        assert_eq!(
+            split_item_description(&updated),
+            (original, "交给掌门\n可换取信物", "用途：")
+        );
+        assert_eq!(item_description(body, "", prefix), original);
+        assert_eq!(
+            split_item_description("用途:交给掌门"),
+            ("", "交给掌门", "用途:")
+        );
+        assert_eq!(split_item_description("原用途：救人").0, "原用途：救人");
+        assert_eq!(item_description("", "寻人", prefix), "用途：寻人");
+    }
+
+    #[test]
+    fn edited_special_item_purpose_survives_save_export_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut project = Project::new();
+        let key = "assets/user/item/demo.needle/content.json";
+        project.stories.get_mut("main").unwrap()["nodes"][0] = json!({
+            "type":"item","id":"say1","kind":"special","item":"user:demo.needle","count":1
+        });
+        project.assets.insert(
+            key.into(),
+            serde_json::to_vec(&json!({
+                "type":"item","schema":1,"content_schema":1,"id":"demo.needle","name":"无常针",
+                "category":"special","cost":120,"description":"梁家家传","files":{"main":"icon.png"}
+            }))
+            .unwrap(),
+        );
+        project.assets.insert(
+            key.replace("content.json", "icon.png"),
+            include_bytes!(
+                "../../../samples/showcase3/assets/user/item/showcase.courier_token/icon.png"
+            )
+            .to_vec(),
+        );
+        let mut panel = ContentPanel::default();
+        panel.select(&mut project, &mut key.to_string());
+        panel.draft["description"] = json!(item_description("梁家家传", "交给掌门", "用途："));
+        assert!(panel.apply_pending(&mut project).unwrap());
+        let dir = temp.path().join("edited");
+        project.save_to(&dir).unwrap();
+        let reopened = Project::open(&dir).unwrap();
+        let package = temp.path().join("edited.lommod");
+        reopened.export(&package).unwrap();
+        let from_package = Project::open(&package).unwrap();
+        let raw = from_package.assets[key].json().unwrap();
+        assert_eq!(raw["description"], "梁家家传\n\n用途：交给掌门");
+        assert_eq!(raw["category"], "special");
+    }
+    #[test]
     fn gameplay_content_forms_preserve_documents_until_an_edit_is_committed() {
         for kind in lom_core::content::GAMEPLAY_TYPES {
             let mut project = Project::new();
@@ -1770,7 +2050,13 @@ mod tests {
             let ctx = egui::Context::default();
             let _ = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    panel.show(ui, &mut project, &mut selection);
+                    panel.show(
+                        ui,
+                        &mut project,
+                        &mut selection,
+                        &crate::forms::Catalog::new(),
+                        0,
+                    );
                 });
             });
             assert_eq!(project, original, "{kind}");

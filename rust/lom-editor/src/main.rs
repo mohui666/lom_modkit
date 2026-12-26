@@ -43,7 +43,7 @@ mod workspace;
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
-        println!("活侠传剧情编辑器 {}\n用法：lom-editor [工程目录/JSON/lommod/ZIP/7z]\n  --cli <命令>               执行 CLI，不打开编辑器\n  --cli automation-schema    查询素材、舞台出图、试玩和开发扩展接口\n  --cli appearance [schema|list|targets|请求.json] --json   编辑器配色、贴图与主题管理\n  --cli csharp-export/csharp-build/csharp-install <请求.json> --json\n  --cli sdk -o <新目录>      导出 Python SDK\n  --smoke-preview <工程>     编译、表单与离线模拟检查（不渲染画面）\n  --help / --version         显示帮助／版本", env!("CARGO_PKG_VERSION"));
+        println!("活侠传剧情编辑器 {}\n用法：lom-editor [工程目录/JSON/lommod/ZIP/7z]\n  --cli <命令>               执行 CLI，不打开编辑器\n  --cli automation-schema    查询素材、舞台出图、试玩和开发扩展接口\n  --cli appearance [schema|list|targets|请求.json] --json   编辑器配色、贴图与主题管理\n  --cli csharp-export/csharp-build/csharp-install <请求.json> --json\n  --cli dev-project <请求.json> --json   工程差异、合并、增量编辑与复现\n  --cli sdk -o <新目录>      导出 Python SDK 和 VS Code 扩展\n  --smoke-preview <工程>     编译、表单与离线模拟检查（不渲染画面）\n  --help / --version         显示帮助／版本", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {

@@ -4,7 +4,7 @@ using MortalModHost;
 
 // Only the registered identifier is stored in the .lommod.
 [BepInPlugin("lom.development." + ExtensionId, "LoM development example", "1.0.0")]
-[BepInDependency("com.mohui666.mortalmodhost", "1.8.9")]
+[BepInDependency("com.mohui666.mortalmodhost", ">=1.8.9")]
 public sealed class ProjectPlugin : BaseUnityPlugin
 {
     private const string ExtensionId = "example.rain";

@@ -30,6 +30,48 @@ enum Backing {
     Local(LocalFile),
 }
 
+/// Keep the backing alive for as long as a decoder needs it. The file handle
+/// must close before the last temporary path can be removed on Windows.
+struct AssetReader {
+    file: Option<File>,
+    owner: Asset,
+    position: u64,
+}
+
+impl AssetReader {
+    fn memory<T>(
+        &mut self,
+        read: impl FnOnce(&mut io::Cursor<&[u8]>) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let Backing::Bytes(data) = self.owner.data.as_ref() else {
+            return Err(io::Error::other("missing asset reader"));
+        };
+        let mut cursor = io::Cursor::new(data.as_slice());
+        cursor.set_position(self.position);
+        let result = read(&mut cursor);
+        self.position = cursor.position();
+        result
+    }
+}
+
+impl io::Read for AssetReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.file {
+            Some(file) => file.read(buf),
+            None => self.memory(|cursor| cursor.read(buf)),
+        }
+    }
+}
+
+impl io::Seek for AssetReader {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        match &mut self.file {
+            Some(file) => file.seek(pos),
+            None => self.memory(|cursor| cursor.seek(pos)),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct FileStamp {
     size: u64,
@@ -129,6 +171,45 @@ impl Asset {
         let mut file = NamedTempFile::new().with_context(|| format!("无法创建素材临时文件：{name}"))?;
         file.write_all(&bytes)?;
         Ok(Self::new(Backing::Staged { path: file.into_temp_path(), size: bytes.len() as u64 }))
+    }
+
+    /// Takes ownership of a completed, flushed temporary file without
+    /// materializing it in memory. A clone shares its lifetime with history.
+    pub fn stage_file(file: NamedTempFile) -> Result<Self> {
+        let size = file.as_file().metadata()?.len();
+        Ok(Self::new(Backing::Staged {
+            path: file.into_temp_path(),
+            size,
+        }))
+    }
+
+    /// Open an independent cursor without cloning the media bytes. Like
+    /// `read`, this uses the preserved version after an editor save. Long
+    ///-running consumers should validate the source again before committing.
+    pub fn seekable_reader(&self) -> Result<impl Read + io::Seek + Send + Sync + 'static> {
+        let file = match self.data.as_ref() {
+            Backing::Bytes(_) => None,
+            Backing::Staged { path, size } => {
+                let handle = File::open(path)?;
+                ensure!(handle.metadata()?.len() == *size, "素材临时文件已改变");
+                Some(handle)
+            }
+            Backing::Local(file) => {
+                let previous = file
+                    .old_version
+                    .lock()
+                    .map_err(|_| io::Error::other("素材版本不可用"))?;
+                Some(match previous.as_ref() {
+                    Some(copy) => copy.reopen()?,
+                    None => file.open_original()?,
+                })
+            }
+        };
+        Ok(AssetReader {
+            file,
+            owner: self.clone(),
+            position: 0,
+        })
     }
 
     /// Detach a file brought in from another project while keeping the copy on disk.
@@ -258,9 +339,14 @@ impl Asset {
         }
     }
 
-    pub(crate) fn validate_source(&self) -> Result<()> {
+    pub fn validate_source(&self) -> Result<()> {
         if let Backing::Local(file) = self.data.as_ref() {
-            if file.old_version.lock().unwrap().is_none() {
+            if file
+                .old_version
+                .lock()
+                .map_err(|_| io::Error::other("素材版本不可用"))?
+                .is_none()
+            {
                 file.open_original()?;
             }
         }
@@ -383,5 +469,58 @@ impl<T: Into<Asset>> Extend<(String, T)> for Assets {
 impl<T: Into<Asset>> FromIterator<(String, T)> for Assets {
     fn from_iter<I: IntoIterator<Item = (String, T)>>(iter: I) -> Self {
         Self(Arc::new(iter.into_iter().map(|(name, asset)| (name, asset.into())).collect()))
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use std::io::{Seek, SeekFrom};
+
+    #[test]
+    fn staged_reader_keeps_the_file_until_the_last_handle_is_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = NamedTempFile::new_in(dir.path()).unwrap();
+        file.write_all(b"abcdef").unwrap();
+        let path = file.path().to_owned();
+        let asset = Asset::stage_file(file).unwrap();
+        assert_eq!(asset.len(), 6);
+        assert!(asset.resident().is_none());
+        let mut reader = asset.seekable_reader().unwrap();
+        let copy = asset.clone();
+        drop(asset);
+        assert_eq!(copy.read().unwrap().as_ref(), b"abcdef");
+        drop(copy);
+        assert!(path.is_file());
+        reader.seek(SeekFrom::End(-3)).unwrap();
+        let mut tail = String::new();
+        reader.read_to_string(&mut tail).unwrap();
+        assert_eq!(tail, "def");
+        drop(reader);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn cursors_are_independent_and_local_history_is_distinct_from_external_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.dat");
+        fs::write(&path, b"abcd").unwrap();
+        let saved = Asset::from_file("saved", &path).unwrap();
+        let current = Asset::from_file("other", &path).unwrap();
+        saved.preserve_before_removing(&path).unwrap();
+        fs::write(&path, b"new contents").unwrap();
+        assert!(current.seekable_reader().is_err());
+        for a in [Asset::from(b"abcd".to_vec()), saved] {
+            let mut first = a.seekable_reader().unwrap();
+            let mut second = a.seekable_reader().unwrap();
+            first.seek(SeekFrom::Start(2)).unwrap();
+            assert_eq!(second.stream_position().unwrap(), 0);
+            let mut bytes = [0; 2];
+            first.read_exact(&mut bytes).unwrap();
+            assert_eq!(&bytes, b"cd");
+            second.read_exact(&mut bytes).unwrap();
+            assert_eq!(&bytes, b"ab");
+            assert!(second.seek(SeekFrom::Current(-3)).is_err());
+        }
     }
 }

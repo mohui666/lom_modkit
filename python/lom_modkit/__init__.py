@@ -12,6 +12,7 @@ import keyword
 import math
 from pathlib import Path
 import re
+import socket
 import subprocess
 import tempfile
 
@@ -302,6 +303,56 @@ class CLIError(RuntimeError):
         super().__init__(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+class EditorSession:
+    """One editor tab's opt-in loopback API. Pass the copied JSON or a dict.
+
+    A proposal never commits by itself. Review its changes in the editor and
+    call status() to inspect the result. Tokens expire on tab switch or close.
+    """
+    def __init__(self, connection):
+        if isinstance(connection, str):
+            connection = json.loads(connection)
+        if not isinstance(connection, dict) or set(connection) != {"port", "token"}:
+            raise ValueError("expected the port and token copied from the editor")
+        port, token = connection["port"], connection["token"]
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("invalid editor port")
+        if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token):
+            raise ValueError("invalid editor token")
+        self._port, self._token = port, token
+
+    def _call(self, method, **request):
+        data = json.dumps({"method": method, "token": self._token, **_plain(request)},
+                          ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(data) > 1024 * 1024:
+            raise ValueError("editor request exceeds 1 MiB")
+        with socket.create_connection(("127.0.0.1", self._port), timeout=9) as channel:
+            channel.sendall(data + b"\n")
+            with channel.makefile("rb") as stream:
+                response = stream.readline(4 * 1024 * 1024 + 1)
+        if not response.endswith(b"\n"):
+            raise RuntimeError("missing or incomplete editor response")
+        result = json.loads(response)
+        if result.get("ok") is not True:
+            raise RuntimeError(result.get("error", "editor request failed"))
+        return result
+
+    def selection(self):
+        return self._call("selection")
+
+    def preview(self):
+        """Return simulated stage state at the current step, without a render."""
+        return self._call("preview")
+
+    def status(self):
+        return self._call("status")
+
+    def propose(self, edits, *, revision):
+        if type(revision) is not int or revision < 0:
+            raise ValueError("use revision from selection()")
+        return self._call("propose", edits=edits, revision=revision)
+
+
 class CLI:
     def __init__(self, executable):
         path = Path(executable).resolve()
@@ -339,13 +390,28 @@ class CLI:
             for sticker in request.get("stickers", []):
                 if "path" in sticker:
                     sticker["path"] = str(Path(sticker["path"]).resolve())
-        for key in ("project", "game", "runtime", "output", "library", "cache_dir", "video", "reuse_from"):
+        for key in ("project", "game", "runtime", "output", "library", "cache_dir", "video", "reuse_from", "base", "other"):
             if key in request:
                 request[key] = str(Path(request[key]).resolve())
         with tempfile.TemporaryDirectory(prefix="lom-operation-") as directory:
             path = Path(directory) / "request.json"
             path.write_text(json.dumps(request, ensure_ascii=False, allow_nan=False), encoding="utf-8")
             return self.run(command, path)
+
+    def developer(self, project, action="revision", **options):
+        """Query revision, checks, diff, merge, patch or reproduce via the editor."""
+        return self.operation("dev-project", project=project, action=action, **options)
+
+    def patch(self, project, edits, *, expected_revision=None, output=None):
+        """Preview by default. Saving requires the input revision and a new directory."""
+        args = {"edits": edits}
+        if expected_revision is not None:
+            args["expected_revision"] = expected_revision
+        if output is not None:
+            if not expected_revision:
+                raise ValueError("a write requires expected_revision from developer()")
+            args["output"] = output
+        return self.developer(project, "patch", **args)
 
     def appearance(self, action="list", **options):
         """Manage local editor skins, or query their contract with action="schema"."""
@@ -398,7 +464,7 @@ class CLI:
         return self.operation("asset-query", **options)
 
 
-__all__ = ["CLI", "CLIError", "DevelopmentProject", "Node", "Chapter", "Project", "Option", "NODE_TYPES", "VERSION",
+__all__ = ["CLI", "CLIError", "EditorSession", "DevelopmentProject", "Node", "Chapter", "Project", "Option", "NODE_TYPES", "VERSION",
            *[cls.__name__ for cls in NODE_TYPES.values()]]
 from .authoring import *
 from .authoring import __all__ as _authoring_exports

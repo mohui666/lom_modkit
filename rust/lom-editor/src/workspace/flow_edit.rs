@@ -134,6 +134,7 @@ pub(super) fn splice(
         .filter_map(|n| n["id"].as_str().map(str::to_owned))
         .collect();
     ensure!(used.contains(&port.target), "原去向已不存在，请先修复");
+    used.extend(lom_core::authoring_lab::parked_ids(story).map(str::to_owned));
     ensure!(
         ports(story, index)
             .iter()
@@ -237,6 +238,32 @@ fn heading(catalog: &Catalog, ns: &[Value], i: usize) -> String {
     )
 }
 impl App {
+    /// Palette and Ctrl+Enter share this decision. A branch cannot acquire
+    /// a reachable line through a physical insert alone.
+    pub(super) fn route_new_dialogue(&mut self, insert: &Value) -> bool {
+        let story = self.story();
+        if story.get("vanilla_import").is_some() || story.get("vanilla_patch").is_some() {
+            return false;
+        }
+        let anchor = &story["nodes"][self.selected];
+        if lom_core::authoring_lab::is_disabled(anchor) {
+            self.error = Some(key("authoring.panel.inactive"));
+            return true;
+        }
+        if lom_core::authoring_lab::simple_step(anchor) {
+            return false;
+        }
+        let outgoing = ports(story, self.selected);
+        if outgoing.is_empty()
+            || outgoing.len() == 1
+                && !matches!(anchor["type"].as_str(), Some("choice" | "dice" | "branch"))
+        {
+            return false;
+        }
+        self.begin_port_draft(self.selected, outgoing, false, insert.clone());
+        true
+    }
+
     fn begin_port(&mut self, index: usize, target: &str) {
         let ports: Vec<_> = ports(self.story(), index)
             .into_iter()
@@ -252,6 +279,9 @@ impl App {
             .flatten()
             .any(|n| n["id"] == target);
         let insert = json!({"type":"say","id":self.next_id("say"),"mode":"narrative","text":""});
+        self.begin_port_draft(index, ports, repair, insert);
+    }
+    fn begin_port_draft(&mut self, index: usize, ports: Vec<Port>, repair: bool, insert: Value) {
         self.link_draft = Some(Draft {
             script: self.current.clone(),
             source: index,
@@ -355,13 +385,18 @@ impl App {
                     self.current,
                     heading(&self.catalog, ns, draft.source)
                 ));
-                for (i, port) in draft.ports.iter().enumerate() {
-                    ui.radio_value(
-                        &mut draft.chosen,
-                        i,
-                        format!("{} → {}", port.label, port.target),
-                    );
-                }
+                egui::ScrollArea::vertical()
+                    .id_salt("insert-ports")
+                    .max_height(ctx.content_rect().height() * 0.18)
+                    .show(ui, |ui| {
+                        for (i, port) in draft.ports.iter().enumerate() {
+                            ui.radio_value(
+                                &mut draft.chosen,
+                                i,
+                                format!("{} → {}", port.label, port.target),
+                            );
+                        }
+                    });
                 ui.separator();
                 if draft.repair {
                     ui.label(key("edge.hint"));
@@ -485,7 +520,7 @@ impl App {
         } else if let Some(block) = add {
             let result = splice(self.story(), draft.source, port, block).and_then(|(story, at)| {
                 self.apply_story_edit(story)?;
-                self.selected = at;
+                self.select_step(at, false, false);
                 Ok(())
             });
             if let Err(e) = result {

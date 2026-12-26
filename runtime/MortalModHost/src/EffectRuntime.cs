@@ -88,6 +88,7 @@ namespace MortalModHost
             }
             long generation = CancelTimer(instance);
             RenderPriorityRuntime.TrackEffect(instance.Root, instance.Playback.Name, instance.Playback.Tag);
+            DevDebugSession.Track(instance.Root,"effect",instance.Playback.Name);
             Transform transform = instance.Root.transform;
             transform.position = space == "screen" ? ScreenPosition(instance, x, y) : new Vector3(x, y, 0f);
             transform.localScale = new Vector3(scaleX, scaleY, instance.OriginalScaleZ);

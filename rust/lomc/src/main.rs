@@ -5,6 +5,7 @@ use lom_core::{
 use serde_json::json;
 use std::{env, fs, path::PathBuf};
 mod authoring;
+mod vscode;
 
 fn run() -> Result<i32> {
     let mut args: Vec<String> = env::args().skip(1).collect();
@@ -16,6 +17,7 @@ fn run() -> Result<i32> {
     }
     if args.is_empty() || args.iter().any(|s| s == "--help" || s == "-h") {
         println!("文本生成 MOD: lomc text-mod <剧本.txt> -o <新文件.lommod> [--title 作品名] [--plain] [--json]");
+        println!("开发者工具  lomc dev-project <请求.json> --json\n导出 Python SDK 和 VS Code 扩展  lomc sdk -o <新目录> --json");
         println!(concat!("lomc ", env!("CARGO_PKG_VERSION"), " — Rust 活侠传剧情工具\n\n用法: lomc <check|build|compile|pack|inspect|new-story> <路径> [-o 输出] [--json] [--locale chs|cht|ja|ko]\n水印: lomc detect-watermark <图片> [--json]\n      lomc detect-watermark-video <视频> [--ffmpeg 路径] [--interval 秒] [--max-frames 数量] [--json]\n\ncheck 校验剧情；build/compile 生成 Lua；pack 生成 v3 .lommod；inspect 验证完整性与源码/Lua一致性。\n扩展: analyze/test/statistics/preflight <项目> [--profile editing|release]\n      release <项目> -o <输出目录>\n      migrate <JSON> [--kind story|manifest|content]\n      content-inspect/content-import <.lomcontent> [--library 目录]\n      author <请求.json> [-o 输出.json]\n      edit <story.json> --operations <操作数组.json> [-o 输出.json]"));
         println!("游玩包: play-bundle <项目> -o <输出.zip 或 .exe> --runtime-dir <宿主目录> --loader-x86 <加载器.zip> --loader-x64 <加载器.zip>\n        install-play-bundle <解压目录或安装.exe> [--game <游戏目录>]");
         println!("对象创作: schema <nodes|catalog|forms|defaults|project> [-o JSON] [--summary]\n          schema catalog [--filter 关键词]\n          sdk -o <Python接口目录>\n          csharp-export/csharp-build/csharp-install <请求.json> --json\n          project <工程请求.json> -o <编辑器工程目录>\n          project-read <工程或包> [-o JSON] [--summary]\n          export <工程或包> -o <.lommod>\n          texts <章节.json> [-o JSON] [--summary]\n--summary 配合 -o 只在标准输出显示简短摘要，文件仍保存完整内容。\n单文件编辑器: lom-editor.exe --cli <以上命令>");
@@ -144,6 +146,14 @@ fn run() -> Result<i32> {
             }
             result
         }
+        "dev-project" => {
+            anyhow::ensure!(args.is_empty(), "dev-project 只接受请求 JSON 和 --json");
+            let file = std::path::absolute(&path)?;
+            lom_core::devtools::request::execute(
+                &load_json(&file)?,
+                file.parent().context("缺少请求目录")?,
+            )?
+        }
         "csharp-export" | "csharp-build" | "csharp-install" => {
             anyhow::ensure!(args.is_empty(), "{command} 只接受请求 JSON 和 --json");
             let file = std::path::absolute(&path)?;
@@ -173,7 +183,7 @@ fn run() -> Result<i32> {
             let project = if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip") || e.eq_ignore_ascii_case("7z")) {
                 lom_core::legacy_sources::Sources::open(&path)?.convert()?
             } else {
-                Project::open(&path)?
+                Project::open_read_only(&path)?
             };
             let output = project.export(&output.context("export 需要 -o .lommod 输出路径")?)?;
             json!({"ok":true,"output":output})
@@ -207,7 +217,7 @@ fn run() -> Result<i32> {
             lom_core::release::install_play_bundle(&path, &game)?
         }
         "play-bundle" => {
-            let project = Project::open(&path)?;
+            let project = Project::open_read_only(&path)?;
             let runtime = runtime_dir.context("完整游玩包需要 --runtime-dir 目录")?;
             let version =
                 lom_core::game_tools::host_file_version(&runtime.join("MortalModHost.dll"))?;
@@ -247,11 +257,11 @@ fn run() -> Result<i32> {
             json!({"ok":true,"output":target,"story":next})
         }
         "analyze" => {
-            let project = Project::open(&path)?;
+            let project = Project::open_read_only(&path)?;
             lom_core::analysis::analyze_project(&project.stories, &project.manifest)
         }
         "test" => {
-            let project = Project::open(&path)?;
+            let project = Project::open_read_only(&path)?;
             let tests = project
                 .stories
                 .values()
@@ -267,12 +277,12 @@ fn run() -> Result<i32> {
             json!({"ok":results.as_array().is_some_and(|rows|rows.iter().all(|row|row["status"]=="pass")),"results":results})
         }
         "statistics" => {
-            let project = Project::open(&path)?;
+            let project = Project::open_read_only(&path)?;
             let assets = project.assets.keys().cloned().collect::<Vec<_>>();
             json!({"statistics":lom_core::release::statistics_with_manifest(&project.stories,&project.manifest,Some(&assets)),"voice":lom_core::release::calculate_voice_coverage(&project.stories)})
         }
         "preflight" => {
-            let project = Project::open(&path)?;
+            let project = Project::open_read_only(&path)?;
             anyhow::ensure!(
                 ["editing", "release"].contains(&profile.as_str()),
                 "profile 必须是 editing 或 release"
@@ -289,7 +299,7 @@ fn run() -> Result<i32> {
             json!({"ok":!issues.iter().any(|i|i.severity=="error"),"issues":issues})
         }
         "release" => {
-            let project = Project::open(&path)?;
+            let project = Project::open_read_only(&path)?;
             let target = output.context("发布构建需要 -o 输出目录")?;
             serde_json::to_value(lom_core::release::build_release_directory(
                 &project,

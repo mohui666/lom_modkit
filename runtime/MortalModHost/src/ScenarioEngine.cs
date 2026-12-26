@@ -59,6 +59,11 @@ namespace MortalModHost
             return state;
         }
         internal static string ToJson(object value) { return WriteJson(value,true); }
+        internal static void AppendJson(StringBuilder target,object value)
+        {
+            char[] scratch = null;
+            Write(target,value,ref scratch,true);
+        }
         internal static string ToJsonManaged(object value) { return WriteJson(value,false); }
         private static string WriteJson(object value,bool native) {var b=new StringBuilder();char[] scratch=null;Write(b,value,ref scratch,native);return b.ToString();}
         internal string Serialize()

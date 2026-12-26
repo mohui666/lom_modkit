@@ -1,7 +1,10 @@
 //! Project assets, pending drafts and asset imports.
 use super::*;
+#[path = "asset_rows.rs"]
+mod asset_rows;
 #[path = "image_transfer.rs"]
 mod image_transfer;
+pub(super) use asset_rows::AssetRows;
 
 impl App {
     pub(super) fn repair_legacy_portrait_overrides(&mut self) {
@@ -25,25 +28,58 @@ impl App {
             self.show_development_library(ui);
             return;
         }
-        self.inventory_ui(ui);
-        ui.add_space(4.0);
+        use super::developer::chrome;
+        chrome::tune(ui);
         ui.horizontal_wrapped(|ui| {
-            let import_kind = if ui.button(tr("导入素材…")).clicked() {
-                Some(0)
-            } else if ui.button(tr("新建决斗援助")).clicked() {
-                Some(7)
-            } else {
-                None
-            };
-            if let Some(kind) = import_kind.filter(|_| self.apply_pending_drafts()) {
+            let mut kind = None;
+            if ui.add(chrome::primary(ui, tr("导入素材…"))).clicked() {
+                kind = Some(0);
+            }
+            ui.menu_button(crate::i18n::key("dev.assets_add"), |ui| {
+                for (n, label) in [
+                    (5, "物品"),
+                    (9, "消耗品"),
+                    (6, "功法"),
+                    (8, "自创招式"),
+                    (7, "新建决斗援助"),
+                ] {
+                    if ui.button(tr(label)).clicked() {
+                        ui.close();
+                        kind = Some(n);
+                    }
+                }
+                if ui
+                    .button(crate::i18n::key("usability.authoring.talent"))
+                    .clicked()
+                {
+                    ui.close();
+                    self.open_custom_talent();
+                }
+                if ui
+                    .button(crate::i18n::key("editor.workspace.add_portrait"))
+                    .clicked()
+                {
+                    ui.close();
+                    kind = Some(1);
+                }
+            });
+            if let Some(kind) = kind.filter(|_| self.apply_pending_drafts()) {
                 self.image_import_target = None;
                 self.asset_import_dialog = Some(AssetImportDialog {
-                    extends: String::new(),
+                    extends: if kind == 1 {
+                        "player".into()
+                    } else {
+                        String::new()
+                    },
                     kind,
                     name: String::new(),
                     paths: vec![],
                     error: None,
                 });
+            }
+            if ui.button(media_lab::launcher()).clicked() {
+                self.media_lab_select(0);
+                self.open_dev_media();
             }
             ui.menu_button(crate::i18n::key("workspace.assets.copy_images"), |ui| {
                 ui.label(crate::i18n::key("workspace.assets.copy_images_hint"));
@@ -70,118 +106,45 @@ impl App {
                     }
                 }
             });
-            if ui
-                .button(crate::i18n::key("usability.authoring.talent"))
-                .clicked()
-            {
-                self.open_custom_talent();
-            }
-            if ui
-                .button(crate::i18n::key("editor.workspace.add_portrait"))
-                .clicked()
-                && self.apply_pending_drafts()
-            {
-                self.image_import_target = None;
-                self.asset_import_dialog = Some(AssetImportDialog {
-                    extends: "player".into(),
-                    kind: 1,
-                    name: String::new(),
-                    paths: vec![],
-                    error: None,
+        });
+        ui.add_space(4.);
+        ui.spacing_mut().item_spacing.x = 16.;
+        let width = ui.available_width();
+        if width >= 770. {
+            let list = (width * 0.225).clamp(239., 312.);
+            ui.horizontal_top(|ui| {
+                chrome::column(ui, list, |ui| {
+                    chrome::pane(ui, |ui| {
+                        self.asset_rows
+                            .show(ui, &self.project, &mut self.asset_selection, true)
+                    });
                 });
-            }
-        });
-        let records: Vec<_> = self
-            .project
-            .assets
-            .iter()
-            .filter(|(k, _)| k.ends_with("/content.json"))
-            .filter_map(|(key, bytes)| {
-                bytes.json()
-                    .ok()
-                    .map(|m| (key.clone(), m))
-            })
-            .collect();
-        let mut content_names: Vec<_> = records
-            .iter()
-            .map(|(key, meta)| {
-                let id = meta["id"].as_str().unwrap_or(key);
-                (
-                    id.to_owned(),
-                    meta["name"].as_str().unwrap_or(id).to_owned(),
-                )
-            })
-            .collect();
-        crate::forms::number_duplicate_labels(&mut content_names);
-        let content_names: BTreeMap<_, _> = content_names.into_iter().collect();
-        ui.separator();
-        let search_id = ui.make_persistent_id(("asset-list-filter", self.project.manifest["id"].as_str()));
-        let mut query = ui.data(|d| d.get_temp::<String>(search_id)).unwrap_or_default();
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 68.0).max(80.0);
-            ui.add(egui::TextEdit::singleline(&mut query).desired_width(width)
-                .hint_text(tr("搜索素材名称、类型或 ID")));
-            if !query.is_empty() && ui.button(tr("清空")).clicked() {
-                query.clear();
-            }
-        });
-        let needle = query.trim().to_lowercase();
-        ui.data_mut(|d| d.insert_temp(search_id, query));
-        egui::ScrollArea::vertical()
-            .id_salt("project-content-list")
-            .max_height(160.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 4.0;
-                let mut found = 0;
-                for (key, meta) in &records {
-                    let id = meta["id"].as_str().unwrap_or(key);
-                    let name = content_names.get(id).map(String::as_str).unwrap_or(id);
-                    let kind = match meta["type"].as_str().unwrap_or("") {
-                        "image" => tr("图片"),
-                        "character" => tr("角色"),
-                        "audio" => tr("音频"),
-                        "item" => tr("物品"),
-                        "martial" => tr("功法"),
-                        "support" => tr("决斗援助"),
-                        "skill" => tr("自创招式"),
-                        "talent" => tr("自定义天赋"),
-                        other => other.to_owned(),
-                    };
-                    if !needle.is_empty() && !format!("{name} {kind} user:{id} {}", meta["type"].as_str().unwrap_or(""))
-                        .to_lowercase().contains(&needle) {
-                        continue;
-                    }
-                    found += 1;
-                    let selected = self.asset_selection == *key;
-                    let border = if selected {
-                        ui.visuals().selection.stroke.color
-                    } else {
-                        ui.visuals().text_color().gamma_multiply(0.22)
-                    };
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 30.0],
-                            egui::Button::selectable(selected, name)
-                                .frame_when_inactive(true)
-                                .stroke(egui::Stroke::new(
-                                    if selected { 1.5_f32 } else { 1.0_f32 },
-                                    border,
-                                ))
-                                .corner_radius(3.0)
-                                .truncate()
-                                .right_text(egui::RichText::new(kind).small().weak()),
-                        )
-                        .on_hover_text(format!("{name}\nuser:{id}"))
-                        .clicked()
-                    {
-                        self.asset_selection = key.clone();
-                    }
-                }
-                if found == 0 && !needle.is_empty() {
-                    ui.weak(tr("无匹配素材，当前编辑内容仍保留。"));
-                }
+                chrome::column(ui, (width - list - 16.).max(1.), |ui| self.asset_detail(ui));
             });
+        } else {
+            chrome::pane(ui, |ui| {
+                self.asset_rows
+                    .show(ui, &self.project, &mut self.asset_selection, false)
+            });
+            self.asset_detail(ui);
+        }
+        ui.add_space(5.);
+        self.inventory_ui(ui);
+        ui.separator();
+        ui.collapsing(
+            crate::i18n::message(
+                "workspace.assets.count",
+                &[("count", self.project.assets.len().to_string())],
+            ),
+            |ui| {
+                for (name, bytes) in &self.project.assets {
+                    ui.label(format!("{} · {:.1} KiB", name, bytes.len() as f64 / 1024.0));
+                }
+            },
+        );
+    }
+
+    fn asset_detail(&mut self, ui: &mut egui::Ui) {
         if let Some(bytes) = self.project.assets.get(&self.asset_selection) {
             if let Ok(meta) = bytes.json() {
                 if meta["type"] == "audio" {
@@ -201,25 +164,18 @@ impl App {
                     });
                 }
             }
-            if self
-                .content_panel
-                .show(ui, &mut self.project, &mut self.asset_selection)
-            {
+            if self.content_panel.show(
+                ui,
+                &mut self.project,
+                &mut self.asset_selection,
+                &self.catalog,
+                self.document_revision,
+            ) {
                 self.asset_dirty = true;
             }
+        } else if !self.project.assets.is_empty() {
+            super::developer::chrome::note(ui, crate::i18n::key("dev.asset_pick"));
         }
-        ui.separator();
-        ui.collapsing(
-            crate::i18n::message(
-                "workspace.assets.count",
-                &[("count", self.project.assets.len().to_string())],
-            ),
-            |ui| {
-                for (name, bytes) in &self.project.assets {
-                    ui.label(format!("{} · {:.1} KiB", name, bytes.len() as f64 / 1024.0));
-                }
-            },
-        );
     }
     pub(super) fn copy_project_images_at(&mut self, path: &Path) {
         if !self.apply_pending_drafts() {

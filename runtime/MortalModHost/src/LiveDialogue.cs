@@ -44,6 +44,8 @@ namespace MortalModHost
             ClearLive();
             _line = line;
             _dialog = dialog;
+            if (dialog.StoryTextObject != null)
+                DevDebugSession.Track(dialog.StoryTextObject.gameObject,"say");
             _nextLive = 0f;
         }
 

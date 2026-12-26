@@ -38,6 +38,26 @@ namespace MortalModHost
         {
             StoreRecord(package,EncodeRecord(package,engine.State));
         }
+        internal static void SetForPreview(ModPackage package, string kind, string key, string value)
+        {
+            if (!ModPlayModeSession.OwnsPreviewSlot(package,SaveSystem.Instance?.CurrentSlot)
+                || package.Scenario == null)
+                throw new InvalidOperationException("需要在隔离事件测试中调整事件任务和变量");
+            bool clear = kind == "event_var" && value == "";
+            if (!clear) DevDebugPlan.ValidateEdit(kind + ":" + key,value);
+            var engine = Open(package);
+            if (clear) engine.State.Variables.Remove(key);
+            else if (kind == "event_task" && package.Scenario.Tasks.TryGetValue(key,out var task)
+                && task.States.Contains(value)) engine.State.Tasks[key] = value;
+            else if (kind == "event_var")
+            {
+                if (engine.State.Variables.Count >= 256 && !engine.State.Variables.ContainsKey(key))
+                    throw new InvalidOperationException("存档变量已达 256 项");
+                engine.State.Variables[key] = DevDebugPlan.Number(value);
+            }
+            else throw new ArgumentException("事件任务或状态编号不存在");
+            Store(package,engine);
+        }
         private static string EncodeRecord(ModPackage package,ScenarioState state)
         {
             return NativeStateCodec.EncodeRecord(Prefix(package),state.Serialize());
@@ -230,6 +250,9 @@ namespace MortalModHost
             if (!ReturningToFree && name!="Title" && name!="End" && name!="GameOver") return true;
             var scenes=SceneController.Instance;
             if (scenes==null || scenes.IsPrepare || scenes.IsLoading) {ReturningToFree=false;return true;}
+            // Defer before settling this event. Re-enter the normal path only
+            // once when the previous Story loading scene has been removed.
+            if (LuaManagerPatch.DeferEarlyExit(__instance,scenes,name,key,nextScene)) {ReturningToFree=false;return false;}
             // An exception is intentionally propagated to the existing playback abort path:
             // failed task settlement must not be reported as a completed event.
             ScenarioRuntime.Complete(__instance);

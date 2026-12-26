@@ -561,10 +561,102 @@ pub fn compiler_issues_with_catalog(
         .collect()
 }
 
+/// Chapter-local checks can be cached by the editor as long as the chapter
+/// and the resource catalog are unchanged. Global checks always use the whole
+/// current project, including cross-chapter routes and event dependencies.
+pub fn chapter_preflight(sid: &str, story: &Value, catalog: &Value) -> Vec<PreflightIssue> {
+    let mut issues = Vec::new();
+    for (first, last) in crate::authoring_lab::disabled_ranges(story) {
+        issues.push(PreflightIssue::new(
+            "warning", "disabled_steps", sid, &first,
+            format!("第 {first} 至 {last} 步已临时禁用，导出后也会跳过。请在开发者的分支工具中确认或恢复。")
+        ));
+    }
+    issues.extend(compiler_issues_with_catalog(sid, story, catalog));
+    for (nid, cid) in find_stage_issues(story) {
+        let mut issue = PreflightIssue::new(
+            "warning",
+            "stage_missing",
+            sid,
+            &nid,
+            format!("{cid} 在某条路径上尚未登场或已经退场；请先添加人物登场"),
+        );
+        issue.fixable = true;
+        issues.push(issue);
+    }
+    for node in nodes(story) {
+        let mut values: Vec<_> = ["text", "title", "desc", "name"]
+            .into_iter()
+            .filter_map(|k| node[k].as_str())
+            .collect();
+        values.extend(
+            node["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|o| o["text"].as_str()),
+        );
+        if values.iter().any(|v| {
+            ["在这里填写", "选项一", "选项二", "新的结局"]
+                .iter()
+                .any(|marker| v.contains(marker))
+        }) {
+            issues.push(PreflightIssue::new(
+                "warning",
+                "placeholder_text",
+                sid,
+                text(node, "id"),
+                "仍然存在模板占位文字",
+            ));
+        }
+        if node["type"] == "show"
+            && ["LB2", "RB2"].contains(&text(node, "position"))
+            && node["fadeDuration"].as_f64().unwrap_or(0.0) == 0.0
+            && node["moveDuration"].as_f64().unwrap_or(0.0) == 0.0
+        {
+            issues.push(PreflightIssue::new(
+                "warning",
+                "back_stage_position",
+                sid,
+                text(node, "id"),
+                "人物位于后景边缘，可能被遮挡",
+            ));
+        }
+    }
+    for node in nodes(story)
+        .iter()
+        .filter(|n| matches!(text(n, "type"), "choice" | "branch"))
+    {
+        for finding in crate::devtools::node_probes(sid, node)
+            .findings
+            .into_iter()
+            .filter(|f| f.code != "undetermined")
+        {
+            issues.push(PreflightIssue::new(
+                "warning",
+                finding.code,
+                sid,
+                &finding.node,
+                finding.message,
+            ));
+        }
+    }
+    issues
+}
+
 pub fn run_preflight(
     project: &Project,
     profile: Profile,
     runtime_version: &str,
+) -> Vec<PreflightIssue> {
+    preflight_with_chapters(project, profile, runtime_version, chapter_preflight)
+}
+
+pub fn preflight_with_chapters(
+    project: &Project,
+    profile: Profile,
+    runtime_version: &str,
+    mut chapter: impl FnMut(&str, &Value, &Value) -> Vec<PreflightIssue>,
 ) -> Vec<PreflightIssue> {
     let mut issues = Vec::new();
     if let Err(error) = crate::development::collect(&project.manifest, &project.stories) {
@@ -615,64 +707,31 @@ pub fn run_preflight(
         Ok(())
     });
     match asset_paths {
-        Ok(()) => issues.extend(audit_content(project)),
-        Err(error) => issues.push(PreflightIssue::new("error", "illegal_content_path", "", "", format!("{error:#}"))),
+        Ok(()) => {
+            issues.extend(audit_content(project));
+            for label in crate::content::placeholder_sources(&project.assets) {
+                issues.push(PreflightIssue::new(
+                    "warning",
+                    "placeholder_asset",
+                    "",
+                    "",
+                    format!("占位素材 {label} 尚未替换。请在开发者的素材工具中检查。"),
+                ));
+            }
+        }
+        Err(error) => issues.push(PreflightIssue::new(
+            "error",
+            "illegal_content_path",
+            "",
+            "",
+            format!("{error:#}"),
+        )),
     }
+    let catalog = catalog
+        .as_ref()
+        .unwrap_or_else(|| crate::validate::editor_data());
     for (sid, story) in &project.stories {
-        issues.extend(match &catalog {
-            Some(catalog) => compiler_issues_with_catalog(sid, story, catalog),
-            None => compiler_issues(sid, story),
-        });
-        for (nid, cid) in find_stage_issues(story) {
-            let mut issue = PreflightIssue::new(
-                "warning",
-                "stage_missing",
-                sid,
-                &nid,
-                format!("{cid} 在某条路径上尚未登场或已经退场；请先添加人物登场"),
-            );
-            issue.fixable = true;
-            issues.push(issue);
-        }
-        for node in nodes(story) {
-            let mut values: Vec<_> = ["text", "title", "desc", "name"]
-                .into_iter()
-                .filter_map(|k| node[k].as_str())
-                .collect();
-            values.extend(
-                node["options"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|o| o["text"].as_str()),
-            );
-            if values.iter().any(|v| {
-                ["在这里填写", "选项一", "选项二", "新的结局"]
-                    .iter()
-                    .any(|marker| v.contains(marker))
-            }) {
-                issues.push(PreflightIssue::new(
-                    "warning",
-                    "placeholder_text",
-                    sid,
-                    text(node, "id"),
-                    "仍然存在模板占位文字",
-                ));
-            }
-            if node["type"] == "show"
-                && ["LB2", "RB2"].contains(&text(node, "position"))
-                && node["fadeDuration"].as_f64().unwrap_or(0.0) == 0.0
-                && node["moveDuration"].as_f64().unwrap_or(0.0) == 0.0
-            {
-                issues.push(PreflightIssue::new(
-                    "warning",
-                    "back_stage_position",
-                    sid,
-                    text(node, "id"),
-                    "人物位于后景边缘，可能被遮挡",
-                ));
-            }
-        }
+        issues.extend(chapter(sid, story, catalog));
     }
     let analysis = crate::analysis::analyze_project(&project.stories, &project.manifest);
     issues.extend(flow::flow_issues(&project.stories));

@@ -278,37 +278,96 @@ pub fn bounds(story: &Value, item: &Value) -> Option<(usize, usize)> {
     let b = nodes.iter().position(|n| n["id"] == item["end"])?;
     Some((a.min(b), a.max(b)))
 }
-pub fn validate_sections(story: &Value) -> Result<()> {
-    let mut occupied = BTreeSet::new();
-    let mut ids = BTreeSet::new();
-    for section in story["_editor"]["sections"]
+#[derive(Clone, Copy, Debug)]
+struct Span {
+    index: usize,
+    first: usize,
+    last: usize,
+}
+
+struct SectionLayout {
+    span: Span,
+    groups: Vec<Span>,
+}
+
+// Resolve every endpoint once. In particular the visible-row loop must not
+// search the whole chapter for each group of each individual step.
+fn section_layout(story: &Value) -> Result<Vec<SectionLayout>> {
+    let sections = story["_editor"]["sections"]
         .as_array()
-        .into_iter()
-        .flatten()
-    {
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if sections.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut positions = std::collections::HashMap::new();
+    for (index, node) in story["nodes"].as_array().into_iter().flatten().enumerate() {
+        if let Some(id) = node["id"].as_str() {
+            positions.entry(id).or_insert(index);
+        }
+    }
+    let locate = |item: &Value, index| -> Option<Span> {
+        let a = *positions.get(item["start"].as_str()?)?;
+        let b = *positions.get(item["end"].as_str()?)?;
+        Some(Span {
+            index,
+            first: a.min(b),
+            last: a.max(b),
+        })
+    };
+    let mut result = Vec::with_capacity(sections.len());
+    let mut ids = BTreeSet::new();
+    for (index, section) in sections.iter().enumerate() {
         let title = section["title"].as_str().unwrap_or("分区");
         let id = section["id"].as_str().context("分区缺少 ID")?;
         ensure!(ids.insert(id), "分区 ID 重复：{id}");
-        let (a, b) =
-            bounds(story, section).with_context(|| format!("分区「{title}」的起止步骤不存在"))?;
-        for i in a..=b {
-            ensure!(occupied.insert(i), "分区「{title}」与另一分区重叠");
-        }
-        let mut group_nodes = BTreeSet::new();
+        let span =
+            locate(section, index).with_context(|| format!("分区「{title}」的起止步骤不存在"))?;
         let mut group_ids = BTreeSet::new();
-        for group in section["groups"].as_array().into_iter().flatten() {
+        let mut groups = Vec::new();
+        for (gi, group) in section["groups"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
             let name = group["title"].as_str().unwrap_or("分组");
             let gid = group["id"].as_str().context("分组缺少 ID")?;
             ensure!(group_ids.insert(gid), "分组 ID 重复：{gid}");
-            let (x, y) =
-                bounds(story, group).with_context(|| format!("分组「{name}」起止步骤不存在"))?;
-            ensure!(x >= a && y <= b, "分组「{name}」超出所在分区");
-            for i in x..=y {
-                ensure!(group_nodes.insert(i), "分组「{name}」与同分区其他分组重叠");
-            }
+            let part =
+                locate(group, gi).with_context(|| format!("分组「{name}」起止步骤不存在"))?;
+            ensure!(
+                part.first >= span.first && part.last <= span.last,
+                "分组「{name}」超出所在分区"
+            );
+            groups.push(part);
         }
+        groups.sort_unstable_by_key(|item| item.first);
+        for pair in groups.windows(2) {
+            let group = &section["groups"][pair[1].index];
+            let name = group["title"].as_str().unwrap_or("分组");
+            ensure!(
+                pair[0].last < pair[1].first,
+                "分组「{name}」与同分区其他分组重叠"
+            );
+        }
+        result.push(SectionLayout { span, groups });
     }
-    Ok(())
+    result.sort_unstable_by_key(|section| section.span.first);
+    for pair in result.windows(2) {
+        let title = sections[pair[1].span.index]["title"]
+            .as_str()
+            .unwrap_or("分区");
+        ensure!(
+            pair[0].span.last < pair[1].span.first,
+            "分区「{title}」与另一分区重叠"
+        );
+    }
+    Ok(result)
+}
+
+pub fn validate_sections(story: &Value) -> Result<()> {
+    section_layout(story).map(|_| ())
 }
 pub fn add_section(
     story: &Value,
@@ -371,95 +430,62 @@ pub fn section_rows(story: &Value) -> Vec<Row> {
     section_rows_for(story, None)
 }
 pub fn section_rows_for(story: &Value, focus: Option<usize>) -> Vec<Row> {
-    let count = story["nodes"].as_array().map(Vec::len).unwrap_or(0);
-    if validate_sections(story).is_err() {
-        return (0..count)
-            .map(|index| Row::Node { index, depth: 0 })
-            .collect();
-    }
-    let sections: Vec<_> = story["_editor"]["sections"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(i, s)| Some((i, s, bounds(story, s)?)))
-        .collect();
-    let mut rows = vec![];
-    let mut i = 0;
-    while i < count {
-        if let Some((si, s, (a, b))) = sections.iter().find(|(_, _, (a, b))| i >= *a && i <= *b) {
-            let collapsed = s["collapsed"].as_bool().unwrap_or(false) && !focus.is_some_and(|v|v>=*a&&v<=*b);
-            if i == *a {
-                rows.push(Row::Header {
-                    section: *si,
-                    group: None,
-                    depth: 0,
-                    title: s["title"].as_str().unwrap_or("分区").into(),
-                    collapsed,
-                });
-            }
-            if collapsed {
-                i = b + 1;
-                continue;
-            }
-            let group = s["groups"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .find_map(|(gi, g)| {
-                    let (x, y) = bounds(story, g)?;
-                    (i >= x && i <= y).then_some((gi, g, x, y))
-                });
-            if let Some((gi, g, x, y)) = group {
-                let collapsed = g["collapsed"].as_bool().unwrap_or(false) && !focus.is_some_and(|v|v>=x&&v<=y);
-                if i == x {
-                    rows.push(Row::Header {
-                        section: *si,
-                        group: Some(gi),
-                        depth: 1,
-                        title: g["title"].as_str().unwrap_or("分组").into(),
-                        collapsed,
-                    });
-                }
-                if collapsed {
-                    i = y + 1;
-                    continue;
-                }
-                rows.push(Row::Node { index: i, depth: 2 });
-            } else {
-                rows.push(Row::Node { index: i, depth: 1 });
-            }
-        } else {
-            rows.push(Row::Node { index: i, depth: 0 });
+    let count = story["nodes"].as_array().map_or(0, Vec::len);
+    let layout = section_layout(story).unwrap_or_default();
+    let mut rows = Vec::with_capacity(count + layout.len());
+    let mut at = 0;
+    let nodes =
+        |range: std::ops::Range<usize>, depth| range.map(move |index| Row::Node { index, depth });
+    let collapsed = |n: &Value, span: Span| {
+        n["collapsed"] == true && !focus.is_some_and(|i| (span.first..=span.last).contains(&i))
+    };
+    for SectionLayout { span, groups } in layout {
+        rows.extend(nodes(at..span.first, 0));
+        let section = &story["_editor"]["sections"][span.index];
+        let folded = collapsed(section, span);
+        rows.push(Row::Header {
+            section: span.index,
+            group: None,
+            depth: 0,
+            title: section["title"].as_str().unwrap_or("分区").into(),
+            collapsed: folded,
+        });
+        at = span.last + 1;
+        if folded {
+            continue;
         }
-        i += 1;
+        let mut inside = span.first;
+        for part in groups {
+            rows.extend(nodes(inside..part.first, 1));
+            let group = &section["groups"][part.index];
+            let folded = collapsed(group, part);
+            rows.push(Row::Header {
+                section: span.index,
+                group: Some(part.index),
+                depth: 1,
+                title: group["title"].as_str().unwrap_or("分组").into(),
+                collapsed: folded,
+            });
+            inside = part.last + 1;
+            if !folded {
+                rows.extend(nodes(part.first..inside, 2));
+            }
+        }
+        rows.extend(nodes(inside..at, 1));
     }
+    rows.extend(nodes(at..count, 0));
     rows
 }
 pub fn expand_for_node(story: &mut Value, index: usize) {
-    let mut matches = vec![];
-    for (si, s) in story["_editor"]["sections"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        if bounds(story, s).is_some_and(|(a, b)| index >= a && index <= b) {
-            matches.push((si, None));
-            for (gi, g) in s["groups"].as_array().into_iter().flatten().enumerate() {
-                if bounds(story, g).is_some_and(|(a, b)| index >= a && index <= b) {
-                    matches.push((si, Some(gi)));
-                }
-            }
-        }
-    }
-    for (si, gi) in matches {
-        let section = &mut story["_editor"]["sections"][si];
-        if let Some(gi) = gi {
-            section["groups"][gi]["collapsed"] = false.into();
-        } else {
-            section["collapsed"] = false.into();
+    let Ok(layout) = section_layout(story) else {
+        return;
+    };
+    let includes = |s: &Span| (s.first..=s.last).contains(&index);
+    if let Some(item) = layout.iter().find(|s| includes(&s.span)) {
+        let section = &mut story["_editor"]["sections"][item.span.index];
+        section["collapsed"] = false.into();
+        if let Some(group) = item.groups.iter().find(|s| includes(s)) {
+            section["groups"][group.index]["collapsed"] = false.into();
         }
     }
 }

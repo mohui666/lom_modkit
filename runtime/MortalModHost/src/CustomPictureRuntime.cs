@@ -68,7 +68,7 @@ namespace MortalModHost
                 if (!inventory)
                 {
                     visual.Texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    if (!GifImageRuntime.Load(visual.Texture, content.Bytes)) throw new InvalidOperationException("图片解码失败：" + key);
+                    if (!GifImageRuntime.Load(visual.Texture, content.Bytes, resource: content.Id)) throw new InvalidOperationException("图片解码失败：" + key);
                     visual.Texture.wrapMode = TextureWrapMode.Clamp;
                     visual.Texture.filterMode = FilterMode.Bilinear;
                     visual.Sprite = Sprite.Create(visual.Texture,
@@ -99,6 +99,7 @@ namespace MortalModHost
                 visual.HideDuration = Traverse.Create(original).Field("_fadeoutDuration").GetValue<float>();
                 Pictures[slot] = visual;
                 visual.Root.SetActive(true);
+                DevDebugSession.Track(visual.Root,"picture",slot);
             }
             catch { visual.Destroy(); Pictures.Remove(slot); throw; }
 

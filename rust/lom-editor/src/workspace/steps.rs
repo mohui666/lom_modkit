@@ -4,6 +4,10 @@ use super::*;
 impl App {
     pub(super) fn new_story_node(&self, kind: &str) -> Value {
         let mut node = self.catalog.new_node(kind, self.next_id(kind));
+        if kind == "say" {
+            self.authoring_lab
+                .inherit_line(self.story(), self.selected, &mut node);
+        }
         if kind == "custom_flag_check" {
             let selected = &self.story()["nodes"][self.selected];
             if matches!(selected["type"].as_str(), Some("custom_flag" | "custom_flag_check")) {
@@ -40,6 +44,7 @@ impl App {
             .into_iter()
             .flatten()
             .filter_map(|n| n["id"].as_str())
+            .chain(lom_core::authoring_lab::parked_ids(s))
             .collect();
         (1..)
             .map(|n| format!("{kind}{n}"))
@@ -87,14 +92,35 @@ impl App {
                 node["inherit_dialog"] = json!(true);
             }
         }
+        if kind == "say" && self.route_new_dialogue(&node) {
+            return;
+        }
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             self.error = Some("章节缺少步骤".into());
             return;
         };
+        // A freshly authored linear step belongs on the selected route. A
+        // physical insert alone would make it unreachable after an explicit
+        // jump. Pasted blocks, branch ports and original chapters have their
+        // own routing rules.
+        let anchor = &story["nodes"][self.selected];
+        if story.get("vanilla_import").is_none()
+            && story.get("vanilla_patch").is_none()
+            && lom_core::authoring_lab::simple_step(anchor)
+            && anchor["goto"].as_str().is_some_and(|id| !id.is_empty())
+            && lom_core::authoring_lab::simple_step(&node)
+            && node["goto"].is_null()
+        {
+            node["goto"] = anchor["goto"].clone();
+            story["nodes"][self.selected]["goto"] = node["id"].clone();
+        }
         match insert_nodes_after(story, self.selected, vec![node]) {
             Ok(at) => {
+                self.authoring_lab
+                    .remember_add(&self.current, &story["nodes"][at]);
                 self.selected = at;
                 self.multiselect.clear();
+                self.selection_anchor = Some((self.current.clone(), at));
                 self.center = Center::Node;
                 if self.usability.auto_hide_palette {
                     self.steps_panel_open = false;
@@ -104,10 +130,14 @@ impl App {
         }
     }
     pub(super) fn selected_indices(&self) -> Vec<usize> {
+        let len = self.story()["nodes"].as_array().map_or(0, Vec::len);
         if self.multiselect.is_empty() {
-            vec![self.selected]
+            (self.selected < len)
+                .then_some(self.selected)
+                .into_iter()
+                .collect()
         } else {
-            self.multiselect.iter().copied().collect()
+            self.multiselect.range(..len).copied().collect()
         }
     }
     pub(super) fn copy(&mut self) {
@@ -117,6 +147,8 @@ impl App {
             .into_iter()
             .filter_map(|i| s["nodes"].get(i).cloned())
             .collect();
+        self.authoring_lab
+            .remember_clip(&self.current, &self.clipboard);
         self.status = format!("已复制 {} 个节点，可切换章节后粘贴", self.clipboard.len());
     }
     pub(super) fn paste(&mut self) {
@@ -160,6 +192,7 @@ impl App {
             .into_iter()
             .flatten()
             .filter_map(|n| n["id"].as_str().map(str::to_owned))
+            .chain(lom_core::authoring_lab::parked_ids(story).map(str::to_owned))
             .collect();
         let mut map = BTreeMap::new();
         for n in &mut clones {
@@ -180,8 +213,20 @@ impl App {
                 n.as_object_mut().unwrap().remove("resume_original");
             }
         }
+        let mut batches = BTreeMap::<String, String>::new();
         for n in &mut clones {
             retarget(n, &map);
+            if lom_core::authoring_lab::is_disabled(n) {
+                // Keep the original ID for translation remapping. The batch
+                // needs its own identity even when pasted beside the source.
+                let batch = n["_editor"]["suspended"]["batch"]
+                    .as_str()
+                    .unwrap_or_default();
+                let first = batches
+                    .entry(batch.to_owned())
+                    .or_insert_with(|| n["id"].as_str().unwrap_or_default().to_owned());
+                n["_editor"]["suspended"]["batch"] = json!(&*first);
+            }
         }
         lom_core::native_flow::rebind_copied_locals(&mut clones, story);
         let previous_len = story["nodes"].as_array().map_or(0, Vec::len);
@@ -192,6 +237,7 @@ impl App {
         match insert_nodes_after(story, self.selected, clones) {
             Ok(at) => {
                 self.selected = at;
+                self.selection_anchor = Some((self.current.clone(), at));
                 let count = story["nodes"].as_array().unwrap().len() - previous_len;
                 self.multiselect = (at..at + count).collect();
             }
@@ -276,6 +322,7 @@ impl App {
                 .saturating_sub(1),
         );
         self.multiselect.clear();
+        self.selection_anchor = Some((self.current.clone(), self.selected));
     }
     pub(super) fn move_node(&mut self, to: usize) {
         let indices = self.selected_indices();
@@ -354,12 +401,22 @@ impl App {
             crate::i18n::message("workspace.steps.moved", &[("count", count.to_string())]);
     }
     pub(super) fn select_step(&mut self, index: usize, extend: bool, toggle: bool) {
+        let len = self.story()["nodes"].as_array().map_or(0, Vec::len);
+        if index >= len {
+            return;
+        }
+        self.selected = self.selected.min(len - 1);
         if extend {
             let anchor = self
                 .selection_anchor
                 .as_ref()
-                .filter(|(chapter, _)| chapter == &self.current)
+                .filter(|(chapter, i)| {
+                    chapter == &self.current
+                        && *i < len
+                        && (*i == self.selected || self.multiselect.contains(i))
+                })
                 .map_or(self.selected, |(_, i)| *i);
+            self.selection_anchor = Some((self.current.clone(), anchor));
             self.multiselect = (anchor.min(index)..=anchor.max(index)).collect();
             self.selected = index;
         } else if toggle {

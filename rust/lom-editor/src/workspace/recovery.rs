@@ -60,6 +60,8 @@ impl App {
                 );
                 self.recovery_candidates
                     .retain(|candidate| candidate != path);
+                self.restore_dev_source(&session["source_draft"]);
+                self.restore_authoring(&session["authoring"]);
                 self.status = "已恢复创作副本，请检查并保存到原项目或新目录".into();
                 if let Some(warning) = warning {
                     self.status = format!("已恢复创作副本，请另存到新目录。{warning}");
@@ -133,6 +135,7 @@ impl App {
                 && self.error.is_none()
                 && !self.content_panel.has_pending()
                 && !self.advanced.has_pending()
+                && !self.has_dev_draft()
             {
                 if let Some(path) = self.save_target() {
                     self.flush();
@@ -158,7 +161,8 @@ impl App {
             directory: self.recovery_dir.clone(),
             paths: self.recovery_paths.clone(),
             assets: self.recovery_assets.clone(),
-            session: json!({"source":self.project.source,"paths":self.project.paths,"story_subdir":self.project.story_subdir,"has_manifest":self.project.has_manifest,"current":self.current,"selected":self.selected}),
+            session: json!({"source":self.project.source,"paths":self.project.paths,"story_subdir":self.project.story_subdir,"has_manifest":self.project.has_manifest,"current":self.current,"selected":self.selected,
+                "source_draft":self.dev_source_recovery(),"authoring":self.authoring_recovery()}),
             pending_content: self.content_panel.pending_snapshot(),
         });
     }

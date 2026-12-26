@@ -404,6 +404,7 @@ impl Workspace {
             return;
         }
         let old = &mut self.tabs[self.active].app;
+        old.close_dev_session();
         old.track();
         old.flush();
         old.stop_preview();

@@ -607,3 +607,198 @@ fn command_shift_z_redoes_instead_of_consuming_undo() {
     assert_eq!(app.project.manifest["name"], "edited");
     assert!(app.redo.is_empty());
 }
+
+#[test]
+fn authoring_lab_dialogue_shortcut_prompts_for_the_exact_branch_and_rejoins_it() {
+    let mut app = app();
+    let mut project = Project::new();
+    let story = project.stories.get_mut("main").unwrap();
+    story["start"] = json!("pick");
+    story["nodes"] = json!([
+        {"id":"pick","type":"choice","dialog":"Options","options":[
+            {"text":"答应","goto":"end1"},{"text":"拒绝","goto":"end1"}]},
+        {"id":"end1","type":"end"}
+    ]);
+    app.install(project);
+    app.select_step(0, false, false);
+    let original = app.story().clone();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let draw = |app: &mut App, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1280., 760.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                app.editor_shortcuts(ctx);
+                app.flow_edit_dialog(ctx);
+            },
+        )
+    };
+    let _ = draw(
+        &mut app,
+        vec![key_event(egui::Key::Enter, egui::Modifiers::COMMAND)],
+    );
+    assert!(app.link_draft.is_some());
+    assert_eq!(app.story(), &original);
+    let output = draw(&mut app, vec![]);
+    let choose = click_named_option(&output, "2. 拒绝");
+    let output = draw(&mut app, vec![choose]);
+    let target = output
+        .platform_output
+        .accesskit_update
+        .unwrap()
+        .nodes
+        .into_iter()
+        .find_map(|(id, n)| (n.role() == egui::accesskit::Role::MultilineTextInput).then_some(id))
+        .expect("new dialogue should have a text field");
+    let _ = draw(
+        &mut app,
+        vec![egui::Event::AccessKitActionRequest(
+            egui::accesskit::ActionRequest {
+                action: egui::accesskit::Action::Focus,
+                target,
+                data: None,
+            },
+        )],
+    );
+    let output = draw(&mut app, vec![egui::Event::Text("拒绝的台词".into())]);
+    let connect = click_named_option(&output, &crate::i18n::key("edge.connect"));
+    let _ = draw(&mut app, vec![connect]);
+    assert!(app.link_draft.is_none(), "{:?}", app.error);
+    assert_eq!(app.selected, 1);
+    let inserted = app.story().clone();
+    assert_eq!(inserted["nodes"][0]["options"][0]["goto"], "end1");
+    assert_eq!(
+        inserted["nodes"][0]["options"][1]["goto"],
+        inserted["nodes"][1]["id"]
+    );
+    assert_eq!(inserted["nodes"][1]["type"], "say");
+    assert_eq!(inserted["nodes"][1]["text"], "拒绝的台词");
+    assert_eq!(inserted["nodes"][1]["goto"], "end1");
+    app.undo();
+    assert_eq!(app.story(), &original);
+    app.redo();
+    assert_eq!(app.story(), &inserted);
+}
+
+#[test]
+fn authoring_lab_narrow_step_palette_is_opt_in_and_preserves_the_wide_layout() {
+    let mut app = app();
+    app.install(Project::new());
+    app.usability.widths[0] = 284.;
+    app.usability.auto_hide_palette = true;
+    app.steps_panel_open = true;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let draw = |app: &mut App, w: f32, events| {
+        let mut occupied = 0.;
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(w, 330.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                app.sidebar(ctx);
+                app.step_palette(ctx);
+                occupied = ctx.available_rect().left();
+            },
+        );
+        (out, occupied)
+    };
+    let palette_visible = |out: &egui::FullOutput| {
+        out.platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(|(_, node)| {
+                node.label() == Some(crate::i18n::key("editor.workspace.parallel").as_str())
+            })
+    };
+    let _ = draw(&mut app, 720., vec![]);
+    let (out, narrow) = draw(&mut app, 720., vec![]);
+    assert!((208.0..=220.).contains(&narrow), "{narrow}");
+    assert!(!palette_visible(&out));
+    let open = click_named_option(&out, &tr("＋ 添加步骤"));
+    let _ = draw(&mut app, 720., vec![open]);
+    let (out, opened) = draw(&mut app, 720., vec![]);
+    assert_eq!(narrow, opened);
+    assert!(palette_visible(&out));
+    let before = app.story().clone();
+    let add = click_named_option(&out, &crate::i18n::key("editor.workspace.parallel"));
+    let _ = draw(&mut app, 720., vec![add]);
+    let (out, closed) = draw(&mut app, 720., vec![]);
+    assert_eq!(closed, narrow);
+    assert!(!palette_visible(&out));
+    assert_eq!(app.story()["nodes"][1]["type"], "parallel");
+    assert!(app.steps_panel_open);
+    assert_eq!(app.usability.widths[0], 284.);
+    app.track();
+    app.flush();
+    app.undo();
+    assert_eq!(app.story(), &before);
+    let (out, medium) = draw(&mut app, 1100., vec![]);
+    assert!(!palette_visible(&out));
+    assert!(1100. - medium >= 640.);
+    let (out, wide) = draw(&mut app, 1360., vec![]);
+    assert!(palette_visible(&out));
+    assert!(wide > 360.);
+    assert_eq!(app.usability.widths[0], 284.);
+}
+
+#[test]
+fn authoring_lab_outline_selection_copies_to_the_real_clipboard_history() {
+    let mut app = app();
+    app.install(Project::new());
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let draw = |app: &mut App, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1100., 430.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.authoring_lab_ui(ui);
+                });
+            },
+        )
+    };
+    let original = app.story().clone();
+    app.select_step(0, false, false);
+    app.authoring_lab.select("outline");
+    let frame = draw(&mut app, vec![]);
+    let select = click_named_option(
+        &frame,
+        &crate::i18n::key("authoring.outline.select_segment"),
+    );
+    let _ = draw(&mut app, vec![select]);
+    assert_eq!(app.selected_indices(), vec![0, 1]);
+    app.authoring_lab.select("library");
+    let frame = draw(&mut app, vec![]);
+    let copy = click_named_option(
+        &frame,
+        &crate::i18n::key("authoring.library.copy_selection"),
+    );
+    let _ = draw(&mut app, vec![copy]);
+    assert_eq!(app.clipboard, original["nodes"].as_array().unwrap().clone());
+    let frame = draw(&mut app, vec![]);
+    let _ = click_named_option(&frame, &crate::i18n::key("authoring.library.paste"));
+    assert_eq!(app.story(), &original);
+}

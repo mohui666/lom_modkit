@@ -29,6 +29,9 @@ impl App {
         {
             return false;
         }
+        if self.authoring_shortcuts(ctx) {
+            return true;
+        }
         let preview = self.view == View::Stage && !ctx.wants_keyboard_input();
         let action = ctx.input_mut(|input| {
             let selected = input.events.iter().enumerate().find_map(|(index, event)| {

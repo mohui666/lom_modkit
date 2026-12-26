@@ -1192,6 +1192,9 @@ fn dialogue_preview_speed(node: &Value) -> Option<f64> {
 }
 
 pub fn playback_duration(node: &Value) -> f64 {
+    if node.get("_editor").is_some() && lom_core::authoring_lab::is_disabled(node) {
+        return 0.0;
+    }
     if node["type"] == "parallel" {
         lom_core::parallel::actions(node)
             .iter()

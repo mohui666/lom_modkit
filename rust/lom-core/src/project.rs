@@ -102,7 +102,26 @@ impl Project {
         Ok(project)
     }
 
+    /// Read a snapshot for inspection, diffing or other non-writing tools.
+    /// Migrate loose chapters in memory without rewriting them or creating
+    /// backup files. Packages still use the full verification path.
+    pub fn open_read_only(path: &Path) -> Result<Self> {
+        Self::open_inner(path, false)
+    }
+
+    /// As `open_for_editing`, including expansion of imported instructions,
+    /// without persisting migrations in the source project.
+    pub fn open_read_only_for_editing(path: &Path) -> Result<Self> {
+        let mut project = Self::open_read_only(path)?;
+        project.prepare_editable_steps();
+        Ok(project)
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_inner(path, true)
+    }
+
+    fn open_inner(path: &Path, persist_migrations: bool) -> Result<Self> {
         if path.is_dir()
             && !path.join("manifest.json").is_file()
             && crate::legacy_loose::has_content(path)?
@@ -169,7 +188,7 @@ impl Project {
                     continue;
                 }
                 let migrated = crate::migration::migrate_story(&value)?;
-                if migrated.changed {
+                if persist_migrations && migrated.changed {
                     migrations.push((file.clone(), migrated.document.clone()));
                 }
                 project
@@ -179,7 +198,7 @@ impl Project {
         } else {
             project.has_manifest = false;
             let migrated = crate::migration::migrate_story(&load_json(&path)?)?;
-            if migrated.changed {
+            if persist_migrations && migrated.changed {
                 migrations.push((path.clone(), migrated.document.clone()));
             }
             let story = migrated.document;

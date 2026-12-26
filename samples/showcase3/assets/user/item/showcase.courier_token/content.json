@@ -2,7 +2,7 @@
   "type": "item",
   "id": "showcase.courier_token",
   "name": "驿站信牌",
-  "description": "青石驿站的通行信牌，可作为剧情物品与商品。",
+  "description": "青石驿站的通行信牌。\n\n用途：在驿站出示，也可出售。",
   "category": "misc",
   "cost": 120,
   "schema": 1,

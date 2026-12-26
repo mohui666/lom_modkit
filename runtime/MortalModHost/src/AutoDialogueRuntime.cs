@@ -51,6 +51,20 @@ namespace MortalModHost
             if (_writer == null || _dialog == null) return;
             bool voice = VoicePlaying();
             _hadVoice |= voice;
+            if (DevDebugSession.FastDialogue && !_writer.Paused && !RuntimeDebugControl.Paused)
+            {
+                var controller = StoryManager.Instance;
+                var dialogInput = _writer.GetComponent<DialogInput>();
+                var visibleMenu = MenuDialog.ActiveMenuDialog;
+                if (controller != null && !controller.IsStoryPause && dialogInput != null && dialogInput.isActiveAndEnabled
+                    && (_writer.IsWaitingForInput || _writer.IsWriting)
+                    && !(visibleMenu != null && visibleMenu.IsActive() && visibleMenu.DisplayedOptionsCount > 0)
+                    && DevDebugSession.AdvanceDialogue())
+                {
+                    dialogInput.SetNextLineFlag();
+                    return;
+                }
+            }
             if (!_writer.IsWaitingForInput) { _timing = null; return; }
             if (_timing == null)
             {

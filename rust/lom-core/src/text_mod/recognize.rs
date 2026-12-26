@@ -374,7 +374,7 @@ fn after_quote<'a>(after: &'a str, options: &Options) -> Option<(Speaker<'a>, &'
     Some((who, tail, continued))
 }
 
-fn portrait<'a>(actor: &'a Value, cue: &str) -> Option<&'a str> {
+pub(super) fn portrait<'a>(actor: &'a Value, cue: &str) -> Option<&'a str> {
     let candidates: &[&str] = match cue {
         "笑" | "微笑" | "开心" | "開心" | "笑着" | "笑著" | "大笑" | "轻笑" | "輕笑" | "笑嘻嘻"
         | "高兴" | "高興" | "哈哈大笑" => &["laugh1", "laugh2", "close_eye_laugh"],

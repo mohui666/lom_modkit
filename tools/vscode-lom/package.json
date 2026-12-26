@@ -1,0 +1,45 @@
+{
+  "name": "lom-modkit",
+  "displayName": "LoM Modkit 剧情开发",
+  "description": "《活侠传》剧情 JSON、素材编号补全、跳转定义、工程检查与编辑器定位。",
+  "publisher": "lom-modkit",
+  "version": "1.9.0",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Other"],
+  "activationEvents": ["onLanguage:json"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "lomModkit.validate", "title": "LoM Modkit 检查工程" },
+      { "command": "lomModkit.open", "title": "LoM Modkit 在剧情编辑器定位此步" },
+      { "command": "lomModkit.configure", "title": "LoM Modkit 选择编辑器程序" }
+    ],
+    "menus": {
+      "editor/context": [
+        { "command": "lomModkit.open", "when": "editorLangId == json", "group": "navigation@12" },
+        { "command": "lomModkit.validate", "when": "editorLangId == json", "group": "navigation@13" }
+      ]
+    },
+    "configuration": {
+      "title": "LoM Modkit",
+      "properties": {
+        "lomModkit.executable": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "本机 lom-editor.exe 或 lom-editor 的绝对路径。仅从用户设置读取。"
+        },
+        "lomModkit.validateOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "保存剧情 JSON 后调用本机编辑器检查工程。"
+        }
+      }
+    }
+  },
+  "scripts": { "test": "node --test test.js" }
+}

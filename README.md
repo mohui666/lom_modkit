@@ -2,13 +2,17 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**当前版本 1.8.9 · Windows x64 · 只需一个 exe**
+**Windows x64 · [下载 1.9.0](https://github.com/mohui666/lom_modkit/releases/download/v1.9.0/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.0)**
+
+1.9.0 按 `Ctrl + Shift + D` 打开[开发者工具](docs/chs/developer.md)，在底部进行[编剧与批改](docs/chs/dev_authoring.md)、[实机调试](docs/chs/dev_debugger.md)、[素材与演出](docs/chs/dev_media.md)、路线测试、合并与[外部工具协作](docs/chs/developer_api.md)。
+
+自定义物品的[用途](docs/chs/user_content.md#修改行囊里的物品用途)在「素材管理 → 作品素材 → 物品属性」填写。选择物品即可核对行囊文字，留空可隐藏。
 
 按 `Ctrl + Alt + T` 打开[外观设计](docs/chs/software_usage.md#自定义外观)，为面板、控件调色，布置图片和 GIF，或通过 [CLI](docs/chs/cli_parameters.md#外观配色与贴图) 批量管理主题。
 
 在「素材管理 → 开发项目」[新建锻造和炼丹项目](docs/chs/software_usage.md#自定义开发与音效淡出)，设置等级、解锁提示与游戏列表可见性。需要额外逻辑时可接入 [C# 扩展](samples/development-csharp/README.md)。
 
-退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认版本为 1.8.9 后重启。旧作品可以继续打开。
+使用 1.9.0 进行实机调试前，退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认 Host 为 1.9.0 后重启。旧工程和 v3 作品可继续打开。
 
 在「导出作品」中打开[智能压缩导出](docs/chs/software_usage.md#智能压缩导出)，可选无损、均衡或极限，先查看压缩前后的实际大小，再另存为新的 `.lommod`。原工程和素材保持不变。共享重复素材时，玩家需要 Host 1.8.5 或更高版本。
 
@@ -28,7 +32,7 @@
 
 [练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
 
-[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.8.9/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.8.9/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.8.9) · [全部文档](docs/README.md)
+[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.0/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.9.0/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.0) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -41,7 +45,7 @@
 
 可通过“检查更新 → 更新并重启”升级，也可退出编辑器后手动替换 exe。已有作品、素材和存档身份保留。
 
-升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步至 1.8.9，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
+升级后先退出游戏，在「游戏与 MOD」点击「更新游戏 Host」同步到编辑器对应版本，再重启游戏。原版差量包需要匹配的游戏章节和 Host 1.6.24。
 
 | 要做什么 | 从这里开始 |
 | --- | --- |

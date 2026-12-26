@@ -1,6 +1,10 @@
 //! Editor state, initialization and frame composition. See workspace/ for each workflow.
 pub(crate) mod address;
 mod appearance;
+mod authoring_lab;
+pub(crate) mod debug_lab;
+pub(crate) mod developer;
+pub(crate) mod media_lab;
 pub(crate) use appearance::cli as appearance_cli;
 mod assets;
 mod background_save;
@@ -216,6 +220,10 @@ fn step_edge_scroll(rect: egui::Rect, pointer: egui::Pos2) -> f32 {
 }
 
 struct App {
+    authoring_lab: authoring_lab::AuthoringLab,
+    debug_lab: debug_lab::DebugLab,
+    media_lab: media_lab::MediaLab,
+    developer: developer::Developer,
     project: Project,
     catalog: Catalog,
     preview: Preview,
@@ -226,6 +234,7 @@ struct App {
     center: Center,
     scenario_selection: crate::scenario_panel::Selection,
     view: View,
+    compact_preview: bool,
     search: String,
     replace: String,
     status: String,
@@ -282,6 +291,7 @@ struct App {
     error_issues: Vec<lom_core::release::PreflightIssue>,
     needs_compile: bool,
     live_compile: Option<live_compile::Task>,
+    live_cache: live_compile::Cache,
     chapter_dialog: Option<ChapterDialog>,
     delete_chapter_dialog: Option<DeleteChapterDialog>,
     step_delete_dialog: Option<step_deletion::StepDeletion>,
@@ -318,6 +328,7 @@ struct App {
     screenshot: Option<PathBuf>,
     frame: usize,
     asset_selection: String,
+    asset_rows: assets::AssetRows,
     development_panel: development_library::Panel,
     asset_import_dialog: Option<AssetImportDialog>,
     video_dialog: Option<video_export::Dialog>,
@@ -508,6 +519,9 @@ pub fn run() -> eframe::Result {
                 i += 1;
                 let panel = args.get(i).map(String::as_str).unwrap_or("");
                 if !desk::known(panel)
+                    && !panel
+                        .strip_prefix("dev-media-")
+                        .is_some_and(|s| s.parse::<usize>().is_ok_and(|n| n < 8))
                     && !matches!(
                         panel,
                         "preview-route"
@@ -518,8 +532,39 @@ pub fn run() -> eframe::Result {
                             | "problems"
                             | "tabs"
                             | "video"
-                            | "development" | "development-levels" | "development-requirements" | "development-csharp"
+                            | "development"
+                            | "development-levels"
+                            | "development-requirements"
+                            | "development-csharp"
                             | "support"
+                            | "item"
+                            | "dev-authoring"
+                            | "dev-debug"
+                            | "dev-media"
+                            | "dev-tests"
+                            | "dev-project"
+                            | "dev-tools"
+                            | "dev-plan"
+                            | "dev-repro"
+                            | "dev-session"
+                            | "dev-tasks"
+                            | "dev-authoring-branch"
+                            | "dev-authoring-dialogue"
+                            | "dev-authoring-library"
+                            | "dev-authoring-batch"
+                            | "dev-authoring-impact"
+                            | "dev-authoring-cast"
+                            | "dev-authoring-outline"
+                            | "dev-authoring-split"
+                            | "dev-debug-stops"
+                            | "dev-debug-watch"
+                            | "dev-debug-presets"
+                            | "dev-debug-changes"
+                            | "dev-debug-output"
+                            | "dev-debug-picks"
+                            | "dev-debug-time"
+                            | "dev-debug-extensions"
+                            | "dev-debug-callbacks"
                             | "audio"
                             | "game"
                             | "mod-library"
@@ -532,7 +577,7 @@ pub fn run() -> eframe::Result {
                     )
                 {
                     eprintln!(
-                        "--screenshot-panel 需要 preview-route/settings/appearance/stickers/defaults/content/commands/problems/tabs/video/development/development-levels/development-requirements/development-csharp/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/settings/appearance/stickers/defaults/content/item/dev-authoring/dev-debug/dev-media/dev-tests/dev-plan/dev-repro/dev-project/dev-tools/dev-tasks/dev-session/commands/problems/tabs/video/development/development-levels/development-requirements/development-csharp/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
                     std::process::exit(2);
                 }
@@ -635,7 +680,8 @@ pub fn run() -> eframe::Result {
                         app.center = Center::Assets;
                         app.development_panel.open = true;
                     }
-                    Some(kind @ ("support" | "audio")) => {
+                    Some(panel) if panel.starts_with("dev-") => app.dev_capture(panel),
+                    Some(kind @ ("support" | "audio" | "item")) => {
                         app.center = Center::Assets;
                         let prefix = format!("assets/user/{kind}/");
                         if let Some(path) = app.project.assets.keys().find(|path|
@@ -849,6 +895,7 @@ impl App {
             center: Center::Node,
             scenario_selection: Default::default(),
             view: View::Stage,
+            compact_preview: false,
             search: String::new(),
             replace: String::new(),
             status: String::new(),
@@ -877,6 +924,10 @@ impl App {
             desk: None,
             references: Default::default(),
             review: Default::default(),
+            authoring_lab: Default::default(),
+            debug_lab: Default::default(),
+            media_lab: Default::default(),
+            developer: Default::default(),
             link_draft: None,
             split: None,
             routes: None,
@@ -905,6 +956,7 @@ impl App {
             error_issues: vec![],
             needs_compile: true,
             live_compile: None,
+            live_cache: Default::default(),
             chapter_dialog: None,
             delete_chapter_dialog: None,
             step_delete_dialog: None,
@@ -948,6 +1000,7 @@ impl App {
             screenshot,
             frame: 0,
             asset_selection: String::new(),
+            asset_rows: Default::default(),
             development_panel: Default::default(),
             asset_import_dialog: None,
             video_dialog: None,
@@ -1182,10 +1235,12 @@ impl eframe::App for App {
         if !clean {
             self.status_bar(ctx);
             self.problems_panel(ctx);
+            self.developer_frame(ctx);
         }
         self.poll_movie(ctx);
         let movie_open = self.movie.showing();
         let desk_open = self.desk.is_some();
+        let mut preview_only = false;
         if !movie_open && !desk_open && self.story_panels_visible() {
             self.sidebar(ctx);
             self.step_palette(ctx);
@@ -1196,13 +1251,20 @@ impl eframe::App for App {
                 &self.current,
                 story["nodes"][self.selected]["id"].as_str().unwrap_or(""),
             );
-            self.right(ctx);
+            if ctx.content_rect().width() < 960. {
+                preview_only = self.compact_view_switch(ctx);
+                if preview_only {
+                    self.right(ctx);
+                }
+            } else {
+                self.right(ctx);
+            }
         }
         if movie_open {
             self.video_review(ctx);
         } else if desk_open {
             self.desk_body(ctx);
-        } else {
+        } else if !preview_only {
             self.center(ctx);
         }
         if let Some((chapter, step)) = echo::take_link(ctx) {
@@ -1270,7 +1332,11 @@ impl eframe::App for App {
             ),
         );
         if self.frame == 12 && self.screenshot.is_some() {
-            if self.movie.waiting_for_preview() || self.references.pending() || self.desk_pending()
+            if self.movie.waiting_for_preview()
+                || self.references.pending()
+                || self.desk_pending()
+                || self.developer_pending()
+                || (self.center == Center::Assets && self.content_panel.thumbnail_pending(ctx))
             {
                 self.frame -= 1;
                 ctx.request_repaint_after(Duration::from_millis(35));

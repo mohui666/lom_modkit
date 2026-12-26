@@ -33,21 +33,6 @@ fn same_block(old: &[Value], current: &[Value]) -> bool {
 
 fn capture_blocks(nodes: &[Value], old: &[Arc<Vec<Value>>]) -> Vec<Arc<Vec<Value>>> {
     let mut start = 0;
-    if old.iter().map(|block| block.len()).sum::<usize>() == nodes.len() {
-        return old
-            .iter()
-            .map(|block| {
-                let current = &nodes[start..start + block.len()];
-                start += block.len();
-                if same_block(block, current) {
-                    block.clone()
-                } else {
-                    Arc::new(current.to_vec())
-                }
-            })
-            .collect();
-    }
-
     // An insertion shifts the remaining indices. Match the untouched suffix
     // from the end so history still shares its original blocks.
     let prefix = old
@@ -144,31 +129,33 @@ fn common_prefix(a: &SnapshotBlocks, b: &SnapshotBlocks) -> usize {
 }
 
 fn share_blocks(values: &[Value], old: Option<&SnapshotBlocks>) -> SnapshotBlocks {
-    let next = capture_blocks(values, old.map_or(&[], |blocks| blocks.as_slice()));
-    if let Some(old) = old.filter(|old| {
-        old.len() == next.len() && old.iter().zip(&next).all(|(a, b)| Arc::ptr_eq(a, b))
-    }) {
-        return old.clone();
+    let Some(old) = old else {
+        return Arc::new(capture_blocks(values, &[]));
+    };
+    if old.iter().map(|block| block.len()).sum::<usize>() != values.len() {
+        return Arc::new(capture_blocks(values, old));
     }
-    Arc::new(next)
-}
 
-fn same_array(blocks: &SnapshotBlocks, values: &[Value]) -> bool {
-    blocks.iter().map(|block| block.len()).sum::<usize>() == values.len()
-        && blocks
-            .iter()
-            .flat_map(|block| block.iter())
-            .zip(values)
-            .all(|(a, b)| same_json(a, b))
+    // A mutable borrow alone need not copy the block index. Compare once and
+    // fork the shared index only after finding a real content change.
+    let mut next = old.clone();
+    let mut start = 0;
+    for (i, block) in old.iter().enumerate() {
+        let current = &values[start..start + block.len()];
+        if !same_block(block, current) {
+            Arc::make_mut(&mut next)[i] = Arc::new(current.to_vec());
+        }
+        start += block.len();
+    }
+    next
 }
 
 fn materialize_blocks(blocks: &SnapshotBlocks) -> Value {
-    Value::Array(
-        blocks
-            .iter()
-            .flat_map(|block| block.iter().cloned())
-            .collect(),
-    )
+    let mut rows = Vec::with_capacity(blocks.iter().map(|block| block.len()).sum());
+    for block in blocks.iter() {
+        rows.extend_from_slice(block);
+    }
+    Value::Array(rows)
 }
 
 fn equal_fields_except(a: &Value, b: &Value, excluded: &str) -> bool {
@@ -182,6 +169,55 @@ fn equal_fields_except(a: &Value, b: &Value, excluded: &str) -> bool {
 }
 
 impl Eq for StorySnapshot {}
+
+impl ChapterView {
+    fn still_valid(&self, previous: &StorySnapshot, next: &StorySnapshot) -> bool {
+        if !Arc::ptr_eq(&previous.fields, &next.fields)
+            && self.sections != next.fields["_editor"]["sections"]
+        {
+            return false;
+        }
+        let Some((before, after)) = previous.aligned_nodes(next) else {
+            return false;
+        };
+        before.iter().zip(after.iter()).all(|(old, new)| {
+            Arc::ptr_eq(old, new) || old.iter().zip(new.iter()).all(|(a, b)| a["id"] == b["id"])
+        })
+    }
+}
+
+// Both the form and the raw-document path must use the same conservative
+// test before touching a cached simulation or preserving graph geometry.
+struct StepReuse {
+    same_id: bool,
+    same_route: bool,
+    update_step: bool,
+}
+
+fn step_reuse(story: &Value, previous: &Value, node: &Value) -> StepReuse {
+    let same_id = previous["id"] == node["id"];
+    let same_route = same_id
+        && previous["type"] == node["type"]
+        && matches!(
+            node["type"].as_str(),
+            Some("say" | "parallel" | "show" | "move" | "offset" | "face" | "wait")
+        )
+        && previous["goto"] == node["goto"]
+        && previous["operations"] == node["operations"]
+        && story.get("vanilla_import").is_none();
+    // Effects can change the simulation mode for the whole chapter.
+    let update_step = same_route
+        && ![previous, node].into_iter().any(|n| {
+            lom_core::parallel::actions(n)
+                .iter()
+                .any(|a| matches!(a["type"].as_str(), Some("effect" | "render_priority")))
+        });
+    StepReuse {
+        same_id,
+        same_route,
+        update_step,
+    }
+}
 
 impl StorySnapshot {
     fn replacing(&self, mut index: usize, node: &Value) -> Option<Self> {
@@ -199,6 +235,11 @@ impl StorySnapshot {
     }
     pub(super) fn capture(story: &Value, previous: Option<&Self>) -> Self {
         let Some(nodes) = story.get("nodes").and_then(Value::as_array) else {
+            if let Some(old) =
+                previous.filter(|old| old.nodes.is_none() && same_json(&old.fields, story))
+            {
+                return old.clone();
+            }
             return Self {
                 fields: Arc::new(story.clone()),
                 nodes: None,
@@ -277,20 +318,91 @@ impl StorySnapshot {
             })
     }
 
-    fn same(&self, story: &Value) -> bool {
-        let Some(nodes) = &self.nodes else {
-            return same_json(&self.fields, story);
+    fn matches_directory(&self, ids: &[String], sections: &Value) -> bool {
+        self.nodes.is_some()
+            && self.fields["_editor"]["sections"] == *sections
+            && self
+                .steps()
+                .map(|n| n["id"].as_str())
+                .eq(ids.iter().map(|id| Some(id.as_str())))
+    }
+
+    // Insertions may leave short blocks anywhere in a chapter. Equal totals
+    // alone do not establish the offsets of corresponding rows.
+    fn aligned_nodes<'a, 'b>(
+        &'a self,
+        next: &'b Self,
+    ) -> Option<(&'a SnapshotBlocks, &'b SnapshotBlocks)> {
+        let (a, b) = (self.nodes.as_ref()?, next.nodes.as_ref()?);
+        (a.len() == b.len() && a.iter().zip(b.iter()).all(|(l, r)| l.len() == r.len()))
+            .then_some((a, b))
+    }
+
+    fn only_preview_edit<'a>(&self, next: &'a Self) -> Option<(usize, &'a Value)> {
+        if !Arc::ptr_eq(&self.fields, &next.fields)
+            || self.fields.get("vanilla_import").is_some()
+            || self.fields.get("vanilla_patch").is_some()
+        {
+            return None;
+        }
+        let (before, after) = self.aligned_nodes(next)?;
+        let mut edit = None;
+        let mut offset = 0;
+        for (left, right) in before.iter().zip(after.iter()) {
+            if !Arc::ptr_eq(left, right) {
+                for (i, (old, new)) in left.iter().zip(right.iter()).enumerate() {
+                    if !same_json(old, new) {
+                        if edit.is_some()
+                            || new["id"].as_str().is_none_or(str::is_empty)
+                            || !step_reuse(&self.fields, old, new).update_step
+                        {
+                            return None;
+                        }
+                        edit = Some((offset + i, new));
+                    }
+                }
+            }
+            offset += left.len();
+        }
+        edit
+    }
+
+    fn restore_blocks(&self, previous: &Self, story: &mut Value) -> bool {
+        let same_origins = match (&self.origins, &previous.origins) {
+            (None, None) => true,
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            _ => false,
         };
-        let Some(current) = story.get("nodes").and_then(Value::as_array) else {
+        if !Arc::ptr_eq(&self.fields, &previous.fields) || !same_origins {
+            return false;
+        }
+        let Some((before, after)) = previous.aligned_nodes(self) else {
             return false;
         };
-        self.same_fields(story)
-            && same_array(nodes, current)
-            && match (&self.origins, story["vanilla_import"]["origins"].as_array()) {
-                (Some(blocks), Some(current)) => same_array(blocks, current),
-                (None, None) => true,
-                _ => false,
+        let Some(nodes) = story.get_mut("nodes").and_then(Value::as_array_mut) else {
+            return false;
+        };
+        if nodes.len() != after.iter().map(|b| b.len()).sum::<usize>() {
+            return false;
+        }
+        let mut offset = 0;
+        for (old, new) in before.iter().zip(after.iter()) {
+            let end = offset + new.len();
+            if !Arc::ptr_eq(old, new) {
+                nodes[offset..end].clone_from_slice(new);
             }
+            offset = end;
+        }
+        true
+    }
+
+    pub(super) fn snapshot_rows(&self) -> usize {
+        self.nodes
+            .iter()
+            .chain(&self.origins)
+            .flat_map(|blocks| blocks.iter())
+            .map(|block| block.len())
+            .sum()
     }
 
     pub(super) fn steps(&self) -> impl Iterator<Item = &Value> {
@@ -330,6 +442,63 @@ fn history_prefix_skips_shared_blocks_and_handles_split_boundaries() {
     let shorter = Arc::new(vec![Arc::new(vec![json!(1), json!(2), json!(3)])]);
     assert_eq!(common_prefix(&before, &shorter), 3);
     assert_eq!(common_prefix(&shorter, &before), 3);
+}
+
+#[test]
+fn history_snapshot_fast_paths_check_every_change_and_partial_block_boundary() {
+    let mut story = json!({"id":"main","start":"n0","nodes": (0..96).map(|i|
+        json!({"type":"parallel","id":format!("n{i}"),"actions":[{"type":"wait","seconds":1}]})
+    ).collect::<Vec<_>>()});
+    let initial = StorySnapshot::capture(&story, None);
+    story["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .insert(37, json!({"type":"wait","id":"inserted","seconds":0}));
+    let before = StorySnapshot::capture(&story, Some(&initial));
+    assert!(initial.aligned_nodes(&before).is_none());
+    let mut next = story.clone();
+    next["nodes"][91]["actions"][0]["seconds"] = json!(2);
+    let after = StorySnapshot::capture(&next, Some(&before));
+    assert_eq!(
+        before.only_preview_edit(&after),
+        Some((91, &next["nodes"][91]))
+    );
+    let mut live = next.clone();
+    assert!(before.restore_blocks(&after, &mut live));
+    assert_eq!(live, story);
+    assert!(after.restore_blocks(&before, &mut live));
+    assert_eq!(live, next);
+
+    for row in [2, 90] {
+        let mut multiple = next.clone();
+        multiple["nodes"][row]["actions"][0]["seconds"] = json!(3);
+        let candidate = StorySnapshot::capture(&multiple, Some(&before));
+        assert!(before.only_preview_edit(&candidate).is_none());
+    }
+    for field in ["goto", "operations", "id"] {
+        let mut route = next.clone();
+        route["nodes"][91][field] = json!("changed");
+        assert!(before
+            .only_preview_edit(&StorySnapshot::capture(&route, Some(&before)))
+            .is_none());
+    }
+    for kind in ["effect", "render_priority"] {
+        let mut effect = next.clone();
+        effect["nodes"][91]["actions"][0]["type"] = json!(kind);
+        let snapshot = StorySnapshot::capture(&effect, Some(&before));
+        assert!(before.only_preview_edit(&snapshot).is_none());
+        assert!(snapshot.only_preview_edit(&before).is_none());
+    }
+    story["vanilla_import"] = json!({"schema":2, "origins":[{"source":"original"}]});
+    let original = StorySnapshot::capture(&story, None);
+    story["nodes"][91]["actions"][0]["seconds"] = json!(8);
+    let edited = StorySnapshot::capture(&story, Some(&original));
+    assert!(original.only_preview_edit(&edited).is_none());
+    story["vanilla_import"]["origins"][0]["source"] = json!("new");
+    let new_origin = StorySnapshot::capture(&story, Some(&edited));
+    let mut live = edited.to_value();
+    assert!(!new_origin.restore_blocks(&edited, &mut live));
+    assert_eq!(live, edited.to_value());
 }
 
 #[test]
@@ -412,11 +581,11 @@ fn changed_stories(
             }
             continue;
         };
-        if left.get(id).is_none_or(|old| !old.same(story)) {
-            next.get_or_insert_with(|| left.clone()).insert(
-                id.clone(),
-                Arc::new(StorySnapshot::capture(story, left.get(id).map(Arc::as_ref))),
-            );
+        let previous = left.get(id).map(Arc::as_ref);
+        let captured = StorySnapshot::capture(story, previous);
+        if previous != Some(&captured) {
+            next.get_or_insert_with(|| left.clone())
+                .insert(id.clone(), Arc::new(captured));
         }
     }
     if let Some(stories) = &mut next {
@@ -543,23 +712,11 @@ impl App {
         if same_json(previous, &node) {
             return;
         }
-        let same_id = previous["id"] == node["id"];
-        let same_route = same_id
-            && previous["type"] == node["type"]
-            && matches!(
-                node["type"].as_str(),
-                Some("say" | "parallel" | "show" | "move" | "offset" | "face" | "wait")
-            )
-            && previous["goto"] == node["goto"]
-            && previous["operations"] == node["operations"]
-            && self.story().get("vanilla_import").is_none();
-        // Effects can change the simulation mode for the whole chapter.
-        let update_step = same_route
-            && ![previous, &node].into_iter().any(|n| {
-                lom_core::parallel::actions(n)
-                    .iter()
-                    .any(|a| matches!(a["type"].as_str(), Some("effect" | "render_priority")))
-            });
+        let StepReuse {
+            same_id,
+            same_route,
+            update_step,
+        } = step_reuse(self.story(), previous, &node);
         let snapshot = self
             .last
             .stories
@@ -568,6 +725,8 @@ impl App {
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             return;
         };
+        self.authoring_lab
+            .remember_edit(&self.current, &story["nodes"][index], &node);
         story["nodes"][index] = node;
         let Some(snapshot) = snapshot else {
             self.track();
@@ -649,30 +808,54 @@ impl App {
                                 .all(|(node, id)| node["id"].as_str() == Some(id.as_str()))
                     })
                 {
-                    // A prose/action edit does not change the sidebar's row
-                    // structure. Rebuilding grouped rows scans chapter bounds
-                    // repeatedly and used to block every typed character.
-                    *revision = self.document_revision;
+                    // The live IDs can temporarily match an older view between
+                    // two writes. Only promote it for the recorded revision if
+                    // the actual snapshot agrees too.
+                    if self
+                        .last
+                        .stories
+                        .get(&self.current)
+                        .is_some_and(|baseline| {
+                            baseline.matches_directory(&view.ids, &view.sections)
+                        })
+                    {
+                        *revision = self.document_revision;
+                    }
                     return view.clone();
                 }
             }
         }
         let story = self.story();
+        let ids: Vec<_> = story["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n["id"].as_str().map(str::to_owned))
+            .collect();
+        let tracked_ids = story["nodes"]
+            .as_array()
+            .is_some_and(|nodes| nodes.len() == ids.len())
+            && self
+                .last
+                .stories
+                .get(&self.current)
+                .is_some_and(|baseline| {
+                    baseline.matches_directory(&ids, &story["_editor"]["sections"])
+                });
         let view = Arc::new(ChapterView {
             chapter: self.current.clone(),
             sections: story["_editor"]["sections"].clone(),
-            ids: story["nodes"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|n| n["id"].as_str().map(str::to_owned))
-                .collect(),
+            ids,
             rows: authoring::section_rows(story),
             sections_error: authoring::validate_sections(story)
                 .err()
                 .map(crate::error_ui::capture),
         });
-        self.chapter_view = Some((self.document_revision, view.clone()));
+        // A caller can request a view between raw writes, then revert them
+        // before track() without advancing the revision. Never cache that view.
+        if tracked_ids {
+            self.chapter_view = Some((self.document_revision, view.clone()));
+        }
         view
     }
     pub(super) fn dirty(&self) -> bool {
@@ -680,6 +863,7 @@ impl App {
             || self.asset_dirty
             || self.content_panel.has_pending()
             || self.advanced.has_pending()
+            || self.has_dev_draft()
     }
     pub(super) fn mark_saved(&mut self) {
         self.saved = self.last.clone();
@@ -720,6 +904,46 @@ impl App {
             self.undo.drain(..self.undo.len() - keep);
         }
     }
+    fn advance_chapter_caches(&mut self, current: &Snapshot, allow_preview: bool) {
+        let Some((before, after)) = self
+            .last
+            .stories
+            .get(&self.current)
+            .zip(current.stories.get(&self.current))
+        else {
+            return;
+        };
+        if let Some((revision, view)) = &mut self.chapter_view {
+            if *revision == self.document_revision
+                && view.chapter == self.current
+                && view.still_valid(before, after)
+            {
+                *revision = self.document_revision.wrapping_add(1);
+            }
+        }
+        // The preview cache is revisioned by the whole project. A chapter
+        // switch or another simultaneous write must use normal synchronization.
+        if !allow_preview
+            || self.preview_location.0 != self.current
+            || self.trial_line.is_some()
+            || before.fields["id"] != self.current
+            || Arc::ptr_eq(before, after)
+            || self.last.stories.len() != current.stories.len()
+            || self.last.stories.iter().any(|(id, story)| {
+                id != &self.current
+                    && current
+                        .stories
+                        .get(id)
+                        .is_none_or(|s| !Arc::ptr_eq(story, s))
+            })
+        {
+            return;
+        }
+        if let Some((index, node)) = before.only_preview_edit(after) {
+            self.preview
+                .update_line(index, node, self.document_revision);
+        }
+    }
     pub(super) fn track(&mut self) {
         // Asset editors report actual mutations. Comparing every image/audio byte
         // on every UI frame makes even an unchanged large project stall.
@@ -727,13 +951,11 @@ impl App {
         let assets_changed = !self.last.assets.same_index(&self.project.assets)
             && *self.last.assets != self.project.assets;
         let stories_changed = changed_stories(&self.last.stories, &mut self.project.stories);
-        if self.last.manifest != self.project.manifest
+        let other_changes = self.last.manifest != self.project.manifest
             || self.last.scenario != self.project.scenario
-            || stories_changed.is_some()
             || self.last.paths != self.project.paths
-            || assets_changed
-        {
-            self.invalidate_document();
+            || assets_changed;
+        if other_changes || stories_changed.is_some() {
             let current = Snapshot {
                 manifest: self.project.manifest.clone(),
                 scenario: self.project.scenario.clone(),
@@ -745,6 +967,8 @@ impl App {
                     self.last.assets.clone()
                 },
             };
+            self.advance_chapter_caches(&current, !other_changes);
+            self.invalidate_document();
             self.record_change(current);
         }
         if self.last_edit.elapsed() > Duration::from_millis(650) {
@@ -769,6 +993,7 @@ impl App {
         self.needs_compile = true;
     }
     pub(super) fn restore(&mut self, s: Snapshot) {
+        self.advance_chapter_caches(&s, false);
         self.invalidate_document();
         self.preview.cancel_layout_drag();
         self.content_panel.reset();
@@ -777,14 +1002,18 @@ impl App {
             .stories
             .retain(|id, _| s.stories.contains_key(id));
         for (id, story) in &s.stories {
-            if self
-                .last
-                .stories
-                .get(id)
-                .is_none_or(|previous| !std::sync::Arc::ptr_eq(previous, story))
-            {
-                self.project.stories.insert(id.clone(), story.to_value());
+            if let Some(previous) = self.last.stories.get(id) {
+                if Arc::ptr_eq(previous, story)
+                    || self
+                        .project
+                        .stories
+                        .get_mut(id)
+                        .is_some_and(|live| story.restore_blocks(previous, live))
+                {
+                    continue;
+                }
             }
+            self.project.stories.insert(id.clone(), story.to_value());
         }
         self.project.manifest = s.manifest.clone();
         self.project.scenario = s.scenario.clone();
@@ -821,6 +1050,7 @@ impl App {
         self.pending_history = None;
         self.needs_compile = true;
         self.multiselect.clear();
+        self.selection_anchor = Some((self.current.clone(), self.selected));
     }
     pub(super) fn history_label(&self, redo: bool) -> String {
         use crate::i18n::{key, message};

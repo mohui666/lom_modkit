@@ -7,6 +7,26 @@ namespace MortalModHost
     /// </summary>
     internal static class SceneTransitionPolicy
     {
+        internal enum ExitStep { Cancel, Wait, Change, TimedOut }
+        internal const float ExitTimeoutSeconds = 30f;
+
+        // Only a synchronous exit from our own Lua resume can be deferred.
+        // A native load already in progress belongs to another transition.
+        internal static bool CanDeferExit(bool owned, string current, string target,
+            bool preparing, bool loading)
+        {
+            return owned && current == "Story" && !preparing && !loading
+                && (target == "Free" || target == "Title" || target == "End" || target == "GameOver");
+        }
+
+        internal static ExitStep CheckExit(bool sameOwner, string current, bool preparing,
+            bool loading, bool ready, float now, float deadline)
+        {
+            if (!sameOwner || current != "Story" || preparing || loading) return ExitStep.Cancel;
+            if (ready) return ExitStep.Change;
+            return now < deadline ? ExitStep.Wait : ExitStep.TimedOut;
+        }
+
         internal static bool IsReady(
             bool isPrepare, bool isLoading, string currentLoadingScene)
         {

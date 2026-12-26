@@ -199,6 +199,7 @@ impl App {
             lom_core::release::Profile::Editing,
             env!("CARGO_PKG_VERSION"),
         );
+        self.live_cache.index(&self.diagnostics);
         self.error_issues = self
             .diagnostics
             .iter()

@@ -803,6 +803,8 @@ mod preview_tests;
 mod projects_tests;
 #[path = "tests/recovery.rs"]
 mod recovery_tests;
+#[path = "tests/responsive.rs"]
+mod responsive_tests;
 #[path = "tests/steps.rs"]
 mod steps_tests;
 #[path = "tests/stress.rs"]

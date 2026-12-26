@@ -648,14 +648,17 @@ mod tests {
             .into_iter()
             .map(|a| a.id)
             .collect();
-        assert_eq!(ids.len(), 13);
-        for id in ["writing", "duel", "review"] {
+        assert_eq!(ids.len(), 14);
+        for id in ["writing", "duel", "review", "developer"] {
             assert!(ids.iter().any(|name| name == id));
         }
         assert_eq!(related("combat"), Some("duel"));
         assert_eq!(related("dice"), Some("duel"));
         for locale in i18n::LOCALES {
             let guide = parse(i18n::help_html(locale));
+            let dev = guide.iter().find(|a| a.id == "developer").unwrap();
+            assert!(dev.search_text.contains("ctrl+shift+d"));
+            assert!(dev.search_text.contains("lom-editor.exe --cli sdk"));
             let review = guide.iter().find(|a| a.id == "review").unwrap();
             for query in ["shift+f6", "shift+f10", ".lomvideo.json"] {
                 assert!(review.search_text.contains(query), "Missing {locale}/{query}");

@@ -1351,6 +1351,7 @@
         {
           "id": "custom_token_grant",
           "type": "item",
+          "_editor": {"note":"在素材管理 → 作品素材 → 驿站信牌中分别填写说明和用途，打开行囊查看。"},
           "kind": "misc",
           "item": "user:showcase.courier_token",
           "count": 1
@@ -2383,7 +2384,7 @@
         {
           "id": "quiet_stat",
           "type": "stat",
-          "key": "morale",
+          "key": "mental",
           "delta": 1,
           "show_message": false
         },
@@ -2423,7 +2424,7 @@
           "entries": [
             {
               "kind": "stat",
-              "key": "morale",
+              "key": "mental",
               "amount": 1
             }
           ]
@@ -2431,7 +2432,7 @@
         {
           "id": "shown_stat",
           "type": "stat",
-          "key": "morale",
+          "key": "mental",
           "delta": 1,
           "show_message": true
         },

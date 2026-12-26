@@ -271,6 +271,18 @@ namespace MortalModHost
         private static bool PlayKeyed(string name, NativePcmPlayer player, ModPackage package,
             bool loop, bool isMusic, bool blend = false)
         {
+            long begin = DevDebugSession.Timer();
+            int bytes = 0;
+            if (begin == 0) return PlayContent(name,player,package,loop,isMusic,blend,out bytes);
+            bool ok = false;
+            try { return ok = PlayContent(name,player,package,loop,isMusic,blend,out bytes); }
+            finally { DevDebugSession.Asset("音频启动 " + name,bytes,begin,ok); }
+        }
+
+        private static bool PlayContent(string name, NativePcmPlayer player, ModPackage package,
+            bool loop,bool isMusic,bool blend,out int bytes)
+        {
+            bytes = 0;
             ContentRef parsed;
             string error;
             if (!ContentRef.TryParse(name, out parsed, out error))
@@ -290,6 +302,7 @@ namespace MortalModHost
                     Log.LogWarning("Mod " + package.Id + " 的包内找不到用户音频 " + parsed.Raw);
                 return false;
             }
+            bytes = content.Bytes.Length;
             if (player == null)
             {
                 if (Log != null) Log.LogWarning("自定义音频播放器未初始化");

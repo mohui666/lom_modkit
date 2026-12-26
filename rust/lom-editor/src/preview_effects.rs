@@ -296,13 +296,14 @@ pub fn plays(node: &Value) -> bool {
     )
 }
 pub fn managed(story: &Value) -> bool {
-    lom_core::parallel::story_actions(story).any(|(_, action)| {
-        action["type"] == "render_priority"
-            || action["type"] == "effect"
-                && lom_core::validate::EFFECT_CONTROL_FIELDS
-                    .iter()
-                    .any(|field| action.get(field).is_some())
-    })
+    lom_core::parallel::story_actions(story).any(|(_, action)| manages_effects(action))
+}
+pub(super) fn manages_effects(action: &Value) -> bool {
+    action["type"] == "render_priority"
+        || action["type"] == "effect"
+            && lom_core::validate::EFFECT_CONTROL_FIELDS
+                .iter()
+                .any(|field| action.get(field).is_some())
 }
 pub fn coordinates(node: &Value) -> (f64, f64) {
     let default = if node["space"] == "screen" { 50.0 } else { 0.0 };

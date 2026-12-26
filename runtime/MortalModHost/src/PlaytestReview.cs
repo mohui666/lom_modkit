@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace MortalModHost
 {
-    /// <summary>Optional local observations. Never send logs, variables or saves to the editor.</summary>
+    /// <summary>F5 observations. A debug plan may opt in to named scalar watches. Player reports stay separate.</summary>
     internal static partial class PlaytestReview
     {
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
@@ -17,6 +17,7 @@ namespace MortalModHost
         private static readonly string Session = Guid.NewGuid().ToString("N");
         private static string _request, _route, _report, _description, _notice;
         private static int _sequence;
+        private static DevRoute _visits;
         private static float _flushAt, _nextHeartbeat, _until;
         private static StoryManager _paused;
         private static Vector2 _scroll;
@@ -29,6 +30,8 @@ namespace MortalModHost
             _request = request.RequestId;
             _route = Path.Combine(Root, "playtest-status", _request + ".route");
             _sequence = 0;
+            _visits = new DevRoute();
+            DevDebugSession.Start(_route,_request);
             _flushAt = 0f;
             _livePath = Path.ChangeExtension(_route, ".live.json");
             _nextLive = _busyUntil = 0f;
@@ -36,6 +39,7 @@ namespace MortalModHost
 
         internal static void End(string reason)
         {
+            DevDebugSession.End(reason);
             ClearLive();
             if (_request != null)
             {
@@ -43,31 +47,48 @@ namespace MortalModHost
                 Flush();
                 _request = _route = null;
             }
+            _visits = null;
             _report = _description = _notice = null;
             _until = 0f;
             Resume();
         }
 
-        internal static void Node()
+        internal static void Node(MoonSharp.Interpreter.Script script,string type)
         {
             ClearLive();
-            if (_request != null && RuntimeTrace.Active) Record("enter");
+            if (_request == null || !RuntimeTrace.Active) return;
+            if (_sequence < 50000 || DevDebugSession.Recording)
+                _visits.Enter(RuntimeTrace.CurrentStory,RuntimeTrace.CurrentNode,type);
+            var watch = DevDebugSession.Node(script,type,_visits.Occurrence);
+            Record("enter",watch);
         }
 
-        private static void Record(string kind)
+        internal static void RegisterOption(object closure)
         {
-            if (_request == null) return;
+            if (_request != null && (_sequence < 50000 || DevDebugSession.Recording) && RuntimeTrace.Active)
+                _visits?.Register(closure);
+        }
+
+        internal static void SelectOption(object closure)
+        {
+            if (_request == null || (_sequence >= 50000 && !DevDebugSession.Recording) ||
+                !RuntimeTrace.Active || _visits == null) return;
+            int selected = _visits.Select(closure);
+            if (selected < 0) return;
+            DevDebugSession.Choice(selected);
+            Record("choice",null,selected);
+        }
+
+        private static void Record(string kind,Dictionary<string,string> watch = null,int option = -1)
+        {
+            if (_request == null || _route == null) return;
             if (_sequence >= 50000)
             {
                 if (_sequence > 50000) return;
                 kind = "limit";
             }
-            Pending.AppendLine(ScenarioState.ToJson(new Dictionary<string, object>
-            {
-                {"request_id", _request}, {"seq", ++_sequence}, {"kind", kind},
-                {"script", RuntimeTrace.CurrentStory}, {"node", RuntimeTrace.CurrentNode},
-                {"time_ms", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}
-            }));
+            _visits.Append(Pending,_request,++_sequence,kind,RuntimeTrace.CurrentStory,RuntimeTrace.CurrentNode,
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),option,watch);
             if (Pending.Length > 32768 || kind != "enter") Flush();
         }
 
@@ -81,7 +102,9 @@ namespace MortalModHost
             catch (Exception error)
             {
                 Debug.LogWarning("MortalModHost 试玩路径记录已暂停 " + error.Message);
-                _request = _route = null;
+                _route = null;
+                // A failed route write must not orphan a paused debugger.
+                if (!DevDebugSession.Recording) _request = null;
             }
             finally { Pending.Length = 0; }
         }

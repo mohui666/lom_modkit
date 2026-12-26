@@ -28,6 +28,57 @@ class AuthoringTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
+    def test_developer_roundtrip_merge_and_stale_preview(self):
+        source = ROOT / "samples" / "custom-flags"
+        self.assertTrue((self.sdk / "lom-modkit.vsix").is_file())
+        self.assertIn("candidate_revision", (self.sdk / "developer_api.md").read_text(encoding="utf-8"))
+        def edit(text):
+            return [{"story": "main", "node": "intro", "path": "/text", "value": text}]
+        original = self.cli.developer(source)["revision"]
+        preview = self.cli.patch(source, edit("来自 Python"))
+        self.assertFalse(preview["written"])
+        self.assertEqual(preview["comparison"]["changes"][0]["path"], "/stories/main/nodes/intro/text")
+        self.assertEqual(preview["revision"], original)
+        with tempfile.TemporaryDirectory() as tmp:
+            ours = Path(tmp) / "我的 工程"
+            theirs = Path(tmp) / "其他工程"
+            output = Path(tmp) / "合并结果"
+            with self.assertRaises(ValueError):
+                self.cli.patch(source, edit("缺少版本"), output=ours)
+            with self.assertRaises(self.api.CLIError):
+                self.cli.patch(source, edit("过期"), expected_revision="stale", output=ours)
+            self.assertFalse(ours.exists())
+            a = self.cli.patch(source, edit("来自 Python"), expected_revision=original, output=ours)
+            self.assertEqual(a["output_revision"], preview["candidate_revision"])
+            self.cli.patch(source, edit("另一份"), expected_revision=original, output=theirs)
+            request = {"base": source, "other": theirs}
+            first = self.cli.developer(ours, "merge", **request)
+            conflicts = first["comparison"]["conflicts"]
+            self.assertEqual(len(conflicts), 1)
+            request["resolve"] = {conflicts[0]["path"]: "theirs"}
+            reviewed = self.cli.developer(ours, "merge", **request)
+            request.update(expected_revision=reviewed["revision"], output=output)
+            with self.assertRaises(self.api.CLIError):
+                self.cli.developer(ours, "merge", candidate_revision="outdated", **request)
+            self.assertFalse(output.exists())
+            written = self.cli.developer(ours, "merge", candidate_revision=reviewed["candidate_revision"], **request)
+            self.assertEqual(written["output_revision"], self.cli.developer(theirs)["revision"])
+            self.assertEqual([], self.cli.developer(output, "diff", other=theirs)["comparison"]["changes"])
+            self.assertIn("cases", self.cli.developer(output, "checks")["plan"])
+            self.assertEqual(original, self.cli.developer(source)["revision"])
+
+    def test_editor_session_rejects_invalid_credentials_and_revisions(self):
+        for info in ({"port": True}, {"port": 0, "token": "1"*32},
+                     {"port": 5000, "host": "example.com", "token": "1"*32},
+                     {"port": 5000, "token": "invalid"}):
+            with self.assertRaises(ValueError):
+                self.api.EditorSession(info)
+        session = self.api.EditorSession(json.dumps({"port": 65534, "token": "a"*32}))
+        with self.assertRaises(ValueError):
+            session.propose([], revision=-1)
+        with self.assertRaises(ValueError):
+            session.propose([{"value": "字"*400000}], revision=0)
+
     @unittest.skipUnless(EXECUTABLE.stem == "lom-editor", "requires native editor operations")
     def test_editor_appearance(self):
         library = Path(self.temp.name) / "themes"

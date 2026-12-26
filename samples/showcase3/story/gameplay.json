@@ -76,6 +76,9 @@
     {
       "id": "custom_token_grant",
       "type": "item",
+      "_editor": {
+        "note": "在素材管理 → 作品素材 → 驿站信牌中分别填写说明和用途，打开行囊查看。"
+      },
       "kind": "misc",
       "item": "user:showcase.courier_token",
       "count": 1

@@ -171,7 +171,7 @@ impl App {
         self.needs_compile = true;
         self.reveal_for_reading(index, id);
     }
-    fn reveal_for_reading(&mut self, index: usize, id: String) {
+    pub(super) fn reveal_for_reading(&mut self, index: usize, id: String) {
         self.select_step(index, false, false);
         self.reading.cache = None;
         self.reading.forced = Some((self.current.clone(), id));

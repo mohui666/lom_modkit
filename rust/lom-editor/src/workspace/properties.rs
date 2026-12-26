@@ -130,6 +130,9 @@ impl App {
                     ))
                     .show(ui, |ui| match self.center {
                         Center::Node => {
+                            if self.disabled_properties(ui) {
+                                return;
+                            }
                             if self.story()["vanilla_import"].is_object() {
                                 ui.horizontal_wrapped(|ui| {
                                     if ui.small_button(crate::i18n::key("extract.title")).clicked() {
@@ -486,8 +489,10 @@ impl App {
                         }
                         Center::Localization => self.localization(ui),
                         Center::Assets => {
-                            self.material_navigation(ui);
-                            self.assets(ui);
+                            super::developer::chrome::centered(ui, 1456., |ui| {
+                                self.material_navigation(ui);
+                                self.assets(ui);
+                            });
                         }
                         Center::Tools => self.tools(ui),
                         Center::Advanced => {

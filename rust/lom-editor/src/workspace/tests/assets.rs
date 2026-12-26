@@ -1042,3 +1042,240 @@ fn development_library_conversion_preserves_flow_and_refuses_conflicting_definit
         .get("a")
         .is_none());
 }
+
+#[test]
+fn inventory_form_limits_width_and_keeps_the_usage_editable_after_resize() {
+    use egui::accesskit::{Action, ActionRequest, Role};
+    let mut app = app();
+    let mut project = Project::new();
+    let k = "assets/user/item/ui.test/content.json";
+    project.assets.insert(
+        k.into(),
+        serde_json::to_vec(&json!({
+            "schema":1,"content_schema":1,"id":"ui.test","type":"item","name":"信物",
+            "category":"special","description":"家传信物","cost":120,"files":{"main":"icon.png"}
+        }))
+        .unwrap(),
+    );
+    project.assets.insert(
+        "assets/user/item/ui.test/icon.png".into(),
+        include_bytes!(
+            "../../../../../samples/showcase3/assets/user/item/showcase.courier_token/icon.png"
+        )
+        .to_vec(),
+    );
+    app.install(project);
+    app.center = Center::Assets;
+    app.asset_selection = k.into();
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let frame = |app: &mut App, width, events| {
+        ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 960.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.center(ctx),
+        )
+        .platform_output
+        .accesskit_update
+        .unwrap()
+    };
+    for width in [720., 920., 1366., 1660., 2560.] {
+        frame(&mut app, width, vec![]);
+        let tree = frame(&mut app, width, vec![]);
+        let fields = tree
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::MultilineTextInput)
+            .map(|(_, n)| n.bounds().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(fields.len(), 2, "{width} px");
+        let first = fields[0];
+        assert!(
+            first.x1 - first.x0 <= 740. && first.x1 - first.x0 >= 300.,
+            "{width} {fields:?}"
+        );
+        assert!(
+            first.x0 >= 0. && first.x1 <= f64::from(width),
+            "{width} {fields:?}"
+        );
+        let preview = tree
+            .nodes
+            .iter()
+            .find_map(|(_, n)| {
+                (n.value() == Some(&crate::i18n::key("dev.item_preview"))
+                    || n.label() == Some(&crate::i18n::key("dev.item_preview")))
+                .then(|| n.bounds())
+                .flatten()
+            })
+            .expect("visible title for the native inventory text preview");
+        if width >= 1366. {
+            assert!(preview.x0 > first.x1, "{width} {first:?} {preview:?}");
+        } else {
+            assert!(preview.y0 > fields[1].y1, "{width} {fields:?} {preview:?}");
+        }
+        println!(
+            "inventory {width} body={:.0} preview_x={:.0} preview_y={:.0}",
+            first.x1 - first.x0,
+            preview.x0,
+            preview.y0
+        );
+    }
+    let tree = frame(&mut app, 1366., vec![]);
+    let target = tree
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::MultilineTextInput)
+        .nth(1)
+        .unwrap()
+        .0;
+    frame(
+        &mut app,
+        1366.,
+        vec![egui::Event::AccessKitActionRequest(ActionRequest {
+            action: Action::Focus,
+            target,
+            data: None,
+        })],
+    );
+    frame(&mut app, 1366., vec![egui::Event::Text("拿给掌门".into())]);
+    frame(&mut app, 720., vec![]);
+    assert!(app.apply_pending_drafts());
+    assert_eq!(
+        app.project.assets[k].json().unwrap()["description"],
+        "家传信物\n\n用途：拿给掌门"
+    );
+}
+
+#[test]
+#[ignore = "manual wall-clock comparison of the original and optimized asset panel"]
+fn measure_author_asset_frames() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    for n in [20, 1000] {
+        for i in 0..n {
+            let id = format!("demo.item{i:04}");
+            app.project.assets.insert(format!("assets/user/item/{id}/content.json"),
+                serde_json::to_vec(&json!({"id":id, "type":"item", "name":format!("行囊信物 {i}"), "description":"客人留下的信物","category":"special", "files":{"main":"icon.png"}})).unwrap());
+        }
+        app.asset_selection = "assets/user/item/demo.item0000/content.json".into();
+        app.catalog.sync_assets(&app.project.assets);
+        let mut measurements = Vec::new();
+        for i in 0..32 {
+            let start = std::time::Instant::now();
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(820., 950.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.assets(ui));
+                },
+            );
+            assert!(!output.shapes.is_empty());
+            if i >= 2 {
+                measurements.push(start.elapsed().as_micros());
+            }
+        }
+        measurements.sort();
+        println!(
+            "panel size={n} count=30 median_us={} p95_us={}",
+            measurements[15], measurements[28]
+        );
+    }
+}
+
+#[test]
+#[ignore = "release comparison with a complete project and visible item icons"]
+fn measure_author_asset_frames_with_icons() {
+    let mut project = Project::new();
+    // Identical, reproducible input across release tags. Every item has its
+    // own file and ID. No dependency on a game install or a missing-file path.
+    let icons = (0..32u8)
+        .map(|index| {
+            let rgba = image::RgbaImage::from_fn(96, 96, |x, y| {
+                image::Rgba([x as u8, y as u8, index * 8, 255])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            rgba.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        })
+        .collect::<Vec<_>>();
+    for i in 0..1000 {
+        let id = format!("demo.item{i:04}");
+        let folder = format!("assets/user/item/{id}");
+        let item = json!({
+            "schema":1, "content_schema":1, "id":id, "type":"item",
+            "name":format!("行囊信物 {i}"), "description":"客人留下的信物。\n\n用途：交给掌门。",
+            "category":"misc", "cost":120, "files":{"main":"icon.png"}
+        });
+        project.assets.insert(
+            format!("{folder}/content.json"),
+            serde_json::to_vec(&item).unwrap(),
+        );
+        project
+            .assets
+            .insert(format!("{folder}/icon.png"), icons[i % icons.len()].clone());
+    }
+    let mut app = app();
+    app.install(project);
+    app.asset_selection = "assets/user/item/demo.item0000/content.json".into();
+    let ctx = egui::Context::default();
+    let mut timings = Vec::new();
+    let mut first_us = 0;
+    let mut uploaded = false;
+    for i in 0..240 {
+        let start = std::time::Instant::now();
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1660., 980.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.assets(ui));
+            },
+        );
+        let elapsed = start.elapsed().as_micros();
+        assert!(!output.shapes.is_empty());
+        assert_eq!(
+            app.asset_selection,
+            "assets/user/item/demo.item0000/content.json"
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+        if i == 0 {
+            first_us = elapsed;
+        }
+        if i >= 8 && uploaded {
+            timings.push(elapsed);
+            if timings.len() == 30 {
+                break;
+            }
+        } else {
+            uploaded |= output
+                .textures_delta
+                .set
+                .iter()
+                .any(|(_, d)| d.image.size() == [96, 96]);
+            // Give the asynchronous thumbnail worker time to upload the icon.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    assert!(uploaded, "the selected item's icon did not load");
+    assert_eq!(timings.len(), 30);
+    timings.sort_unstable();
+    println!(
+        "panel_icons size=1000 count=30 first_us={first_us} median_us={} p95_us={}",
+        timings[15], timings[28]
+    );
+}

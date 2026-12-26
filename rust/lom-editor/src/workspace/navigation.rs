@@ -26,42 +26,52 @@ fn story_tools_menu(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
+// Read once before looking up shortcut contexts, text edit state or popup data.
+// Preserve the original events for their owners, including native Copy/Paste
+// without key-down and IME events accompanying a real key press.
+fn shortcut_events(input: &egui::InputState, comma_down: &mut bool) -> (bool, bool) {
+    let mut requested = false;
+    let mut settings_release = false;
+    if cfg!(windows) && !input.focused {
+        *comma_down = false;
+    }
+    for event in &input.events {
+        match event {
+            egui::Event::Copy | egui::Event::Paste(_) => requested = true,
+            egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                requested |= *pressed;
+                // Windows can deliver Ctrl+, only on release. Track every
+                // comma, even in a modal or after another shortcut in this batch.
+                if cfg!(windows) && input.focused && *key == egui::Key::Comma {
+                    let had_press = std::mem::replace(comma_down, *pressed);
+                    settings_release |= !*pressed
+                        && !had_press
+                        && modifiers.ctrl
+                        && modifiers.command
+                        && !modifiers.alt
+                        && !modifiers.shift
+                        && !modifiers.mac_cmd;
+                }
+            }
+            _ => {}
+        }
+    }
+    (requested, settings_release)
+}
+
 impl App {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let node_paste_requested = std::mem::take(&mut self.node_paste_requested);
-        let windows_settings_release = cfg!(windows)
-            && ctx.input(|input| {
-                if !input.focused {
-                    self.settings_comma_down = false;
-                    return false;
-                }
-                let mut requested = false;
-                for event in &input.events {
-                    if let egui::Event::Key {
-                        key: egui::Key::Comma,
-                        pressed,
-                        modifiers,
-                        ..
-                    } = event
-                    {
-                        if *pressed {
-                            self.settings_comma_down = true;
-                        } else {
-                            // Windows can deliver Ctrl+, only on release. Track
-                            // every comma press, even in a modal, so a normal
-                            // down/up pair never triggers the shortcut twice.
-                            let had_press = std::mem::take(&mut self.settings_comma_down);
-                            requested |= !had_press
-                                && modifiers.ctrl
-                                && modifiers.command
-                                && !modifiers.alt
-                                && !modifiers.shift
-                                && !modifiers.mac_cmd;
-                        }
-                    }
-                }
-                requested
-            });
+        let (requested, windows_settings_release) =
+            ctx.input(|input| shortcut_events(input, &mut self.settings_comma_down));
+        if !requested && !windows_settings_release && !node_paste_requested {
+            return;
+        }
         if self.desk.is_some()
             || self.movie.showing()
             || self.chapter_dialog.is_some()
@@ -82,6 +92,17 @@ impl App {
             || self.pending_template.is_some()
             || (!self.recovery_candidates.is_empty() && self.screenshot.is_none())
         {
+            return;
+        }
+        if !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::D,
+                )
+            })
+        {
+            self.toggle_developer();
             return;
         }
         if self.quick_tools_shortcuts(ctx) {
@@ -537,6 +558,7 @@ impl App {
                             ui.close();
                         }
                     });
+                    self.developer_menu(ui);
                     ui.menu_button(crate::i18n::key("menu.help_item"), |ui| {
                         if modern { ui.set_style(ctx.style()); }
                         if ui
@@ -551,20 +573,46 @@ impl App {
                             self.open_feedback(None);
                         }
                     });
+                    // horizontal_wrapped reports the full next line as available_width().
+                    // Only the remainder of this row can host a right-aligned group.
+                    let room = ui.available_rect_before_wrap().width();
+                    let dropdown = room < 585.;
+                    let group_export = room < 335.;
+                    let group_play = room < 225.;
+                    if room < 96. { ui.end_row(); }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("video.title")))
-                            .on_hover_text(crate::i18n::key("video.hint")).clicked() {
-                            self.open_video_export();
+                        let mut more_actions = |ui: &mut egui::Ui| {
+                            if dropdown && modern { ui.set_style(ctx.style()); }
+                            if group_play && ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("usability.testing.story"))).clicked() {
+                                self.play_current();
+                                ui.close();
+                            }
+                            if group_export && ui.button(crate::i18n::key("usability.export.title")).clicked() {
+                                self.request_export(ctx);
+                                ui.close();
+                            }
+                            if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("video.title")))
+                                .on_hover_text(crate::i18n::key("video.hint")).clicked() {
+                                self.open_video_export();
+                                if dropdown { ui.close(); }
+                            }
+                            if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("movie.title")))
+                                .on_hover_text(crate::i18n::key("movie.sidecar")).clicked() {
+                                self.open_movie(ctx);
+                                if dropdown { ui.close(); }
+                            }
+                            if ui.add_enabled(self.test_event_id().is_some(), egui::Button::new(crate::i18n::key("usability.testing.event")))
+                                .on_hover_text(crate::i18n::key("usability.testing.event_hint")).clicked() {
+                                self.open_event_test(ctx);
+                                if dropdown { ui.close(); }
+                            }
+                        };
+                        if dropdown {
+                            ui.menu_button(crate::i18n::key("dev.more"), more_actions);
+                        } else {
+                            more_actions(ui);
                         }
-                        if ui.add_enabled(cfg!(windows), egui::Button::new(crate::i18n::key("movie.title")))
-                            .on_hover_text(crate::i18n::key("movie.sidecar")).clicked() {
-                            self.open_movie(ctx);
-                        }
-                        if ui.add_enabled(self.test_event_id().is_some(), egui::Button::new(crate::i18n::key("usability.testing.event")))
-                            .on_hover_text(crate::i18n::key("usability.testing.event_hint")).clicked() {
-                            self.open_event_test(ctx);
-                        }
-                        if ui
+                        if !group_play && ui
                             .add_enabled(
                                 cfg!(windows),
                                 if modern {
@@ -579,16 +627,17 @@ impl App {
                         {
                             self.play_current();
                         }
-                        if ui
-                            .add(
-                                egui::Button::new(crate::i18n::key("usability.export.title"))
-                                    .fill(if modern {
-                                        ui.visuals().text_color().gamma_multiply(0.12)
-                                    } else {
-                                        ui.visuals().selection.bg_fill
-                                    }),
-                            )
-                            .clicked()
+                        if !group_export
+                            && ui
+                                .add(
+                                    egui::Button::new(crate::i18n::key("usability.export.title"))
+                                        .fill(if modern {
+                                            ui.visuals().text_color().gamma_multiply(0.12)
+                                        } else {
+                                            ui.visuals().selection.bg_fill
+                                        }),
+                                )
+                                .clicked()
                         {
                             self.request_export(ctx);
                         }
@@ -623,6 +672,9 @@ impl App {
             .frame(surface(ctx, false))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let tab_width =
+                        ((ui.available_width() - 36. - 4. * ui.spacing().item_spacing.x) / 4.)
+                            .clamp(65., 112.);
                     for (section, label) in [
                         (Section::Story, "剧情编辑"),
                         (Section::Materials, "素材管理"),
@@ -631,7 +683,7 @@ impl App {
                     ] {
                         if ui
                             .add_sized(
-                                [112.0, 30.0],
+                                [tab_width, 30.0],
                                 egui::Button::selectable(self.section() == section, tr(label)),
                             )
                             .clicked()
@@ -780,37 +832,96 @@ impl App {
             && !(self.center == Center::Tools && self.tools_panel.page == ToolPage::Maintenance)
     }
     pub(super) fn material_navigation(&mut self, ui: &mut egui::Ui) {
-        ui.heading(tr("素材管理"));
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(self.center == Center::Assets && !self.development_panel.open, tr("作品素材"))
-                .clicked()
-                && self.apply_pending_drafts()
-            {
-                self.development_panel.open = false;
-                self.center = Center::Assets;
-            }
-            if ui.selectable_label(self.center == Center::Assets && self.development_panel.open, crate::i18n::key("development.title"))
-                .clicked() && self.apply_pending_drafts()
-            {
-                self.development_panel.open = true;
-                self.center = Center::Assets;
-            }
-            for (page, label) in [
-                (ToolPage::Previews, "游戏预览素材"),
-                (ToolPage::Library, "共享内容库"),
-            ] {
-                if ui
-                    .selectable_label(
-                        self.center == Center::Tools && self.tools_panel.page == page,
-                        tr(label),
-                    )
-                    .clicked()
-                {
-                    self.open_tool_page(page);
+        let mut target = if self.center == Center::Assets {
+            usize::from(self.development_panel.open)
+        } else if self.tools_panel.page == ToolPage::Previews {
+            2
+        } else {
+            3
+        };
+        if super::developer::chrome::tabs(
+            ui,
+            &mut target,
+            &[
+                (0, tr("作品素材")),
+                (1, crate::i18n::key("development.title")),
+                (2, tr("游戏预览素材")),
+                (3, tr("共享内容库")),
+            ],
+        ) {
+            match target {
+                0 | 1 if self.apply_pending_drafts() => {
+                    self.development_panel.open = target == 1;
+                    self.center = Center::Assets;
                 }
+                2 => self.open_tool_page(ToolPage::Previews),
+                3 => self.open_tool_page(ToolPage::Library),
+                _ => {}
             }
-        });
-        ui.separator();
+        }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::shortcut_events;
+    use eframe::egui::{self, Event, InputState, Key, Modifiers};
+
+    fn comma(pressed: bool, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key: Key::Comma,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn idle_frames_ignore_text_and_pointer_but_keep_native_clipboard_and_command_keys() {
+        let mut input = InputState::default();
+        let mut down = false;
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        input.focused = true;
+        input.events = vec![
+            Event::PointerMoved(egui::Pos2::ZERO),
+            Event::Text("，".into()),
+            Event::Ime(egui::ImeEvent::Preedit("拼".into())),
+            comma(false, Modifiers::NONE),
+        ];
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        for event in [
+            Event::Copy,
+            Event::Paste("正文".into()),
+            comma(true, Modifiers::COMMAND | Modifiers::MAC_CMD),
+        ] {
+            input.events.push(event);
+            assert_eq!(shortcut_events(&input, &mut down), (true, false));
+            assert_eq!(input.events.len(), 5);
+            input.events.truncate(4);
+        }
+    }
+
+    #[test]
+    fn settings_tracks_the_whole_event_batch_and_resets_on_idle_focus_loss() {
+        let mut input = InputState::default();
+        let mut down = false;
+        let command = Modifiers::CTRL | Modifiers::COMMAND;
+        input.focused = true;
+        input.events = vec![Event::Copy, comma(true, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (true, false));
+        assert_eq!(down, cfg!(windows));
+        input.events = vec![comma(false, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        assert!(!down);
+        input.events = vec![comma(true, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (true, false));
+        input.events.clear();
+        input.focused = false;
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        assert!(!down);
+        input.focused = true;
+        input.events = vec![comma(false, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (false, cfg!(windows)));
     }
 }

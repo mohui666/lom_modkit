@@ -2,9 +2,59 @@
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+type Identifier = LazyLock<Result<regex::Regex, regex::Error>>;
 
 pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif"];
 pub const STORY_AFFINITY_PREFIX: &str = "story:";
+pub const PLACEHOLDER_PREFIX: &str = "lom_placeholder_";
+
+/// Editor-generated stand-ins are ordinary v3 files. Their reserved names
+/// survive a project/package round trip without adding a runtime field.
+pub fn is_placeholder_filename(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    matches!(ext, "png" | "wav")
+        && stem.strip_prefix(PLACEHOLDER_PREFIX).is_some_and(|digest| {
+            digest.len() == 16 && digest.bytes().all(|c| c.is_ascii_hexdigit())
+        })
+}
+
+/// Unreferenced files and similarly named user files aren't pending work.
+/// Only read metadata next to a marker. Never decode media during preflight.
+pub fn placeholder_sources(assets: &crate::project::Assets) -> Vec<String> {
+    let mut pending = std::collections::BTreeSet::new();
+    for path in assets
+        .keys()
+        .filter(|path| path.starts_with("assets/user/"))
+    {
+        let Some((dir, file)) = path.rsplit_once('/') else {
+            continue;
+        };
+        if !is_placeholder_filename(file) {
+            continue;
+        }
+        let Some(doc) = assets
+            .get(&format!("{dir}/content.json"))
+            .and_then(|a| a.json().ok())
+        else {
+            continue;
+        };
+        let (Some(kind), Some(id)) = (doc["type"].as_str(), doc["id"].as_str()) else {
+            continue;
+        };
+        if matches!(kind, "image" | "character" | "audio")
+            && package_content_dir(kind, id).is_ok_and(|expected| expected == dir)
+            && listed_content_files(&doc).iter().any(|name| name == file)
+        {
+            let name = doc["name"].as_str().unwrap_or(id);
+            pending.insert(format!("{name} · user:{id}"));
+        }
+    }
+    pending.into_iter().collect()
+}
 
 pub(crate) fn extension_character_id(reference: &str) -> &str {
     reference
@@ -34,15 +84,18 @@ pub fn is_user_ref(value: &str) -> bool {
     value.starts_with("user:")
 }
 pub fn validate_portrait_id(id: &str) -> Result<()> {
+    static ID: Identifier = LazyLock::new(|| regex::Regex::new(r"^[A-Za-z][A-Za-z0-9_]{0,31}$"));
     ensure!(
-        regex::Regex::new(r"^[A-Za-z][A-Za-z0-9_]{0,31}$")?.is_match(id),
+        ID.as_ref().map_err(Clone::clone)?.is_match(id),
         "表情 id {id:?} 不合法：须以英文字母开头，只含字母、数字和下划线，最多 32 位"
     );
     Ok(())
 }
 pub fn validate_content_id(id: &str) -> Result<()> {
+    static ID: Identifier =
+        LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9_]{0,47}$"));
     ensure!(
-        regex::Regex::new(r"^[a-z][a-z0-9_]{0,31}\.[a-z0-9][a-z0-9_]{0,47}$")?.is_match(id),
+        ID.as_ref().map_err(Clone::clone)?.is_match(id),
         "内容 ID {id:?} 不合法。必须是 小写命名空间.名称（只含字母、数字、下划线），例如 mohui.boss_theme。"
     );
     Ok(())
@@ -55,8 +108,9 @@ pub fn parse_content_ref(value: &str) -> Result<Option<String>> {
     Ok(Some(id.into()))
 }
 pub fn package_content_dir(kind: &str, id: &str) -> Result<String> {
+    static KIND: Identifier = LazyLock::new(|| regex::Regex::new(r"^[a-z][a-z0-9_]{0,15}$"));
     ensure!(
-        regex::Regex::new(r"^[a-z][a-z0-9_]{0,15}$")?.is_match(kind),
+        KIND.as_ref().map_err(Clone::clone)?.is_match(kind),
         "不支持的内容类型 {kind:?}"
     );
     validate_content_id(id)?;
@@ -358,8 +412,10 @@ pub fn normalize_content_metadata(data: &Value) -> Result<Value> {
                 } else if validate_content_id(c).is_ok() {
                     format!("user:{c}")
                 } else {
+                    static ACTOR: Identifier =
+                        LazyLock::new(|| regex::Regex::new(r"^[A-Za-z][A-Za-z0-9_]{0,47}$"));
                     ensure!(
-                        regex::Regex::new(r"^[A-Za-z][A-Za-z0-9_]{0,47}$")?.is_match(c),
+                        ACTOR.as_ref().map_err(Clone::clone)?.is_match(c),
                         "character 必须是 user:命名空间.名称 或官方人物 id"
                     );
                     c.into()
@@ -974,17 +1030,27 @@ pub fn scenario_gameplay_nodes(config: &Value) -> Vec<Value> {
     collect(config, &mut nodes);
     nodes
 }
-pub fn listed_content_files(meta: &Value) -> Vec<String> {
+pub fn listed_content_files<'a>(meta: &'a Value) -> Vec<String> {
+    // Keep first-use order, including the main image when it is also used by
+    // several expressions. Small records avoid a separate hash allocation.
+    let portraits = meta["portraits"].as_object();
+    let frames = meta["animation"]["frames"].as_array();
+    let count = portraits.map_or(0, Map::len) + frames.map_or(0, Vec::len);
+    let mut seen = (count > 12).then(std::collections::HashSet::new);
     let mut out = Vec::new();
-    let mut add = |v: &Value| {
+    let mut add = |v: &'a Value| {
         if let Some(s) = v.as_str().filter(|s| !s.is_empty()) {
-            if !out.iter().any(|x| x == s) {
+            let first = match &mut seen {
+                Some(index) => index.insert(s),
+                None => !out.iter().any(|x| x == s),
+            };
+            if first {
                 out.push(s.to_string());
             }
         }
     };
     add(&meta["files"]["main"]);
-    if let Some(p) = meta["portraits"].as_object() {
+    if let Some(p) = portraits {
         for v in p.values() {
             add(v);
         }
@@ -992,7 +1058,7 @@ pub fn listed_content_files(meta: &Value) -> Vec<String> {
     for k in ANIMATIONS {
         add(&meta[*k]);
     }
-    if let Some(frames) = meta["animation"]["frames"].as_array() {
+    if let Some(frames) = frames {
         for frame in frames {
             add(frame);
         }
@@ -1179,6 +1245,62 @@ pub fn resolve_content(root: &Path, kind: &str, id: &str) -> Result<(Value, Path
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_file_index_preserves_first_use_order_for_small_and_large_records() {
+        for repeats in [1, 16, 512] {
+            let mut frames = vec!["start.png"; repeats];
+            frames.extend(["expression.png", "last.png", ""]);
+            let meta = serde_json::json!({
+                "files": {"main": "base.png"},
+                "portraits": {"normal": "base.png", "joy": "expression.png", "unused": null},
+                "combat_idle": "idle.png",
+                "animation": {"frames": frames},
+                "intro": {"image": "intro.png"},
+                "avatar": "expression.png",
+                "social_thumbnail": "head.png"
+            });
+            assert_eq!(
+                listed_content_files(&meta),
+                [
+                    "base.png",
+                    "expression.png",
+                    "idle.png",
+                    "start.png",
+                    "last.png",
+                    "intro.png",
+                    "head.png"
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn placeholder_preflight_requires_a_referenced_marker_and_survives_replacement() {
+        let mut assets = crate::project::Assets::new();
+        let dir = "assets/user/character/actor.lin";
+        let marker = "lom_placeholder_0123456789abcdef.png";
+        let key = format!("{dir}/content.json");
+        let mut meta = json!({
+            "schema":1,"type":"character","id":"actor.lin","name":"林",
+            "files":{"main":"portrait.png"},
+            "portraits":{"normal":"portrait.png","smile":marker}
+        });
+        assets.insert(key.clone(), crate::stable_json(&meta).unwrap());
+        assert!(placeholder_sources(&assets).is_empty());
+        assets.insert(format!("{dir}/{marker}"), vec![0u8]);
+        assert_eq!(placeholder_sources(&assets), ["林 · user:actor.lin"]);
+        meta["portraits"]["smile"] = json!("smile.png");
+        assets.insert(key, crate::stable_json(&meta).unwrap());
+        assert!(placeholder_sources(&assets).is_empty());
+        for other in [
+            "lom_placeholder_123.png",
+            "lom_placeholder_0123456789abcdef.txt",
+            "other_lom_placeholder_0123456789abcdef.wav",
+        ] {
+            assert!(!is_placeholder_filename(other));
+        }
+    }
+
     #[test]
     fn portrait_ids_have_the_same_bounds_as_character_metadata() {
         for id in ["normal", "Happy_2", "abcdefghijklmnopqrstuvwxyzabcdef"] {
