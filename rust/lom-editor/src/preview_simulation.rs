@@ -4,7 +4,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 const CHECKPOINT_STRIDE: usize = 64;
-const MAX_CHECKPOINTS: usize = 12;
+// Keep an entry for each stride of a long chapter as well as recent clicks.
+// A large stage still consumes the same shared byte budget as before.
+const RECENT_TARGETS: usize = 12;
+const MAX_CHECKPOINTS: usize = 256;
 const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -192,10 +195,18 @@ impl Stage {
 }
 
 struct Checkpoint {
-    node: String,
+    touched: u64,
     depth: usize,
     stage: Stage,
     bytes: usize,
+}
+
+fn effect_mode(node: &Value) -> (bool, bool) {
+    let actions = lom_core::parallel::actions(node);
+    (
+        actions.iter().any(|a| a["type"] == "effect"),
+        actions.iter().any(effects::manages_effects),
+    )
 }
 
 #[derive(Default)]
@@ -207,7 +218,8 @@ pub(crate) struct Cache {
     chapter: String,
     has_effects: bool,
     managed_effects: bool,
-    checkpoints: VecDeque<Checkpoint>,
+    checkpoints: HashMap<String, Checkpoint>,
+    tick: u64,
     checkpoint_bytes: usize,
     #[cfg(test)]
     last_applied_nodes: usize,
@@ -446,8 +458,7 @@ impl Cache {
         }
         *previous = node.clone();
         if let Some(route) = self.routes.previous.get(text(node, "id")) {
-            self.checkpoints.retain(|point| point.depth < route.depth);
-            self.checkpoint_bytes = self.checkpoints.iter().map(|point| point.bytes).sum();
+            self.discard_from(route.depth);
         }
         self.revision = Some(revision.wrapping_add(1));
         true
@@ -464,11 +475,29 @@ impl Cache {
     }
 
     fn synchronize_source(&mut self, story: &Value, revision: Option<u64>, editable: bool) -> bool {
-        if revision.is_some() && revision == self.revision
-            || self
-                .story
-                .as_ref()
-                .is_some_and(|cached| crate::json::same(cached, story))
+        if revision.is_some() && revision == self.revision {
+            return false;
+        }
+        // This pass compares the story and discovers the changed nodes at
+        // once. Only a change to an action's effect mode needs a global rescan.
+        if let Some((depth, changed)) = self.unchanged_prefix_depth(story) {
+            self.revision = revision;
+            if changed.is_empty() {
+                return false;
+            }
+            self.discard_from(depth);
+            let nodes = self.story.as_mut().unwrap()["nodes"]
+                .as_array_mut()
+                .unwrap();
+            for index in changed {
+                nodes[index] = story["nodes"][index].clone();
+            }
+            return true;
+        }
+        if self
+            .story
+            .as_ref()
+            .is_some_and(|cached| crate::json::same(cached, story))
         {
             self.revision = revision;
             return false;
@@ -476,23 +505,6 @@ impl Cache {
         let has_effects =
             lom_core::parallel::story_actions(story).any(|(_, node)| node["type"] == "effect");
         let managed_effects = effects::managed(story);
-        if has_effects == self.has_effects && managed_effects == self.managed_effects {
-            if let Some((depth, changed)) = self.unchanged_prefix_depth(story) {
-                // Text and action edits usually leave the route unchanged. Keep
-                // the stages before the first edited node instead of replaying
-                // hundreds of preceding steps on every keystroke or drag.
-                self.checkpoints.retain(|point| point.depth < depth);
-                self.checkpoint_bytes = self.checkpoints.iter().map(|point| point.bytes).sum();
-                let nodes = self.story.as_mut().unwrap()["nodes"]
-                    .as_array_mut()
-                    .unwrap();
-                for index in changed {
-                    nodes[index] = story["nodes"][index].clone();
-                }
-                self.revision = revision;
-                return true;
-            }
-        }
         // A tracked import already has a document revision. Its checkpoints
         // rebuild on changes, so copying all the immutable source AST here
         // buys nothing and delays every edit on a large original chapter.
@@ -545,6 +557,7 @@ impl Cache {
                 continue;
             }
             if old["id"] != node["id"]
+                || effect_mode(old) != effect_mode(node)
                 || lom_core::analysis::successors(cached, index)
                     != lom_core::analysis::successors(story, index)
             {
@@ -558,25 +571,57 @@ impl Cache {
         Some((depth, changed))
     }
 
+    fn discard_from(&mut self, depth: usize) {
+        self.checkpoints.retain(|_, point| {
+            if point.depth < depth {
+                return true;
+            }
+            self.checkpoint_bytes -= point.bytes;
+            false
+        });
+    }
+
     fn remember(&mut self, node: &str, depth: usize, stage: &Stage) {
-        let bytes = std::mem::size_of::<Checkpoint>() + node.len() + stage.retained_bytes();
+        let bytes =
+            std::mem::size_of::<(String, Checkpoint)>() + node.len() + stage.retained_bytes();
         if bytes > MAX_CHECKPOINT_BYTES {
             return;
         }
-        if let Some(index) = self.checkpoints.iter().position(|point| point.node == node) {
-            self.checkpoint_bytes -= self.checkpoints.remove(index).unwrap().bytes;
+        if let Some(previous) = self.checkpoints.remove(node) {
+            self.checkpoint_bytes -= previous.bytes;
         }
-        while self.checkpoints.len() >= MAX_CHECKPOINTS
+        let capacity =
+            (RECENT_TARGETS + self.routes.nodes.len() / CHECKPOINT_STRIDE).min(MAX_CHECKPOINTS);
+        while self.checkpoints.len() >= capacity
             || self.checkpoint_bytes + bytes > MAX_CHECKPOINT_BYTES
         {
-            self.checkpoint_bytes -= self.checkpoints.pop_front().unwrap().bytes;
+            // A run of adjacent clicks should not evict every earlier stride.
+            // New strides can replace old ones in chapters larger than the cap.
+            let click = !depth.is_multiple_of(CHECKPOINT_STRIDE);
+            let oldest = self
+                .checkpoints
+                .iter()
+                .min_by_key(|(_, point)| {
+                    (
+                        click && point.depth.is_multiple_of(CHECKPOINT_STRIDE),
+                        point.touched,
+                    )
+                })
+                .unwrap()
+                .0
+                .clone();
+            self.checkpoint_bytes -= self.checkpoints.remove(&oldest).unwrap().bytes;
         }
-        self.checkpoints.push_back(Checkpoint {
-            node: node.to_owned(),
-            depth,
-            stage: stage.clone(),
-            bytes,
-        });
+        self.tick = self.tick.wrapping_add(1);
+        self.checkpoints.insert(
+            node.to_owned(),
+            Checkpoint {
+                touched: self.tick,
+                depth,
+                stage: stage.clone(),
+                bytes,
+            },
+        );
         self.checkpoint_bytes += bytes;
     }
 
@@ -603,7 +648,7 @@ impl Cache {
         let route = self.routes.previous.get(target);
         let reached = route.is_some();
         let steps = route.map_or(1, |route| route.depth);
-        let mut walk = vec![target.to_owned()];
+        let mut walk = Vec::new();
         let mut closest = None;
         if reached {
             // Only prefixes preceding the target are usable: state_before must
@@ -615,39 +660,35 @@ impl Cache {
                 .get(current)
                 .and_then(|route| route.node.as_ref())
             {
-                closest = self
-                    .checkpoints
-                    .iter()
-                    .position(|point| point.node == *previous);
-                if closest.is_some() {
+                if let Some(point) = self.checkpoints.get_mut(previous) {
+                    self.tick = self.tick.wrapping_add(1);
+                    point.touched = self.tick;
+                    closest = Some((point.stage.clone(), point.depth));
                     break;
                 }
-                walk.push(previous.clone());
+                // Store only the first matching node index. Avoid allocating
+                // and re-hashing every parent ID on a long uncached jump.
+                walk.push(self.routes.nodes.get(previous).copied());
                 current = previous;
             }
         }
-        walk.reverse();
-        let (mut stage, completed) = if let Some(index) = closest {
-            let point = self.checkpoints.remove(index).unwrap();
-            let result = (point.stage.clone(), point.depth);
-            self.checkpoints.push_back(point);
-            result
-        } else {
-            (Stage::new(story, library, self.has_effects), 0)
-        };
+        let (mut stage, completed) =
+            closest.unwrap_or_else(|| (Stage::new(story, library, self.has_effects), 0));
         let nodes = story["nodes"].as_array().unwrap();
-        for (index, id) in walk.iter().enumerate().take(walk.len() - 1) {
-            if let Some(node) = self.routes.nodes.get(id).map(|index| &nodes[*index]) {
+        for (index, location) in walk.into_iter().rev().enumerate() {
+            if let Some(location) = location {
+                let node = &nodes[location];
+                let id = text(node, "id");
                 stage.apply(node, id, self.managed_effects, self.has_effects, library);
                 stage.advance_after(node, self.has_effects, library);
                 #[cfg(test)]
                 {
                     self.last_applied_nodes += 1;
                 }
-            }
-            let depth = completed + index + 1;
-            if reached && depth % CHECKPOINT_STRIDE == 0 {
-                self.remember(id, depth, &stage);
+                let depth = completed + index + 1;
+                if depth.is_multiple_of(CHECKPOINT_STRIDE) {
+                    self.remember(id, depth, &stage);
+                }
             }
         }
         let mut before = stage.value.clone();
@@ -757,8 +798,73 @@ mod tests {
         assert_eq!(cache.last_applied_nodes, 1);
         for target in ["n80", "n81", "n1700", "n1701", "n0"] {
             assert_states(&mut cache, &story, target);
+            if target == "n80" {
+                assert!(cache.last_applied_nodes <= CHECKPOINT_STRIDE);
+            }
             assert!(cache.checkpoints.len() <= MAX_CHECKPOINTS);
             assert!(cache.checkpoint_bytes <= MAX_CHECKPOINT_BYTES);
+        }
+    }
+
+    #[test]
+    fn distant_jumps_keep_stride_boundaries_after_clicks_and_discard_edited_suffixes() {
+        let nodes = (0..2048).map(|i| json!({
+            "id":format!("s{i}"), "type":"say", "mode":"narrative", "text":format!("第{i}句")
+        })).collect::<Vec<_>>();
+        let mut story = json!({"start":"s0","nodes":nodes});
+        let mut cache = Cache::default();
+        assert!(cache.synchronize(&story, Some(1)));
+        cache.simulate(&story, "s2047", None);
+        for i in 0..48 {
+            let name = format!("s{}", (i * 373 + 83) % 2048);
+            cache.simulate(&story, &name, None);
+            assert!(cache.last_applied_nodes <= CHECKPOINT_STRIDE, "{name}");
+            assert_eq!(
+                cache.checkpoint_bytes,
+                cache.checkpoints.values().map(|c| c.bytes).sum::<usize>()
+            );
+            assert!(cache.checkpoint_bytes <= MAX_CHECKPOINT_BYTES);
+            assert!(cache.checkpoints.len() <= 2048 / CHECKPOINT_STRIDE + RECENT_TARGETS);
+        }
+        // A checkpoint *at* the target must not be used as the pre-step stage.
+        assert_states(&mut cache, &story, "s127");
+        story["nodes"][127]["text"] = json!("边界句已修改");
+        story["nodes"][1950]["text"] = json!("第二处修改");
+        assert!(cache.synchronize(&story, Some(2)));
+        assert!(cache.checkpoints.values().all(|point| point.depth < 128));
+        assert_states(&mut cache, &story, "s128");
+        assert_states(&mut cache, &story, "s1951");
+        assert_eq!(
+            cache.checkpoint_bytes,
+            cache.checkpoints.values().map(|c| c.bytes).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn parallel_effect_mode_changes_refresh_even_earlier_stages() {
+        let mut story = json!({"start":"a","nodes":[
+            {"id":"a","type":"say","text":"前文"},
+            {"id":"b","type":"parallel","actions":[{"type":"wait","seconds":0.2}]},
+            {"id":"c","type":"end"}
+        ]});
+        let mut cache = Cache::default();
+        cache.synchronize(&story, Some(1));
+        for (i, action) in [
+            json!({"type":"effect","name":"Rain_001"}),
+            json!({"type":"effect","name":"Rain_001","tag":"rain","start_delay":0.25}),
+            json!({"type":"render_priority"}),
+            json!({"type":"wait","seconds":0.2}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_states(&mut cache, &story, "a");
+            story["nodes"][1]["actions"][0] = action;
+            assert!(cache.synchronize(&story, Some(2 + i as u64)));
+            assert!(cache.checkpoints.is_empty());
+            assert_eq!(cache.checkpoint_bytes, 0);
+            assert_eq!(cache.managed_effects, effects::managed(&story));
+            assert_states(&mut cache, &story, "c");
         }
     }
 

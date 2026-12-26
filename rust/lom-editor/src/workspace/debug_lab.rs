@@ -181,17 +181,40 @@ impl App {
     }
 
     pub(super) fn debug_gutter(&mut self, ui: &mut egui::Ui, index: usize) {
-        let row = &self.story()["nodes"][index];
+        let Some(row) = self
+            .project
+            .stories
+            .get(&self.current)
+            .and_then(|story| story["nodes"].get(index))
+        else {
+            return;
+        };
         let Some(node) = row["id"].as_str() else {
             return;
         };
         let disabled = lom_core::authoring_lab::is_disabled(row);
-        let active = self.debug_lab.settings.active(&self.current, node);
-        let live = &self.debug_lab.client.status;
-        let paused = self.debug_lab.client.connected
-            && !self.debug_lab.client.finished
+        if self.debug_lab.gutter(ui, &self.current, node, disabled) {
+            self.open_dev_debugger();
+        }
+    }
+}
+
+impl DebugLab {
+    /// The sidebar has already resolved this row. Borrow the debugger separately
+    /// from the project so even a large parallel step can be drawn in place.
+    pub(super) fn gutter(
+        &mut self,
+        ui: &mut egui::Ui,
+        chapter: &str,
+        node: &str,
+        disabled: bool,
+    ) -> bool {
+        let active = self.settings.active(chapter, node);
+        let live = &self.client.status;
+        let paused = self.client.connected
+            && !self.client.finished
             && live["paused"] == true
-            && live["script"] == self.current
+            && live["script"] == chapter
             && live["node"] == node;
         let (rect, response) = ui.allocate_exact_size(egui::vec2(15., 18.), egui::Sense::click());
         let pos = rect.center();
@@ -207,7 +230,7 @@ impl App {
             ui.painter().circle_filled(
                 pos,
                 5.,
-                if active && self.debug_lab.enabled && !disabled {
+                if active && self.enabled && !disabled {
                     Color32::from_rgb(224, 71, 65)
                 } else {
                     weak
@@ -220,23 +243,22 @@ impl App {
                 egui::Stroke::new(1.0_f32, weak.gamma_multiply(0.6)),
             );
         }
-        let response = response.on_hover_ui(|ui| {
-            ui.label(t(if disabled { "disabled" } else { "gutter_help" }));
-        });
-        if disabled && !active {
-            return;
+        let open = (!disabled || active) && response.secondary_clicked();
+        if open {
+            self.stop_editor((chapter.to_owned(), node.to_owned()));
+        } else if (!disabled || active) && response.clicked() {
+            self.toggle((chapter.to_owned(), node.to_owned()));
         }
-        if response.clicked() || response.secondary_clicked() {
-            let at = (self.current.clone(), node.to_owned());
-            if response.secondary_clicked() {
-                self.debug_lab.stop_editor(at);
-                self.open_dev_debugger();
-            } else {
-                self.debug_lab.toggle(at);
-            }
+        if response.hovered() || response.is_tooltip_open() {
+            response.on_hover_ui(|ui| {
+                ui.label(t(if disabled { "disabled" } else { "gutter_help" }));
+            });
         }
+        open
     }
+}
 
+impl App {
     fn debug_jump(&mut self, ctx: &egui::Context, (script, id): Source, automatic: bool) {
         if model::lookup(&self.project, &script, &id).is_none() {
             self.debug_lab.controls.notice = format!("{} · {script}/{id}", t("gone"));

@@ -1,5 +1,71 @@
 //! Chapter sidebar and the step palette.
 use super::*;
+use std::sync::Arc;
+
+#[cfg(test)]
+mod tests;
+
+/// Numbering duplicate chapter names needs the whole list. Reuse it across
+/// text edits, checking actual titles even for writes not yet in history.
+struct ChapterLabels {
+    titles: Vec<String>,
+    options: Vec<(String, String)>,
+}
+
+fn chapter_labels(ui: &egui::Ui, stories: &lom_core::project::Stories) -> Arc<ChapterLabels> {
+    let key = ui.id().with("chapter-labels");
+    if let Some(saved) = ui.data(|data| data.get_temp::<Arc<ChapterLabels>>(key)) {
+        if saved.options.len() == stories.len()
+            && stories.iter().zip(&saved.options).zip(&saved.titles).all(
+                |(((id, story), (old_id, _)), old_title)| {
+                    id == old_id && story["title"].as_str().unwrap_or(id) == old_title
+                },
+            )
+        {
+            return saved;
+        }
+    }
+    let mut options: Vec<_> = stories
+        .iter()
+        .map(|(id, story)| (id.clone(), story["title"].as_str().unwrap_or(id).to_owned()))
+        .collect();
+    let titles = options.iter().map(|(_, title)| title.clone()).collect();
+    crate::forms::number_duplicate_labels(&mut options);
+    let saved = Arc::new(ChapterLabels { titles, options });
+    ui.data_mut(|data| data.insert_temp(key, saved.clone()));
+    saved
+}
+
+/// Match split_whitespace().join(" ") and short(..., 26) while reading
+/// only as much of a long line or annotation as the sidebar can display.
+fn step_preview(note: Option<&str>, summary: &str, id: &str, modern: bool) -> String {
+    let pieces = match (note, summary.is_empty()) {
+        (Some(note), false) => [note, " · ", summary],
+        (Some(note), true) => [note, "", ""],
+        (None, false) if modern => [summary, "", ""],
+        (None, false) => [summary, " · ", id],
+        (None, true) => [id, "", ""],
+    };
+    let mut text = String::with_capacity(80);
+    let mut remaining = 26;
+    let mut space = false;
+    for c in pieces.into_iter().flat_map(str::chars) {
+        if c.is_whitespace() {
+            space = !text.is_empty();
+            continue;
+        }
+        for visible in space.then_some(' ').into_iter().chain([c]) {
+            if remaining == 0 {
+                text.push('…');
+                return text;
+            }
+            text.push(visible);
+            remaining -= 1;
+        }
+        space = false;
+    }
+    text
+}
 
 fn narrow_columns(ctx: &egui::Context) -> bool {
     ctx.content_rect().width() < 1160.
@@ -451,15 +517,8 @@ impl App {
                 // painter's clip rect. Never let step rows cover the footer.
                 ui.shrink_clip_rect(ui.available_rect_before_wrap());
                 let old = self.current.clone();
-                let mut chapter_names: Vec<_> = self
-                    .project
-                    .stories
-                    .iter()
-                    .map(|(id, story)| {
-                        (id.clone(), story["title"].as_str().unwrap_or(id).to_owned())
-                    })
-                    .collect();
-                crate::forms::number_duplicate_labels(&mut chapter_names);
+                let labels = chapter_labels(ui, &self.project.stories);
+                let chapter_names = &labels.options;
                 if !modern && !compact {
                     ui.label(crate::i18n::key("nav.story"));
                 }
@@ -478,7 +537,7 @@ impl App {
                         )
                         .show_ui(ui, |ui, query| {
                             let mut groups = BTreeMap::<&str, Vec<(&String, &String)>>::new();
-                            for (id, name) in &chapter_names {
+                            for (id, name) in chapter_names {
                                 if !crate::forms::resource_matches(id, name, query) {
                                     continue;
                                 }
@@ -951,14 +1010,18 @@ impl App {
                 let resized = ctx.data_mut(|data| {
                     let id = ui.id().with("step-list-height");
                     let old = data.get_temp::<f32>(id);
-                    data.insert_temp(id, viewport);
+                    if old != Some(viewport) {
+                        data.insert_temp(id, viewport);
+                    }
                     old.is_some_and(|prev| (prev - viewport).abs() >= 1.)
                 });
                 if let Some(y) = self.reading.offset.take() {
                     scroll = scroll.vertical_scroll_offset(y);
-                } else if !egui::DragAndDrop::has_payload_of_type::<StepDrag>(ctx)
+                } else if (resized
+                    || self.scroll_selection.1 != self.selected
+                    || self.scroll_selection.0 != self.current)
+                    && !egui::DragAndDrop::has_payload_of_type::<StepDrag>(ctx)
                     && !egui::DragAndDrop::has_payload_of_type::<RangeDrag>(ctx)
-                    && (resized || self.scroll_selection != (self.current.clone(), self.selected))
                 {
                     if let Some(row) = rows.iter().position(|row| {
                         matches!(row, authoring::Row::Node { index, .. } if *index == self.selected)
@@ -971,30 +1034,21 @@ impl App {
                 }
                 let mut output = scroll.show_rows(ui, row_height, rows.len(), |ui, visible| {
                     let mut drop_to = None;
-                    // Row actions can reorder or delete nodes. Capture just the
-                    // visible rows before handling input so the rest of this
-                    // frame continues to display the same document revision.
-                    let visible_rows: Vec<_> = rows
-                        .iter()
-                        .skip(visible.start)
-                        .take(visible.len())
-                        .cloned()
-                        .map(|row| {
-                            let node = if let authoring::Row::Node { index, .. } = &row {
-                                self.story()["nodes"].get(*index).cloned()
-                            } else {
-                                None
-                            };
-                            (row, node)
-                        })
-                        .collect();
-                    for (row, node) in visible_rows {
-                        let (index, depth) = match row {
+                    // Context menus can remove or reorder steps. Process them
+                    // after the last row so painting can borrow the live nodes,
+                    // including large nested actions, without copying any JSON.
+                    let menus_open = egui::Popup::is_any_open(ctx);
+                    let mut menus = Vec::new();
+                    let file_drag = ui.input(|i| {
+                        !i.raw.hovered_files.is_empty() || !i.raw.dropped_files.is_empty()
+                    });
+                    for row in &rows[visible] {
+                        let (index, depth) = match *row {
                             authoring::Row::Header {
                                 section,
                                 group,
                                 depth,
-                                title,
+                                ref title,
                                 collapsed,
                             } => {
                                 let response = ui
@@ -1011,9 +1065,6 @@ impl App {
                                         )
                                     })
                                     .inner;
-                                response.context_menu(|ui| {
-                                    self.authoring_group_context(ui, section, group)
-                                });
                                 if response.clicked() {
                                     let s = self.project.stories.get_mut(&self.current).unwrap();
                                     let item = if let Some(g) = group {
@@ -1024,6 +1075,9 @@ impl App {
                                     item["collapsed"] = (!collapsed).into();
                                     self.reading.leave_forced();
                                 }
+                                if menus_open || response.secondary_clicked() {
+                                    menus.push((response, row));
+                                }
                                 continue;
                             }
                             authoring::Row::Detail { index, depth, item } => {
@@ -1032,92 +1086,11 @@ impl App {
                             }
                             authoring::Row::Node { index, depth } => (index, depth),
                         };
-                        let Some(node) = node else {
+                        if index >= node_count {
                             continue;
-                        };
-                        let branches = screenplay::summary(self.story(), index);
-                        let scene = matches!(node["type"].as_str(), Some("scene" | "background"));
-                        let disabled = lom_core::authoring_lab::is_disabled(&node);
-                        let summary = if disabled {
-                            screenplay::line(
-                                &self.project,
-                                &node["_editor"]["suspended"]["original"],
-                            )
-                        } else if matches!(
-                            node["type"].as_str(),
-                            Some("custom_flag" | "custom_flag_check")
-                        ) {
-                            crate::forms::flag_summary(&node)
-                        } else if let Some(lines) = branches.as_ref() {
-                            lines.clone()
-                        } else if node["type"] == "say" {
-                            screenplay::line(&self.project, &node)
-                        } else if scene {
-                            let image = node["view"]
-                                .as_str()
-                                .or_else(|| node["image"].as_str())
-                                .unwrap_or("");
-                            let name = self.catalog.data["views"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .find(|v| v["id"] == image)
-                                .and_then(|v| v["name"].as_str())
-                                .map(|s| crate::i18n::term("views", image, s))
-                                .unwrap_or_else(|| {
-                                    preview::character_display_name(&self.project, image)
-                                });
-                            format!("{}  {name}", crate::i18n::key("script.scene"))
-                        } else if node["type"] == "native_action" {
-                            String::new()
-                        } else if node["type"] == "native_branch" {
-                            crate::native_forms::summary(&node)
-                        } else if node["type"] == "parallel" {
-                            format!(
-                                "{} {}",
-                                node["actions"].as_array().map_or(0, Vec::len),
-                                tr("个同时动作")
-                            )
-                        } else if node["type"] == "end" {
-                            if let Some(next) =
-                                node["next_script"].as_str().filter(|s| !s.is_empty())
-                            {
-                                format!(
-                                    "{} {}",
-                                    tr("转到章节"),
-                                    self.project
-                                        .stories
-                                        .get(next)
-                                        .and_then(|s| s["title"].as_str())
-                                        .unwrap_or(next)
-                                )
-                            } else {
-                                tr("返回自由模式")
-                            }
-                        } else if let Some(text) = node["text"].as_str().filter(|v| !v.is_empty()) {
-                            text.to_owned()
-                        } else if let Some(character) =
-                            node["character"].as_str().filter(|v| !v.is_empty())
-                        {
-                            let name = preview::character_display_name(&self.project, character);
-                            let position = node["position"]
-                                .as_str()
-                                .or_else(|| node["to"].as_str())
-                                .unwrap_or("");
-                            if position.is_empty() {
-                                name
-                            } else {
-                                format!("{name} · {position}")
-                            }
-                        } else {
-                            node["title"]
-                                .as_str()
-                                .or_else(|| node["view"].as_str())
-                                .or_else(|| node["next_script"].as_str())
-                                .unwrap_or("")
-                                .to_owned()
-                        };
-                        let response = ui
+                        }
+                        let mut open_debugger = false;
+                        let (response, is_say) = ui
                             .allocate_ui_with_layout(
                                 egui::vec2(ui.available_width(), row_height),
                                 egui::Layout::left_to_right(egui::Align::Center),
@@ -1126,8 +1099,14 @@ impl App {
                                         ui.spacing_mut().item_spacing.x = 3.0;
                                     }
                                     ui.add_space(depth as f32 * 9.0);
-                                    self.debug_gutter(ui, index);
-                                    self.developer_issue_mark(ui, &node);
+                                    let mut node =
+                                        &self.project.stories[&self.current]["nodes"][index];
+                                    let disabled = lom_core::authoring_lab::is_disabled(node);
+                                    if let Some(id) = node["id"].as_str() {
+                                        open_debugger =
+                                            self.debug_lab.gutter(ui, &self.current, id, disabled);
+                                    }
+                                    self.developer_issue_mark(ui, node);
                                     if selection_mode {
                                         let mut checked = if self.multiselect.is_empty() {
                                             self.selected == index
@@ -1151,10 +1130,106 @@ impl App {
                                                 ui.input(|i| i.modifiers.shift),
                                                 true,
                                             );
+                                            node = &self.project.stories[&self.current]["nodes"]
+                                                [index];
                                         }
                                     }
-                                    if branches.is_some() || node["type"] == "parallel" {
-                                        let open = self.reading.expanded(&self.current, &node);
+                                    let branches = screenplay::summary(self.story(), index);
+                                    let expandable =
+                                        branches.is_some() || node["type"] == "parallel";
+                                    let scene = matches!(
+                                        node["type"].as_str(),
+                                        Some("scene" | "background")
+                                    );
+                                    let summary = if disabled {
+                                        screenplay::line(
+                                            &self.project,
+                                            &node["_editor"]["suspended"]["original"],
+                                        )
+                                    } else if matches!(
+                                        node["type"].as_str(),
+                                        Some("custom_flag" | "custom_flag_check")
+                                    ) {
+                                        crate::forms::flag_summary(node)
+                                    } else if let Some(lines) = branches {
+                                        lines
+                                    } else if node["type"] == "say" {
+                                        screenplay::line(&self.project, node)
+                                    } else if scene {
+                                        let image = node["view"]
+                                            .as_str()
+                                            .or_else(|| node["image"].as_str())
+                                            .unwrap_or("");
+                                        let name = self.catalog.data["views"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .find(|v| v["id"] == image)
+                                            .and_then(|v| v["name"].as_str())
+                                            .map(|s| crate::i18n::term("views", image, s))
+                                            .unwrap_or_else(|| {
+                                                preview::character_display_name(
+                                                    &self.project,
+                                                    image,
+                                                )
+                                            });
+                                        format!("{}  {name}", crate::i18n::key("script.scene"))
+                                    } else if node["type"] == "native_action" {
+                                        String::new()
+                                    } else if node["type"] == "native_branch" {
+                                        crate::native_forms::summary(node)
+                                    } else if node["type"] == "parallel" {
+                                        format!(
+                                            "{} {}",
+                                            node["actions"].as_array().map_or(0, Vec::len),
+                                            tr("个同时动作")
+                                        )
+                                    } else if node["type"] == "end" {
+                                        if let Some(next) =
+                                            node["next_script"].as_str().filter(|s| !s.is_empty())
+                                        {
+                                            format!(
+                                                "{} {}",
+                                                tr("转到章节"),
+                                                self.project
+                                                    .stories
+                                                    .get(next)
+                                                    .and_then(|s| s["title"].as_str())
+                                                    .unwrap_or(next)
+                                            )
+                                        } else {
+                                            tr("返回自由模式")
+                                        }
+                                    } else if let Some(text) =
+                                        node["text"].as_str().filter(|v| !v.is_empty())
+                                    {
+                                        text.to_owned()
+                                    } else if let Some(character) =
+                                        node["character"].as_str().filter(|v| !v.is_empty())
+                                    {
+                                        let name = preview::character_display_name(
+                                            &self.project,
+                                            character,
+                                        );
+                                        let position = node["position"]
+                                            .as_str()
+                                            .or_else(|| node["to"].as_str())
+                                            .unwrap_or("");
+                                        if position.is_empty() {
+                                            name
+                                        } else {
+                                            format!("{name} · {position}")
+                                        }
+                                    } else {
+                                        node["title"]
+                                            .as_str()
+                                            .or_else(|| node["view"].as_str())
+                                            .or_else(|| node["next_script"].as_str())
+                                            .unwrap_or("")
+                                            .to_owned()
+                                    };
+                                    if expandable {
+                                        let open = self.reading.expanded(&self.current, node);
                                         let expand = ui.allocate_response(
                                             Vec2::splat(17.),
                                             egui::Sense::click(),
@@ -1174,21 +1249,16 @@ impl App {
                                             &expand,
                                         );
                                         if expand.on_hover_text(label).clicked() {
-                                            self.reading.toggle(&self.current, &node);
+                                            self.reading.toggle(&self.current, node);
                                         }
                                     }
                                     let avatar = crate::forms::gallery::step_avatar(
                                         ui,
-                                        &node,
+                                        node,
                                         egui::vec2(30., row_height),
                                         egui::Sense::click_and_drag(),
                                     );
-                                    if avatar.is_none()
-                                        && !scene
-                                        && !modern
-                                        && branches.is_none()
-                                        && node["type"] != "parallel"
-                                    {
+                                    if avatar.is_none() && !scene && !modern && !expandable {
                                         ui.add_space(10.);
                                     }
                                     let selected =
@@ -1245,12 +1315,12 @@ impl App {
                                             )],
                                         )
                                     } else {
-                                        self.catalog.node_label(&node)
+                                        self.catalog.node_label(node)
                                     };
                                     if scene && !modern {
                                         title = format!("━ {title}");
                                     }
-                                    if recordings::stale(&node) {
+                                    if recordings::stale(node) {
                                         title.push_str(&format!(
                                             " · {}",
                                             crate::i18n::key("record.pending")
@@ -1261,18 +1331,10 @@ impl App {
                                         .as_str()
                                         .filter(|s| !s.trim().is_empty());
                                     let id = node["id"].as_str().unwrap_or("");
-                                    let preview = match (note, summary.is_empty()) {
-                                        (Some(remark), false) => format!("{remark} · {summary}"),
-                                        (Some(remark), true) => remark.to_owned(),
-                                        (None, false) if modern => summary.clone(),
-                                        (None, false) => format!("{summary} · {id}"),
-                                        (None, true) => id.to_owned(),
-                                    };
-                                    let preview =
-                                        preview.split_whitespace().collect::<Vec<_>>().join(" ");
+                                    let preview = step_preview(note, &summary, id, modern);
                                     if !preview.is_empty() {
                                         label.append("\n", 0.0, secondary.clone());
-                                        label.append(&short(&preview, 26), 23.0, secondary);
+                                        label.append(&preview, 23.0, secondary);
                                     }
                                     let label = ui.fonts_mut(|fonts| fonts.layout_job(label));
                                     let mut response = if modern {
@@ -1295,17 +1357,23 @@ impl App {
                                     if let Some(avatar) = avatar {
                                         response |= avatar;
                                     }
-                                    response
+                                    if response.hovered() || response.is_tooltip_open() {
+                                        response = response.on_hover_ui(|ui| {
+                                            ui.set_max_width(ui.spacing().tooltip_width);
+                                            ui.label(format!(
+                                                "{id}\n{summary}\n{}",
+                                                crate::i18n::key("authoring.selection.drag")
+                                            ));
+                                        });
+                                    }
+                                    (response, node["type"] == "say")
                                 },
                             )
-                            .inner
-                            .on_hover_text(format!(
-                                "{}\n{}\n{}",
-                                node["id"].as_str().unwrap_or(""),
-                                summary,
-                                crate::i18n::key("authoring.selection.drag")
-                            ));
-                        if node["type"] == "say" {
+                            .inner;
+                        if open_debugger {
+                            self.open_dev_debugger();
+                        }
+                        if file_drag && is_say {
                             super::file_drop::zone(ui, response.rect, index, false);
                         }
                         if response.clicked() {
@@ -1316,27 +1384,6 @@ impl App {
                                 modifiers.command || modifiers.ctrl,
                             );
                         }
-                        response.context_menu(|ui| {
-                            if !self.selected_indices().contains(&index) {
-                                self.select_step(index, false, false);
-                            }
-                            ui.menu_button(crate::i18n::key("writing.tools"), |ui| {
-                                self.writing_actions(ui)
-                            });
-                            self.authoring_context(ui, index);
-                            if ui.button(tr("复制")).clicked() {
-                                self.copy_to_system(ctx);
-                                ui.close();
-                            }
-                            if ui.button(tr("粘贴")).clicked() {
-                                self.request_system_paste(ctx);
-                                ui.close();
-                            }
-                            if ui.button(tr("删除")).clicked() {
-                                self.delete();
-                                ui.close();
-                            }
-                        });
                         if response.drag_started() {
                             if ui.input(|i| i.modifiers.shift) {
                                 self.select_step(index, false, false);
@@ -1390,17 +1437,53 @@ impl App {
                                 drop_to = Some((drag.indices.clone(), index + usize::from(after)));
                             }
                         }
+                        if menus_open || response.secondary_clicked() {
+                            menus.push((response, row));
+                        }
+                    }
+                    for (response, row) in menus {
+                        match *row {
+                            authoring::Row::Header { section, group, .. } => {
+                                response.context_menu(|ui| {
+                                    self.authoring_group_context(ui, section, group)
+                                });
+                            }
+                            authoring::Row::Node { index, .. } => {
+                                response.context_menu(|ui| {
+                                    if !self.selected_indices().contains(&index) {
+                                        self.select_step(index, false, false);
+                                    }
+                                    ui.menu_button(crate::i18n::key("writing.tools"), |ui| {
+                                        self.writing_actions(ui)
+                                    });
+                                    self.authoring_context(ui, index);
+                                    if ui.button(tr("复制")).clicked() {
+                                        self.copy_to_system(ctx);
+                                        ui.close();
+                                    }
+                                    if ui.button(tr("粘贴")).clicked() {
+                                        self.request_system_paste(ctx);
+                                        ui.close();
+                                    }
+                                    if ui.button(tr("删除")).clicked() {
+                                        self.delete();
+                                        ui.close();
+                                    }
+                                });
+                            }
+                            authoring::Row::Detail { .. } => {}
+                        }
                     }
                     if let Some((indices, boundary)) = drop_to {
                         self.move_steps(&indices, boundary);
                     }
                 });
-                let selecting = egui::DragAndDrop::payload::<RangeDrag>(ctx).is_some_and(|drag| {
-                    drag.chapter == self.current && drag.revision == self.document_revision
-                });
-                let moving = egui::DragAndDrop::payload::<StepDrag>(ctx)
-                    .is_some_and(|drag| drag.chapter == self.current);
-                if (moving || selecting) && ui.input(|i| i.pointer.primary_down()) {
+                let dragging = ui.input(|i| i.pointer.primary_down())
+                    && (egui::DragAndDrop::payload::<RangeDrag>(ctx).is_some_and(|drag| {
+                        drag.chapter == self.current && drag.revision == self.document_revision
+                    }) || egui::DragAndDrop::payload::<StepDrag>(ctx)
+                        .is_some_and(|drag| drag.chapter == self.current));
+                if dragging {
                     let speed = ui
                         .input(|i| i.pointer.hover_pos())
                         .map_or(0.0, |pointer| step_edge_scroll(output.inner_rect, pointer));

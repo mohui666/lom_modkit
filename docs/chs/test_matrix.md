@@ -135,10 +135,22 @@ cargo test --locked --workspace -- --test-threads=1
 ### 重测编辑器耗时
 
 ```powershell
-cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --nocapture --test-threads=1 profile_whole_editor_edits release_editor_stress_profile chapter_performance_matrix release_editor_history_memory_pressure profile_overlapping_playtest_routes
+cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --nocapture --test-threads=1 profile_whole_editor_edits release_editor_stress_profile chapter_performance_matrix release_editor_history_memory_pressure profile_overlapping_playtest_routes measure_author_asset_frames measure_chapter_diagnostics
 ```
 
-`profile_whole_editor_edits` 在 1580 × 960 的测试视口里生成每隔 13 步带选项的章节，选中末句。打开视图并预热后，连续改写末句 36 次。每次计入替换步骤与一次完整的编辑器界面更新。首开、显卡显示、游戏启动与游戏帧率另计。
+`profile_whole_editor_edits` 在 1580 × 960 的测试视口里生成每隔 13 步带选项的章节，选中末句。打开视图并预热后，连续改写末句 36 次。每次计入替换步骤与一次完整的编辑器界面更新。再跳转 36 次，记录选择步骤到首帧更新完成的耗时。首开、显卡显示、游戏启动与游戏帧率另计。
+
+| 测试 | 输入与读数 |
+|---|---|
+| `measure_author_asset_frames` | 820 像素宽，分别加入 20 和 1000 份物品定义，预热 2 帧。记录 30 帧的中位数和 P95，单位为微秒。 |
+| `measure_author_asset_frames_with_icons` | 1660 像素宽，1000 件物品各配一张 PNG。记录首帧，等选中物品的图标进入纹理更新队列并预热至少 8 帧后，再计时 30 帧。 |
+| `measure_chapter_diagnostics` | 500 章中每次修改一章，将每次完整检查和复用未改章节结果的顺序交替。核对两种模式实际检查了 500 章和 1 章。 |
+| `release_editor_history_memory_pressure` | 10 章共 2 万步，附带 64 MiB 素材。编辑 100 次，连续撤销、重做各 50 次，逐次核对末句。记录动作耗时和进程内存。 |
+| `release_editor_stress_profile` | 每章 2000 或 10000 步，共 10 章。直接修改文档，检查变更跟踪、侧栏、预览及表单更新，另测后台保存和重开。 |
+
+在同一台机器用相同工具链和构建选项编译两个版本。逐轮交换新旧版的先后顺序，至少运行四轮，分别取各轮中位耗时和 P95 的中位数。整窗编辑、面板更新、撤销操作和离线检查分别计时。
+
+要复测 1.8.9，另取该标签的源码，只同步 `rust/lom-editor/src/workspace/tests/stress.rs` 和同目录 `assets.rs` 里的两个 `measure_author_asset_frames` 测试。两版均输入 96 × 96 的 PNG。旧版会把图标放大到 1024 × 1024，需把旧版测试中检查 `d.image.size()` 的期望值改为 `[1024, 1024]`，保留新版对 `[96, 96]` 的检查。首帧只计面板更新，异步图标可能仍在解码。章节诊断的两种模式都在新版运行。
 
 测试 MOD 列表时，把 `LOM_MOD_SCAN_BENCH` 指向放有样例包的隔离游戏目录，使用 `profile_mod_refresh` 对比同步和后台扫描。核对列表内容和重复标识，记录包数、缓存状态和耗时。
 

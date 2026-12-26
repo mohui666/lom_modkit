@@ -1,6 +1,148 @@
 use super::*;
 
 #[test]
+fn raw_step_edits_keep_the_directory_and_undo_without_replacing_unchanged_rows() {
+    let mut app = app();
+    let mut project = Project::new();
+    project.stories.insert(
+        "main".into(),
+        json!({"id":"main","start":"s0","nodes":(0..99).map(|i|
+            json!({"id":format!("s{i}"),"type":"say","text":format!("line {i}")})
+        ).collect::<Vec<_>>()}),
+    );
+    app.install(project);
+    app.sync_preview_selection();
+    let view = app.chapter_view();
+    let original = app.last.stories["main"].clone();
+    let revision = app.document_revision;
+    let ptr = app.story()["nodes"].as_array().unwrap().as_ptr();
+    let node = &mut app.project.stories.get_mut("main").unwrap()["nodes"][98];
+    *node = json!({"text":"line 98","type":"say","id":"s98"});
+    app.track();
+    app.flush();
+    assert!(std::sync::Arc::ptr_eq(&original, &app.last.stories["main"]));
+    assert!(!app.dirty() && app.undo.is_empty());
+    assert_eq!(app.document_revision, revision);
+
+    app.project.stories.get_mut("main").unwrap()["nodes"][98]["text"] = json!("edited");
+    app.track();
+    app.flush();
+    assert_eq!(app.chapter_view.as_ref().unwrap().0, app.document_revision);
+    assert!(std::sync::Arc::ptr_eq(&view, &app.chapter_view()));
+    app.undo();
+    assert_eq!(app.story()["nodes"].as_array().unwrap().as_ptr(), ptr);
+    assert_eq!(app.story()["nodes"][98]["text"], "line 98");
+    assert_eq!(app.chapter_view.as_ref().unwrap().0, app.document_revision);
+    assert!(!app.dirty());
+    app.redo();
+    assert_eq!(app.story()["nodes"].as_array().unwrap().as_ptr(), ptr);
+    assert_eq!(app.story()["nodes"][98]["text"], "edited");
+    app.project.stories.get_mut("main").unwrap()["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .swap(2, 98);
+    app.track();
+    let reordered = app.chapter_view();
+    assert!(!std::sync::Arc::ptr_eq(&view, &reordered));
+    assert_eq!(reordered.ids[2], "s98");
+    assert_eq!(reordered.ids[98], "s2");
+}
+
+#[test]
+fn a_view_taken_between_untracked_writes_cannot_promote_temporary_ids() {
+    let mut app = app();
+    app.install(Project::new());
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["id"] = json!("draft_id");
+    let draft = app.chapter_view();
+    assert_eq!(draft.ids[0], "draft_id");
+    let revision = app.document_revision;
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["id"] = json!("say1");
+    app.track();
+    assert_eq!(app.document_revision, revision);
+    assert_eq!(app.chapter_view().ids[0], "say1");
+
+    app.chapter_view = None;
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["id"] = json!("draft_id");
+    let draft = app.chapter_view();
+    assert_eq!(draft.ids[0], "draft_id");
+    let first = &mut app.project.stories.get_mut("main").unwrap()["nodes"][0];
+    first["id"] = json!("say1");
+    first["text"] = json!("final text");
+    app.track();
+    let actual = app.chapter_view();
+    assert_eq!(actual.ids[0], "say1");
+    assert!(!std::sync::Arc::ptr_eq(&actual, &draft));
+
+    // A temporary match to a *previously verified* view is equally transient.
+    let set_id = |app: &mut App, id: &str| {
+        app.project.stories.get_mut("main").unwrap()["nodes"][0]["id"] = json!(id);
+    };
+    set_id(&mut app, "renamed");
+    app.track();
+    set_id(&mut app, "say1");
+    assert_eq!(app.chapter_view().ids[0], "say1");
+    set_id(&mut app, "renamed");
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["text"] = json!("next text");
+    app.track();
+    assert_eq!(app.chapter_view().ids[0], "renamed");
+}
+
+#[test]
+fn raw_preview_edits_follow_bulk_writes_and_chapter_changes_with_matching_ids() {
+    fn stage(app: &mut App) -> Value {
+        app.preview
+            .state_versioned(
+                &app.project.stories[&app.current],
+                "say",
+                app.document_revision,
+            )
+            .clone()
+    }
+    let mut project = Project::new();
+    for (chapter, position) in [("main", "L1"), ("other", "R1")] {
+        project.stories.insert(
+            chapter.into(),
+            json!({"id":chapter,"start":"show","nodes":[
+                {"id":"show","type":"show","character":"player","position":position},
+                {"id":"say","type":"say","text":chapter},
+                {"id":"end","type":"end"}
+            ]}),
+        );
+    }
+    let mut app = app();
+    app.install(project);
+    app.sync_preview_selection();
+    assert_eq!(stage(&mut app)["actors"]["player"]["position"], "L1");
+    app.project.stories.get_mut("main").unwrap()["nodes"][1]["text"] = json!("changed");
+    app.track();
+    assert_eq!(stage(&mut app)["dialog"]["text"], "changed");
+    app.current = "other".into();
+    app.project.stories.get_mut("other").unwrap()["nodes"][1]["text"] = json!("right");
+    app.track();
+    // The preview still points at main until sync_preview_selection runs.
+    assert_eq!(stage(&mut app)["actors"]["player"]["position"], "R1");
+    app.sync_preview_selection();
+    assert_eq!(stage(&mut app)["dialog"]["text"], "right");
+    let nodes = &mut app.project.stories.get_mut("other").unwrap()["nodes"];
+    nodes[0]["position"] = json!("L1");
+    nodes[1]["text"] = json!("bulk");
+    app.track();
+    let updated = stage(&mut app);
+    assert_eq!(updated["actors"]["player"]["position"], "L1");
+    assert_eq!(updated["dialog"]["text"], "bulk");
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["position"] = json!("R1");
+    app.project.stories.get_mut("other").unwrap()["nodes"][1]["text"] = json!("with asset");
+    app.project
+        .assets
+        .insert("unrelated.bin".into(), vec![1; 16]);
+    app.track();
+    assert_eq!(stage(&mut app)["dialog"]["text"], "with asset");
+    app.current = "main".into();
+    app.sync_preview_selection();
+    assert_eq!(stage(&mut app)["actors"]["player"]["position"], "R1");
+}
+
+#[test]
 fn chapter_views_and_search_follow_bulk_edits_replacements_and_undo() {
     let mut app = app();
     let mut other = app.story().clone();

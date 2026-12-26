@@ -1192,3 +1192,90 @@ fn measure_author_asset_frames() {
         );
     }
 }
+
+#[test]
+#[ignore = "release comparison with a complete project and visible item icons"]
+fn measure_author_asset_frames_with_icons() {
+    let mut project = Project::new();
+    // Identical, reproducible input across release tags. Every item has its
+    // own file and ID. No dependency on a game install or a missing-file path.
+    let icons = (0..32u8)
+        .map(|index| {
+            let rgba = image::RgbaImage::from_fn(96, 96, |x, y| {
+                image::Rgba([x as u8, y as u8, index * 8, 255])
+            });
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            rgba.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+            bytes.into_inner()
+        })
+        .collect::<Vec<_>>();
+    for i in 0..1000 {
+        let id = format!("demo.item{i:04}");
+        let folder = format!("assets/user/item/{id}");
+        let item = json!({
+            "schema":1, "content_schema":1, "id":id, "type":"item",
+            "name":format!("行囊信物 {i}"), "description":"客人留下的信物。\n\n用途：交给掌门。",
+            "category":"misc", "cost":120, "files":{"main":"icon.png"}
+        });
+        project.assets.insert(
+            format!("{folder}/content.json"),
+            serde_json::to_vec(&item).unwrap(),
+        );
+        project
+            .assets
+            .insert(format!("{folder}/icon.png"), icons[i % icons.len()].clone());
+    }
+    let mut app = app();
+    app.install(project);
+    app.asset_selection = "assets/user/item/demo.item0000/content.json".into();
+    let ctx = egui::Context::default();
+    let mut timings = Vec::new();
+    let mut first_us = 0;
+    let mut uploaded = false;
+    for i in 0..240 {
+        let start = std::time::Instant::now();
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(1660., 980.),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.assets(ui));
+            },
+        );
+        let elapsed = start.elapsed().as_micros();
+        assert!(!output.shapes.is_empty());
+        assert_eq!(
+            app.asset_selection,
+            "assets/user/item/demo.item0000/content.json"
+        );
+        assert!(app.error.is_none(), "{:?}", app.error);
+        if i == 0 {
+            first_us = elapsed;
+        }
+        if i >= 8 && uploaded {
+            timings.push(elapsed);
+            if timings.len() == 30 {
+                break;
+            }
+        } else {
+            uploaded |= output
+                .textures_delta
+                .set
+                .iter()
+                .any(|(_, d)| d.image.size() == [96, 96]);
+            // Give the asynchronous thumbnail worker time to upload the icon.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    assert!(uploaded, "the selected item's icon did not load");
+    assert_eq!(timings.len(), 30);
+    timings.sort_unstable();
+    println!(
+        "panel_icons size=1000 count=30 first_us={first_us} median_us={} p95_us={}",
+        timings[15], timings[28]
+    );
+}

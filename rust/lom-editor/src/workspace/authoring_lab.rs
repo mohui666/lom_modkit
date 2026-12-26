@@ -363,6 +363,23 @@ impl App {
         let mut history = std::mem::take(&mut self.authoring_lab.history);
         history.visit(self);
         self.authoring_lab.history = history;
+        // History also changes on idle frames (e.g. a programmatic selection).
+        // Only inspect popup, modal and keyboard focus for a navigation gesture.
+        let navigating = ctx.input(|input| {
+            input.pointer.button_pressed(egui::PointerButton::Extra1)
+                || input.pointer.button_pressed(egui::PointerButton::Extra2)
+                || input.events.iter().any(|event| {
+                    matches!(event, egui::Event::Key {
+                        key: egui::Key::ArrowLeft | egui::Key::ArrowRight,
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if modifiers.matches_logically(egui::Modifiers::ALT))
+                })
+        });
+        if !navigating {
+            return;
+        }
         if egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some()) {
             return;
         }
@@ -857,4 +874,55 @@ impl Insert {
         );
         Ok(at)
     }
+}
+
+#[test]
+fn idle_history_keeps_selection_and_respects_ime_and_event_modifiers() {
+    let ctx = egui::Context::default();
+    let mut app = tests::app(&ctx);
+    let frame = |app: &mut App, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| app.authoring_lab_frame(ctx),
+        );
+    };
+    let arrow = |key, pressed, modifiers| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    };
+    use egui::{Key, Modifiers};
+    for index in [0, 1] {
+        app.select_step(index, false, false);
+        frame(&mut app, vec![]);
+    }
+    frame(
+        &mut app,
+        vec![
+            egui::Event::Ime(egui::ImeEvent::Preedit("拼".into())),
+            arrow(Key::ArrowLeft, true, Modifiers::ALT),
+        ],
+    );
+    frame(&mut app, vec![arrow(Key::ArrowLeft, false, Modifiers::ALT)]);
+    assert_eq!(app.selected, 1);
+    frame(&mut app, vec![arrow(Key::ArrowLeft, true, Modifiers::NONE)]);
+    assert_eq!(app.selected, 1);
+    // Alt can be released by the end of the frame. consume_key uses the
+    // event's own modifiers, including extra Shift, and accepts key repeat.
+    frame(
+        &mut app,
+        vec![arrow(
+            Key::ArrowLeft,
+            true,
+            Modifiers::ALT | Modifiers::SHIFT,
+        )],
+    );
+    assert_eq!(app.selected, 0);
+    frame(&mut app, vec![arrow(Key::ArrowRight, true, Modifiers::ALT)]);
+    assert_eq!(app.selected, 1);
 }

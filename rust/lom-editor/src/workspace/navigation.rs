@@ -26,42 +26,52 @@ fn story_tools_menu(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
+// Read once before looking up shortcut contexts, text edit state or popup data.
+// Preserve the original events for their owners, including native Copy/Paste
+// without key-down and IME events accompanying a real key press.
+fn shortcut_events(input: &egui::InputState, comma_down: &mut bool) -> (bool, bool) {
+    let mut requested = false;
+    let mut settings_release = false;
+    if cfg!(windows) && !input.focused {
+        *comma_down = false;
+    }
+    for event in &input.events {
+        match event {
+            egui::Event::Copy | egui::Event::Paste(_) => requested = true,
+            egui::Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } => {
+                requested |= *pressed;
+                // Windows can deliver Ctrl+, only on release. Track every
+                // comma, even in a modal or after another shortcut in this batch.
+                if cfg!(windows) && input.focused && *key == egui::Key::Comma {
+                    let had_press = std::mem::replace(comma_down, *pressed);
+                    settings_release |= !*pressed
+                        && !had_press
+                        && modifiers.ctrl
+                        && modifiers.command
+                        && !modifiers.alt
+                        && !modifiers.shift
+                        && !modifiers.mac_cmd;
+                }
+            }
+            _ => {}
+        }
+    }
+    (requested, settings_release)
+}
+
 impl App {
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         let node_paste_requested = std::mem::take(&mut self.node_paste_requested);
-        let windows_settings_release = cfg!(windows)
-            && ctx.input(|input| {
-                if !input.focused {
-                    self.settings_comma_down = false;
-                    return false;
-                }
-                let mut requested = false;
-                for event in &input.events {
-                    if let egui::Event::Key {
-                        key: egui::Key::Comma,
-                        pressed,
-                        modifiers,
-                        ..
-                    } = event
-                    {
-                        if *pressed {
-                            self.settings_comma_down = true;
-                        } else {
-                            // Windows can deliver Ctrl+, only on release. Track
-                            // every comma press, even in a modal, so a normal
-                            // down/up pair never triggers the shortcut twice.
-                            let had_press = std::mem::take(&mut self.settings_comma_down);
-                            requested |= !had_press
-                                && modifiers.ctrl
-                                && modifiers.command
-                                && !modifiers.alt
-                                && !modifiers.shift
-                                && !modifiers.mac_cmd;
-                        }
-                    }
-                }
-                requested
-            });
+        let (requested, windows_settings_release) =
+            ctx.input(|input| shortcut_events(input, &mut self.settings_comma_down));
+        if !requested && !windows_settings_release && !node_paste_requested {
+            return;
+        }
         if self.desk.is_some()
             || self.movie.showing()
             || self.chapter_dialog.is_some()
@@ -849,5 +859,69 @@ impl App {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::shortcut_events;
+    use eframe::egui::{self, Event, InputState, Key, Modifiers};
+
+    fn comma(pressed: bool, modifiers: Modifiers) -> Event {
+        Event::Key {
+            key: Key::Comma,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn idle_frames_ignore_text_and_pointer_but_keep_native_clipboard_and_command_keys() {
+        let mut input = InputState::default();
+        let mut down = false;
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        input.focused = true;
+        input.events = vec![
+            Event::PointerMoved(egui::Pos2::ZERO),
+            Event::Text("，".into()),
+            Event::Ime(egui::ImeEvent::Preedit("拼".into())),
+            comma(false, Modifiers::NONE),
+        ];
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        for event in [
+            Event::Copy,
+            Event::Paste("正文".into()),
+            comma(true, Modifiers::COMMAND | Modifiers::MAC_CMD),
+        ] {
+            input.events.push(event);
+            assert_eq!(shortcut_events(&input, &mut down), (true, false));
+            assert_eq!(input.events.len(), 5);
+            input.events.truncate(4);
+        }
+    }
+
+    #[test]
+    fn settings_tracks_the_whole_event_batch_and_resets_on_idle_focus_loss() {
+        let mut input = InputState::default();
+        let mut down = false;
+        let command = Modifiers::CTRL | Modifiers::COMMAND;
+        input.focused = true;
+        input.events = vec![Event::Copy, comma(true, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (true, false));
+        assert_eq!(down, cfg!(windows));
+        input.events = vec![comma(false, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        assert!(!down);
+        input.events = vec![comma(true, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (true, false));
+        input.events.clear();
+        input.focused = false;
+        assert_eq!(shortcut_events(&input, &mut down), (false, false));
+        assert!(!down);
+        input.focused = true;
+        input.events = vec![comma(false, command)];
+        assert_eq!(shortcut_events(&input, &mut down), (false, cfg!(windows)));
     }
 }
