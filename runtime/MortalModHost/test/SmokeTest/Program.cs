@@ -1790,6 +1790,8 @@ namespace MortalModHost
             GameplaySession.Configure(
                 "combat", "max_health=800;attack_rate=0.65;stamina_power=77;internal=31;player_max_health=1000;talents=1010:2,2010:1");
             GameplaySession.BindCombatCharacter("叶云舟", "combat/special003/normal");
+            Assert(!GameplaySession.HasSelectedCombatPlayer && GameplaySession.CombatPlayerDisplayName == "",
+                "旧版决斗省略 player_character 时沿用主角");
             Assert(GameplaySession.CombatDisplayName == "叶云舟"
                     && GameplaySession.CombatIdleAddress == "combat/special003/normal",
                 "Combat 名称与 fallback 立绘必须绑定到同一所选人物");
@@ -2042,11 +2044,32 @@ namespace MortalModHost
                 "002 空白 MOD 存档必须拥有独立的 Host sidecar，不能清空 001");
 
             GameplayCheckpointStore.Initialize(root);
+            // Checkpoint files created before player selection have no player portrait keys.
+            const string oldSlot = "mod_campaign_state-campaign_auto_battle";
+            GameplaySession.Prepare(updatedPackage, "combat", "main", "legacy", "win", "lose");
+            GameplaySession.Configure("combat", "character=brother4;player_max_health=100");
+            GameplaySession.BindCombatCharacter("叶云舟", "combat/brother4/normal");
+            GameplayCheckpointStore.Save(updatedPackage, oldSlot, secondSlot);
+            GameplaySession.Reset();
+            string oldPath = Path.Combine(root, oldSlot + ".gameplay.json");
+            var earlier = File.ReadAllLines(oldPath).Where(line => !line.Contains("\"combat_player_")).ToArray();
+            File.WriteAllLines(oldPath, earlier, new UTF8Encoding(false));
+            GameplayCheckpoint legacy;
+            Assert(GameplayCheckpointStore.TryLoad(updatedPackage, oldSlot, out legacy), "旧版决斗自动档仍可读");
+            GameplaySession.RestoreCheckpoint(updatedPackage, legacy);
+            Assert(!GameplaySession.HasSelectedCombatPlayer && GameplaySession.CombatPlayerDisplayName == ""
+                    && GameplaySession.ConfigString("player_max_health") == "100",
+                "缺少我方身份的旧存档保留原主角和生命加成");
+            GameplaySession.Reset();
+            GameplayCheckpointStore.Clear(updatedPackage, oldSlot);
+
             GameplaySession.Prepare(updatedPackage, "combat", "main", "fight1", "win", "lose");
-            GameplaySession.Configure("combat", "character=brother4;background=night", roundScript:
+            GameplaySession.Configure("combat",
+                "character=brother4;background=night;player_character=user:test.actor;player_strength=42;player_talents=0034:2", roundScript:
                 "{\"limit\":3,\"draw\":\"stalemate\",\"dialogues\":[{\"round\":2,\"speaker\":\"player\",\"text\":\"山;路=远\"},"
                 + "{\"round\":2,\"speaker\":\"enemy\",\"text\":\"那就到此。\"}]}");
             GameplaySession.BindCombatCharacter("叶云舟", "combat/brother4/normal");
+            GameplaySession.BindCombatCharacter("我方角色", "", true);
             CustomImageRuntime.ActiveBackgroundReference = "user:state_mod.courtyard";
             const string autoSlot = "mod_campaign_state-campaign_auto_battle";
             GameplayCheckpointStore.Save(updatedPackage, autoSlot, secondSlot);
@@ -2061,6 +2084,13 @@ namespace MortalModHost
             GameplaySession.RestoreCheckpoint(updatedPackage, loaded);
             Assert(GameplaySession.PendingCombat
                     && GameplaySession.ConfigString("character") == "brother4"
+                    && GameplaySession.HasSelectedCombatPlayer
+                    && GameplaySession.CombatPlayerDisplayName == "我方角色"
+                    && GameplaySession.CombatDisplayName == "叶云舟"
+                    && GameplaySession.CombatIdleAddress == "combat/brother4/normal"
+                    && GameplaySession.CombatPlayerIdleAddress == ""
+                    && GameplaySession.ConfigString("player_strength") == "42"
+                    && GameplaySession.ConfigString("player_talents") == "0034:2"
                     && CustomImageRuntime.ActiveBackgroundReference == "user:state_mod.courtyard",
                 "读取 Battle 自动档必须恢复原来的战斗和剧情背景，而不是重新执行错误剧情");
             CombatRoundScript rounds = GameplaySession.CombatRounds;
@@ -2083,6 +2113,9 @@ namespace MortalModHost
                     && GameplaySession.ConsumeResume(updatedPackage, "main") == ""
                     && GameplaySession.ReadLastResult(updatedPackage, "main", "combat") == "draw",
                 "僵持分支只续接一次，战斗结果节点仍能读取 draw");
+            Assert(!GameplaySession.HasSelectedCombatPlayer && GameplaySession.CombatPlayerDisplayName == ""
+                    && GameplaySession.CombatPlayerIdleAddress == "",
+                "消耗分支后不能残留我方身份");
             GameplaySession.Reset();
             GameplayCheckpointStore.Clear(updatedPackage, autoSlot);
         }

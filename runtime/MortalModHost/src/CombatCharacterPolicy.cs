@@ -6,6 +6,12 @@ namespace MortalModHost
     /// <summary>Combat v3 角色引用及自定义四帧回退规则（无 Unity 依赖）。</summary>
     internal static class CombatCharacterPolicy
     {
+        internal static bool UsesSelectedPlayer(string character)
+        {
+            return !string.IsNullOrWhiteSpace(character)
+                && !string.Equals(character.Trim(), "player", StringComparison.Ordinal);
+        }
+
         internal static bool IsUserCharacter(string value)
         {
             return value != null && value.StartsWith("user:", StringComparison.Ordinal)

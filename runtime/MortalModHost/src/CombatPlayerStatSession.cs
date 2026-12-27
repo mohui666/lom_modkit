@@ -54,7 +54,8 @@ namespace MortalModHost
         {
             Restore();
             if (!GameplaySession.PendingCombat) return;
-            if (!CombatPlayerOverridePolicy.HasAny(GameplaySession.HasConfig)) return;
+            if (GameplaySession.HasSelectedCombatPlayer
+                || !CombatPlayerOverridePolicy.HasAny(GameplaySession.HasConfig)) return;
             PlayerStatManagerData stats = PlayerStatManagerData.Instance;
             if (stats == null)
                 throw new InvalidOperationException("PlayerStatManagerData 尚未就绪");
@@ -128,6 +129,7 @@ namespace MortalModHost
 
         internal static void ApplyExplicitVitality(CombatActionController player)
         {
+            if (GameplaySession.HasSelectedCombatPlayer) return;
             if (player == null || player.Stat == null || player.Stat.Data == null) return;
             CombatStatController controller = player.Stat;
             CombatStat data = controller.Data;

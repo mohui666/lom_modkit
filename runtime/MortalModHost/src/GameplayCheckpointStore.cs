@@ -97,6 +97,8 @@ namespace MortalModHost
                     Result = ReadString(root, "result"),
                     CombatDisplayName = ReadString(root, "combat_display_name"),
                     CombatIdleAddress = ReadString(root, "combat_idle_address"),
+                    CombatPlayerDisplayName = ReadOptionalString(root, "combat_player_display_name"),
+                    CombatPlayerIdleAddress = ReadOptionalString(root, "combat_player_idle_address"),
                     StoryBackground = ReadOptionalString(root, "story_background"),
                     SourceSlot = sourceSlot,
                     SaveSlot = saveSlot,
@@ -231,6 +233,8 @@ namespace MortalModHost
               .Append("\n  \"result\": ").Append(Quote(checkpoint.Result)).Append(',')
               .Append("\n  \"combat_display_name\": ").Append(Quote(checkpoint.CombatDisplayName)).Append(',')
               .Append("\n  \"combat_idle_address\": ").Append(Quote(checkpoint.CombatIdleAddress)).Append(',')
+              .Append("\n  \"combat_player_display_name\": ").Append(Quote(checkpoint.CombatPlayerDisplayName)).Append(',')
+              .Append("\n  \"combat_player_idle_address\": ").Append(Quote(checkpoint.CombatPlayerIdleAddress)).Append(',')
               .Append("\n  \"story_background\": ").Append(Quote(checkpoint.StoryBackground)).Append(',')
               .Append("\n  \"config\": {");
             bool first = true;

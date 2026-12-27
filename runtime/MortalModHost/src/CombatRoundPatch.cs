@@ -103,10 +103,11 @@ namespace MortalModHost
                 switch (line.Speaker)
                 {
                     case "player":
-                        yield return player.Say(line.Text);
+                        yield return GameplaySession.HasSelectedCombatPlayer
+                            ? SayAsFighter(player, line.Text, true) : player.Say(line.Text);
                         break;
                     case "enemy":
-                        yield return SayAsOpponent(enemy, line.Text);
+                        yield return SayAsFighter(enemy, line.Text, false);
                         break;
                     default:
                         yield return CombatGuestDialogue.Say(manager, line);
@@ -128,18 +129,19 @@ namespace MortalModHost
             }
         }
 
-        private static IEnumerator SayAsOpponent(CombatActionController enemy, string text)
+        private static IEnumerator SayAsFighter(CombatActionController actor, string text, bool player)
         {
-            IEnumerator dialogue = enemy.Say(text);
+            IEnumerator dialogue = actor.Say(text);
             if (!dialogue.MoveNext()) yield break;
-            var panel = Traverse.Create(enemy).Field("_dialog").GetValue<CombatDialogUI>();
+            var panel = Traverse.Create(actor).Field("_dialog").GetValue<CombatDialogUI>();
             // The native panel otherwise looks up the cloned template's name and head image.
             Traverse fields = Traverse.Create(panel);
-            fields.Field("_nameText").GetValue<Text>().text = enemy.CharacterName;
-            if (CombatCharacterPolicy.IsUserCharacter(GameplaySession.ConfigString("character")))
+            fields.Field("_nameText").GetValue<Text>().text = actor.CharacterName;
+            if (player || CombatCharacterPolicy.IsUserCharacter(GameplaySession.ConfigString("character")))
             {
                 Image icon = fields.Field("_iconImage").GetValue<Image>();
-                icon.sprite = CombatCustomAvatarPatch.LastIdleSprite;
+                icon.sprite = player ? CombatCustomAvatarPatch.PlayerIdleSprite
+                    : CombatCustomAvatarPatch.LastIdleSprite;
                 icon.preserveAspect = true;
             }
             do { yield return dialogue.Current; } while (dialogue.MoveNext());
