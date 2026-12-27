@@ -3049,9 +3049,9 @@ impl Preview {
             }
         }
         if node["type"] == "combat"
-            && (node["character"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("user:"))
+            && (["character", "player_character"]
+                .iter()
+                .any(|&field| text(node, field).starts_with("user:"))
                 || [
                     "background_width",
                     "background_height",

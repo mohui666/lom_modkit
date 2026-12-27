@@ -127,6 +127,9 @@ pub(super) fn show(
             .any(|(_, keys)| keys.contains(&field[0].as_str().unwrap()))
     }) {
         changed |= draw(ui, node, field);
+        if field[0] == "character" {
+            ui.small(crate::i18n::key("usability.combat.roles"));
+        }
         if field[0] == "background" {
             changed |= layout_controls(ui, node);
             ui.small(crate::i18n::key("editor.combat.background_hint"));

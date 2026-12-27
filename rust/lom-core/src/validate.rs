@@ -713,6 +713,13 @@ pub(crate) fn needs_authoring_host(story: &Value) -> bool {
 }
 
 pub(crate) const COMBAT_DRAW_MIN_HOST: &str = "1.6.27";
+pub(crate) const COMBAT_PLAYER_MIN_HOST: &str = "1.9.1";
+
+pub(crate) fn uses_combat_player(story: &Value) -> bool {
+    array(&story["nodes"]).iter().any(|node| {
+        node["type"] == "combat" && !matches!(s(node, "player_character"), "" | "player")
+    })
+}
 
 pub(crate) fn uses_combat_draw(story: &Value) -> bool {
     array(&story["nodes"]).iter().any(|node| {
@@ -747,6 +754,17 @@ pub(crate) fn uses_extended_combat(node: &Value) -> bool {
 }
 
 fn combat(n: &Value, catalog: &Value) -> Result<()> {
+    if let Some(actor) = n.get("player_character") {
+        if user(actor) {
+            user_ref(actor, "player_character")?;
+        } else {
+            ensure!(
+                actor == "" || actor == "player" || (SCRIPT_ID.is_match(string(actor))
+                    && array(&catalog["characters"]).iter().any(|entry| entry["id"] == *actor)),
+                "player_character 请为我方选择有效的官方人物或作品角色，留空使用赵活"
+            );
+        }
+    }
     for &field in COMBAT_LAYOUT {
         if !has(n, field) {
             continue;

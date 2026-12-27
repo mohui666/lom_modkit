@@ -1653,6 +1653,10 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
         "combat" | "battle" => {
             let mut config = node.clone();
             let encoded = if kind == "combat" {
+                // The default selection must produce the same Lua as pre-selector projects.
+                if config["player_character"] == "player" {
+                    config.as_object_mut().unwrap().remove("player_character");
+                }
                 if !has(&config, "background") {
                     config["background"] = json!("center");
                 }
@@ -1660,6 +1664,7 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                     &config,
                     &[
                         "character",
+                        "player_character",
                         "background",
                         "music",
                         "enemy_width",

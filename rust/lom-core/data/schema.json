@@ -462,6 +462,7 @@
         "lose": "idstr"
       },
       "optional": {
+        "player_character": "str",
         "background": "str",
         "music": "str",
         "enemy_width": "num",

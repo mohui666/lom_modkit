@@ -2350,8 +2350,14 @@
       "label": "决斗（一对一）",
       "fields": [
         [
+          "player_character",
+          "我方角色",
           "character",
-          "人物（只决定战斗动画）",
+          true
+        ],
+        [
+          "character",
+          "敌方角色",
           "character",
           false
         ],
@@ -2594,127 +2600,127 @@
         ],
         [
           "player_max_health",
-          "赵活最大血量",
+          "我方最大血量",
           "int",
           true
         ],
         [
           "player_health",
-          "赵活初始血量",
+          "我方初始血量",
           "int",
           true
         ],
         [
           "player_max_stamina",
-          "赵活最大气力",
+          "我方最大气力",
           "int",
           true
         ],
         [
           "player_stamina",
-          "赵活初始气力",
+          "我方初始气力",
           "int",
           true
         ],
         [
           "player_stamina_power",
-          "赵活内力（雷达）",
+          "我方内力（雷达）",
           "int",
           true
         ],
         [
           "player_strength",
-          "赵活体力",
+          "我方体力",
           "int",
           true
         ],
         [
           "player_internal",
-          "赵活阴阳内功",
+          "我方阴阳内功",
           "int",
           true
         ],
         [
           "player_dexterity",
-          "赵活轻功",
+          "我方轻功",
           "int",
           true
         ],
         [
           "player_talking",
-          "赵活嘴力",
+          "我方嘴力",
           "int",
           true
         ],
         [
           "player_defence",
-          "赵活防御",
+          "我方防御",
           "int",
           true
         ],
         [
           "player_sword",
-          "赵活刀剑",
+          "我方刀剑",
           "int",
           true
         ],
         [
           "player_fist",
-          "赵活拳掌",
+          "我方拳掌",
           "int",
           true
         ],
         [
           "player_martial_weapon",
-          "赵活暗器",
+          "我方暗器",
           "int",
           true
         ],
         [
           "player_mental",
-          "赵活心相",
+          "我方心相",
           "int",
           true
         ],
         [
           "player_poison_resist",
-          "赵活抗毒",
+          "我方抗毒",
           "int",
           true
         ],
         [
           "player_paralyzed_resist",
-          "赵活抗麻",
+          "我方抗麻",
           "int",
           true
         ],
         [
           "player_disposition",
-          "赵活性情",
+          "我方性情",
           "int",
           true
         ],
         [
           "player_behaviour",
-          "赵活处世",
+          "我方处世",
           "int",
           true
         ],
         [
           "player_karma",
-          "赵活道德",
+          "我方道德",
           "int",
           true
         ],
         [
           "player_training",
-          "赵活修养",
+          "我方修养",
           "int",
           true
         ],
         [
           "player_talents",
-          "赵活决斗技能",
+          "我方决斗技能",
           "combat_talents",
           true
         ],

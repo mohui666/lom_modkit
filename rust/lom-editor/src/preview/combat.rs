@@ -22,18 +22,19 @@ fn fit(canvas: Rect, image: Vec2, scale: f32) -> Rect {
 impl Preview {
     pub(super) fn show_combat(&mut self, ui: &mut egui::Ui, p: &Project, node: &Value) {
         let actor = text(node, "character");
+        let player = text(node, "player_character");
         let custom = actor.starts_with("user:");
         let bg = node["background"].as_str().unwrap_or("center");
         let missing_bg =
             bg.starts_with("combat:") && !self.mapping["combat_backgrounds"][bg].is_string();
-        let id = ui.make_persistent_id(("combat-frame", text(node, "id"), actor));
+        let id = ui.make_persistent_id(("combat-frame", text(node, "id"), actor, player));
         let mut frame = ui
             .data(|data| data.get_temp::<usize>(id))
             .unwrap_or_default()
             .min(3);
         let names = ["idle", "attack", "hurt", "defence"];
         if !self.stage_only {
-            if custom {
+            if custom || player.starts_with("user:") {
                 ui.horizontal_wrapped(|ui| {
                     for (i, name) in names.iter().enumerate() {
                         ui.selectable_value(&mut frame, i, key(&format!("combat.{name}")));
@@ -76,18 +77,29 @@ impl Preview {
                 Color32::WHITE,
             );
         }
-        if !custom {
-            return;
-        }
         // Reference pose observed in the 16:9 Combat scene. Native camera
         // perspective varies across moves, so this is a framing aid only.
         let unit = screen.height();
+        let frame_id = format!("@combat:{}", names[frame]);
+        if player.starts_with("user:") {
+            if let Some((tex, _)) = self.texture(ui.ctx(), p, player, true, &frame_id) {
+                let left = Rect::from_center_size(
+                    screen.center() + unit * Vec2::new(-0.397, -0.069),
+                    Vec2::new(0.424, 0.475) * unit,
+                );
+                let mut mirrored = uv();
+                std::mem::swap(&mut mirrored.min.x, &mut mirrored.max.x);
+                painter.image(tex.id(), fit(left, tex.size_vec2(), 1.), mirrored, Color32::WHITE);
+            }
+        }
+        if !custom {
+            return;
+        }
         let base = Rect::from_center_size(
             screen.center() + unit * Vec2::new(0.397, -0.069),
             Vec2::new(0.424, 0.475) * unit,
         );
         let canvas = layer(base, node, "enemy");
-        let frame_id = format!("@combat:{}", names[frame]);
         let mut overflow = false;
         if let Some((tex, _)) = self.texture(ui.ctx(), p, actor, true, &frame_id) {
             let image = fit(canvas, tex.size_vec2(), pct(node, "enemy_scale", 100));

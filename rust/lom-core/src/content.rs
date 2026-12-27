@@ -925,6 +925,9 @@ pub fn gameplay_references(node: &Value) -> Vec<(&str, &'static str, &str)> {
             }
         }
         "combat" => {
+            if let Some(actor) = node["player_character"].as_str().filter(|v| !v.is_empty()) {
+                refs.push((actor, "character", ""));
+            }
             for row in node["round_dialogues"].as_array().into_iter().flatten() {
                 if let Some(character) = row["character"].as_str() {
                     refs.push((character, "character", ""));

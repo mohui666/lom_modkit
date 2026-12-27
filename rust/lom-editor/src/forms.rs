@@ -2895,6 +2895,7 @@ fn absent_label(node: &Value, key: &str, kind: &str) -> String {
         return crate::i18n::key("workspace.form.bubble_follow");
     }
     tr(match (node["type"].as_str().unwrap_or(""), key, kind) {
+        ("combat", "player_character", _) => "赵活（默认）",
         ("dim", "mode", _) => "持续保持",
         ("effect", "space", _) => "世界坐标（兼容旧项目）",
         ("mood", "character", _) => "全场自动气泡",
@@ -7243,6 +7244,32 @@ mod game_flag_catalog_tests {
 #[cfg(test)]
 mod background_catalog_tests {
     use super::*;
+
+    #[test]
+    fn duel_selectors_are_independent_and_preserve_a_missing_player() {
+        let catalog = Catalog::new();
+        let fields = &catalog.schema["NODE_SCHEMAS"]["combat"]["fields"];
+        for (key, optional) in [("player_character", true), ("character", false)] {
+            assert!(fields.as_array().unwrap().iter().any(|field| {
+                field[0] == key && field[2] == "character" && field[3] == optional
+            }));
+        }
+        for player in [None, Some("special829"), Some("brother1")] {
+            let mut node = catalog.new_node("combat", "duel".into());
+            node["character"] = json!("brother1");
+            if let Some(id) = player {
+                node["player_character"] = json!(id);
+            }
+            let before = node.clone();
+            let ctx = egui::Context::default();
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(!catalog.node_form(ui, &mut node, &[], &[]).changed);
+                });
+            });
+            assert_eq!(node, before);
+        }
+    }
 
     #[test]
     fn combat_background_picker_merges_official_views_without_exposing_duel_sprites_in_scene_choices(
