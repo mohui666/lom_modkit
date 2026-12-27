@@ -19,6 +19,14 @@ fn fit(canvas: Rect, image: Vec2, scale: f32) -> Rect {
     Rect::from_center_size(canvas.center(), image * factor * scale)
 }
 
+fn fighter_uv(meta: &Value, player: bool) -> Rect {
+    let mut rect = uv();
+    if (meta["art_facing"] == "right") != player {
+        std::mem::swap(&mut rect.min.x, &mut rect.max.x);
+    }
+    rect
+}
+
 impl Preview {
     pub(super) fn show_combat(&mut self, ui: &mut egui::Ui, p: &Project, node: &Value) {
         let actor = text(node, "character");
@@ -82,14 +90,17 @@ impl Preview {
         let unit = screen.height();
         let frame_id = format!("@combat:{}", names[frame]);
         if player.starts_with("user:") {
-            if let Some((tex, _)) = self.texture(ui.ctx(), p, player, true, &frame_id) {
+            if let Some((tex, meta)) = self.texture(ui.ctx(), p, player, true, &frame_id) {
                 let left = Rect::from_center_size(
                     screen.center() + unit * Vec2::new(-0.397, -0.069),
                     Vec2::new(0.424, 0.475) * unit,
                 );
-                let mut mirrored = uv();
-                std::mem::swap(&mut mirrored.min.x, &mut mirrored.max.x);
-                painter.image(tex.id(), fit(left, tex.size_vec2(), 1.), mirrored, Color32::WHITE);
+                painter.image(
+                    tex.id(),
+                    fit(left, tex.size_vec2(), 1.),
+                    fighter_uv(&meta, true),
+                    Color32::WHITE,
+                );
             }
         }
         if !custom {
@@ -101,9 +112,9 @@ impl Preview {
         );
         let canvas = layer(base, node, "enemy");
         let mut overflow = false;
-        if let Some((tex, _)) = self.texture(ui.ctx(), p, actor, true, &frame_id) {
+        if let Some((tex, meta)) = self.texture(ui.ctx(), p, actor, true, &frame_id) {
             let image = fit(canvas, tex.size_vec2(), pct(node, "enemy_scale", 100));
-            painter.image(tex.id(), image, uv(), Color32::WHITE);
+            painter.image(tex.id(), image, fighter_uv(&meta, false), Color32::WHITE);
             overflow = !screen.expand(0.5).contains_rect(image)
                 || !canvas.expand(0.5).contains_rect(image);
         }
@@ -139,6 +150,17 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duel_art_faces_the_opponent_on_either_side() {
+        for right in [false, true] {
+            let meta = json!({"art_facing": if right { "right" } else { "left" }});
+            let left_slot = fighter_uv(&meta, true);
+            let right_slot = fighter_uv(&meta, false);
+            assert_eq!(left_slot.min.x < left_slot.max.x, right);
+            assert_eq!(right_slot.min.x < right_slot.max.x, !right);
+        }
+    }
 
     #[test]
     fn frames_retain_their_own_size_and_shared_center() {

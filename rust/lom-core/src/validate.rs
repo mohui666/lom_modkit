@@ -759,8 +759,12 @@ fn combat(n: &Value, catalog: &Value) -> Result<()> {
             user_ref(actor, "player_character")?;
         } else {
             ensure!(
-                actor == "" || actor == "player" || (SCRIPT_ID.is_match(string(actor))
-                    && array(&catalog["characters"]).iter().any(|entry| entry["id"] == *actor)),
+                actor == ""
+                    || actor == "player"
+                    || (SCRIPT_ID.is_match(string(actor))
+                        && array(&catalog["characters"])
+                            .iter()
+                            .any(|entry| entry["id"] == *actor)),
                 "player_character 请为我方选择有效的官方人物或作品角色，留空使用赵活"
             );
         }

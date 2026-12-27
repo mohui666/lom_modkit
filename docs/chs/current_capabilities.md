@@ -94,7 +94,7 @@ Swift 外壳与原生 Liquid Glass 尚未完成。当前浅色面板和正常系
 - `enemy`：`ModifyEnemyTeam` / `ModifyEnemyLevel` / `ModifyEnemyPeople` / `ModifyEnemyId`；
 - `battle_skill`：`SetPlayerBattleSkill` / `SetBattleSkillActive` / `ResetBattleSkill`；
 - `goto_scene`：只用于普通场景跳转，不再向作者暴露 Combat / Battle 场景预设。
-- `combat`：人物决定姓名与四类动画；背景从官方 `views` 与 28 张决斗专用背景独立选择，专用 `combat:` ID 需要 Host 1.6.2。普通／入魔小梅等同名形态按剧情立绘与决斗资源关联解析，不绑定固定原版 CL。对手 HP、气力、六维、评语、技能、天赋和行动概率由节点填写。赵活的 `player_*` 覆盖写入本场 Combat 基准值，生命仍先按原版 `GameStat.FinalValue`（含体力和被动）结算，再叠加 `player_max_health`，不会覆盖原版加成或重复累加。无独立四帧时回退 normal 立绘并钉在官方待机中心。临时关卡清空原版事件及胜负、条件结果旗标，胜负来自 `CombatManager.GameOver(bool)`。
+- `combat`：我方（`player_character`）和敌方（`character`）可分别指定原版人物或作品人物。自选我方需要 Host 1.9.1，使用独立的本场数值和技能。我方留空或指定 `player` 时沿用原版赵活。背景从官方 `views` 与 28 张决斗专用背景独立选择，专用 `combat:` ID 需要 Host 1.6.2。普通／入魔小梅等同名形态按剧情立绘与决斗资源关联解析，不绑定固定原版 CL。对手 HP、气力、六维、评语、技能、天赋和行动概率由节点填写。使用原版赵活时，`player_*` 覆盖写入本场 Combat 基准值，生命仍先按原版 `GameStat.FinalValue`（含体力和被动）结算，再叠加 `player_max_health`，不会覆盖原版加成或重复累加。无独立四帧时回退 normal 立绘并钉在官方待机中心。临时关卡清空原版事件及胜负、条件结果旗标，胜负来自 `CombatManager.GameOver(bool)`。
 - `battle`：每个附加阵营单独设人数，该方总人数 = 阵营人数 + 具名角色。可选 `title`（`ReadyPanel`）、`friend_health` / `enemy_health`（克隆 `HealthData`）。具名角色必须能对应原版可生成 preset 或 catalog 里已核实的 Battle Animator。不暴露地图、中立路人和技能预设。
 - `battle_result`：按包完整 SHA-256、剧情 id 和可选 Combat/Battle 类型读取 Host 的最后真实结果，只提供已验证的 win/lose 分支。
 - `reward`：把现有 `stat` / `affinity` / `talent` / `item` / `flag` 原子接口聚合为 1~32 项奖励。

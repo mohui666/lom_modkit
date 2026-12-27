@@ -402,14 +402,16 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let output = labels(draw(&mut node));
+        assert!(output.iter().any(|text| text.starts_with("我方角色")));
+        assert!(output.iter().any(|text| text.starts_with("敌方角色")));
         assert!(output.iter().any(|text| text.starts_with("对手最大血量")));
-        assert!(!output.iter().any(|text| text.starts_with("赵活初始血量")));
+        assert!(!output.iter().any(|text| text.starts_with("我方初始血量")));
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::new("problem-field"), "player_health".to_owned())
         });
         draw(&mut node);
         let output = labels(draw(&mut node));
-        assert!(output.iter().any(|text| text.starts_with("赵活初始血量")));
+        assert!(output.iter().any(|text| text.starts_with("我方初始血量")));
         assert_eq!(node, original);
     }
 
