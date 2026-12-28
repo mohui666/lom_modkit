@@ -63,6 +63,10 @@ namespace MortalModHost
         private static LuaEnvironment _activeDevelopmentEnvironment;
         private static LuaManager _activeDevelopmentManager;
 
+        // After StoryEntryExecutePatch (First), before Binarizer's normal-priority
+        // redirect. Release the outgoing MOD environment before it starts the
+        // next original chapter, including exits from a replaced menu.
+        [HarmonyPriority(Priority.High)]
         private static bool Prefix(LuaManager __instance, out string __state)
         {
             __state = null;
@@ -81,7 +85,7 @@ namespace MortalModHost
                 }
                 scriptName = duel.RegisteredName;
             }
-            else if (ModRegistry.TryGetVanillaOverride(scriptName, ModPlayModeSession.Allows, out replacementName))
+            else if (ModRegistry.TryGetActiveVanillaOverride(scriptName, out replacementName))
                 scriptName = replacementName;
             string lua;
             if (!ModRegistry.TryGetLuaByRegisteredName(scriptName, out lua))

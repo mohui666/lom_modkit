@@ -110,6 +110,13 @@ namespace MortalModHost
             }
         }
 
+        // Both the Host and external loader guards must agree on who owns this
+        // exact chapter. Re-evaluate after a mode change or a registry rebuild.
+        internal static bool TryGetActiveVanillaOverride(string original, out string registered)
+        {
+            return TryGetVanillaOverride(original, ModPlayModeSession.Allows, out registered);
+        }
+
         internal static bool TryGetVanillaOverride(string original, Func<ModPackage, bool> allows, out string registered)
         {
             registered = null;

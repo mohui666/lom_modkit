@@ -27,6 +27,7 @@ namespace MortalModHost
     /// </summary>
     [BepInPlugin(GUID, NAME, VERSION)]
     [BepInDependency(CoffeeCompanionCompatibility.Guid, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency(BinarizerCompatibility.Guid, BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BaseUnityPlugin
     {
         public const string GUID = "com.mohui666.mortalmodhost";
@@ -515,6 +516,7 @@ namespace MortalModHost
                 var harmony = new Harmony(GUID);
                 harmony.PatchAll(); // patch 本程序集全部 [HarmonyPatch] 类
                 CoffeeCompanionCompatibility.Install(harmony, Logger);
+                BinarizerCompatibility.Install(harmony, Logger);
                 MoveCoffeeDefaultHotkeys();
                 Logger.LogInfo("菜单热键：" + _menuHotkey.Value
                     + "；原版剧情开关热键：" + _vanillaStoryHotkey.Value);
