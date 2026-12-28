@@ -568,6 +568,7 @@ impl App {
                             ui.close();
                             self.tools_panel.open_help();
                         }
+                        self.log_panel.button(ui);
                         if ui.button(crate::i18n::key("feedback.title")).clicked() {
                             ui.close();
                             self.open_feedback(None);
@@ -820,6 +821,9 @@ impl App {
         self.leave_desk();
         self.flush();
         self.preview.cancel_layout_drag();
+        crate::editor_log::operation!("navigate",section=match section {
+            Section::Story=>"story",Section::Materials=>"materials",Section::Game=>"game",Section::Release=>"release"
+        });
         match section {
             Section::Story => self.center = Center::Node,
             Section::Materials => self.center = Center::Assets,

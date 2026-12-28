@@ -1,6 +1,6 @@
 # 当前能力与边界
 
-本文介绍 **1.9.1** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.9.1 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.1) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+本文介绍 **1.9.2** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.9.2 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.2) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
 
 开发工具可停靠或浮动，入口和操作见[开发者工具](developer.md)。作品素材页支持独立填写物品说明与用途。F5 条件断点、选项和监视记录需要 Host 1.9.0 或更高版本。
 

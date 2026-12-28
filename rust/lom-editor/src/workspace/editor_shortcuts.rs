@@ -80,6 +80,19 @@ impl App {
         let Some(action) = action else {
             return false;
         };
+        crate::editor_log::operation!(
+            "shortcut",
+            action = match &action {
+                Action::Duplicate => "duplicate",
+                Action::Up => "up",
+                Action::Down => "down",
+                Action::Dialogue => "dialogue",
+                Action::DialogueBatch => "dialogue-batch",
+                Action::SelectAll => "select-all",
+                Action::Find => "find",
+                Action::Preview => "preview",
+            }
+        );
         match action {
             Action::Duplicate => self.duplicate_steps(),
             Action::Up => {

@@ -568,6 +568,8 @@ impl App {
             self.selected = 0;
             self.center = Center::Node;
             self.vanilla.open_routes();
+        } else if self.project.manifest["play_mode"] == "addon" {
+            self.choose_original(true);
         } else {
             self.request(Pending::OpenVanillaRoutes, ctx);
         }
@@ -642,6 +644,8 @@ impl App {
         }
     }
     pub(super) fn install(&mut self, mut p: Project) {
+        self.original_picker = None;
+        crate::editor_log::operation!("project.install", chapters = p.stories.len());
         p.prepare_editable_steps();
         self.preview.cancel_layout_drag();
         self.reset_save_project();
@@ -785,6 +789,7 @@ impl App {
         }
     }
     pub(super) fn export_confirmed(&mut self) {
+        crate::editor_log::operation!("export.request");
         if !self.check_before_run_or_export() {
             return;
         }
@@ -796,7 +801,14 @@ impl App {
             ))
             .save_file()
         {
-            match self.project.export(&path) {
+            let started = std::time::Instant::now();
+            let result = self.project.export(&path);
+            crate::editor_log::operation!(
+                "export.finish",
+                ok = result.is_ok(),
+                ms = started.elapsed().as_millis()
+            );
+            match result {
                 Ok(p) => {
                     self.remember_export_directory(&path);
                     self.status = format!("已导出 {}", p.display());

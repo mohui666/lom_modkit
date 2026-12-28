@@ -193,6 +193,9 @@ fn operation_title(operation: &Value) -> String {
     }
 }
 pub fn summary(node: &Value) -> String {
+    if let Some((target,true))=instructions::chapter_target(node){
+        return format!("{} → {target}",key("jump.now"));
+    }
     match node["type"].as_str().unwrap_or("") {
         "native_branch" => {
             let descriptor = &node["_editor"]["native_condition"];
@@ -339,6 +342,10 @@ fn decision_summary(decision: &Value, operations: &[Value]) -> String {
 }
 
 pub fn show(ui: &mut Ui, node: &mut Value) -> bool {
+    if let Some((target,true))=instructions::chapter_target(node) {
+        ui.label(format!("{} → {target}",key("jump.now")));
+        return false;
+    }
     match node["type"].as_str().unwrap_or("") {
         "native_branch" => edit_field(ui, &key("native.form.condition"), node, "condition", 0),
         "native_action" => {
@@ -686,6 +693,9 @@ fn edit_literal(ui: &mut Ui, expression: &mut Value) -> bool {
 }
 fn edit_call(ui: &mut Ui, expression: &mut Value, depth: usize) -> bool {
     let function = call_name(expression);
+    if function == "luamanager.SetNextScript" {
+        ui.label(key("native.form.next_original_hint"));
+    }
     if function == "runwait" && expression["args"][0]["kind"] == "call" {
         let mut changed = false;
         let current = call_name(&expression["args"][0]);

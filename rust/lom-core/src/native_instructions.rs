@@ -279,6 +279,53 @@ fn split_operations(ops: Vec<Value>) -> Vec<Vec<Value>> {
     split
 }
 
+/// Only literal targets can be replaced without destroying a computed expression.
+pub fn chapter_target(node: &Value) -> Option<(&str, bool)> {
+    if node["type"] != "native_action" {
+        return None;
+    }
+    let ops = node["operations"].as_array()?;
+    let immediate = match ops.as_slice() {
+        [_] => false,
+        [_, tail] if tail["kind"] == "return" && is_call(&tail["value"], "Init", 0) => true,
+        _ => return None,
+    };
+    let expr = &ops[0]["expression"];
+    if ops[0]["kind"] != "call"
+        || !is_call(expr, "SetNextScript", 1)
+        || expr["args"][0]["kind"] != "literal"
+    {
+        return None;
+    }
+    Some((expr["args"][0]["value"].as_str()?, immediate))
+}
+fn is_call(expr: &Value, method: &str, count: usize) -> bool {
+    let f = &expr["function"];
+    expr["kind"] == "call"
+        && f["kind"] == "member"
+        && f["field"] == method
+        && f["object"]["kind"] == "name"
+        && f["object"]["name"] == "luamanager"
+        && expr["args"].as_array().is_some_and(|v| v.len() == count)
+}
+pub fn loads_chapter(node: &Value) -> bool {
+    node["type"] == "native_action"
+        && node["operations"].as_array().is_some_and(|ops| {
+            ops.iter()
+                .any(|op| is_call(&op["expression"], "Init", 0) || is_call(&op["value"], "Init", 0))
+        })
+}
+pub fn chapter_operations(target: &str, immediate: bool) -> Value {
+    let mut ops = vec![action(call(
+        "luamanager.SetNextScript",
+        vec![literal(target)],
+    ))];
+    if immediate {
+        ops.push(json!({"kind":"return","value":call("luamanager.Init",vec![])}));
+    }
+    Value::Array(ops)
+}
+
 /// A named flowchart effect has a single form with its parameter bindings.
 /// Other calls, assignments and returns must have their own editable steps.
 pub fn needs_split(node: &Value) -> bool {
@@ -286,6 +333,7 @@ pub fn needs_split(node: &Value) -> bool {
         && node["operations"]
             .as_array()
             .is_some_and(|ops| ops.len() > 1 && display_block(ops).is_none())
+        && chapter_target(node).is_none()
 }
 
 /// Only normalize the editable tree after verifying the original package.
@@ -515,8 +563,10 @@ mod tests {
     #[test]
     fn old_compound_step_splits_once_without_moving_links_or_losing_range_ends() {
         let ops: Vec<_> = (1..=12)
-            .map(|i| json!({"kind":"assign","target":{"kind":"name","name":"x"},
-                           "value":{"kind":"literal","value":i}}))
+            .map(|i| {
+                json!({"kind":"assign","target":{"kind":"name","name":"x"},
+                           "value":{"kind":"literal","value":i}})
+            })
             .collect();
         let mut story = json!({
             "start":"entry",

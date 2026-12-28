@@ -94,6 +94,31 @@ fn normalize(text: &str) -> String {
         .trim()
         .to_owned()
 }
+// Never return display text. Only identifiers from embedded, non-template UI strings.
+pub(crate) fn operation_key(label: &str) -> Option<&'static str> {
+    static INDEX: OnceLock<std::collections::HashMap<&'static str, &'static str>> = OnceLock::new();
+    INDEX
+        .get_or_init(|| {
+            let mut keys = std::collections::HashMap::new();
+            for dict in dictionaries() {
+                for (key, value) in dict.as_object().unwrap() {
+                    if let Some(value) =
+                        value.as_str().filter(|v| !v.is_empty() && !v.contains('{'))
+                    {
+                        if key
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                        {
+                            keys.entry(value).or_insert(key.as_str());
+                        }
+                    }
+                }
+            }
+            keys
+        })
+        .get(label)
+        .copied()
+}
 pub fn key(name: &str) -> String {
     key_ref(name).to_owned()
 }

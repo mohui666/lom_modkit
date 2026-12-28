@@ -165,6 +165,7 @@ pub struct ToolsPanel {
     job: Option<mpsc::Receiver<JobEvent>>,
     report_title: String,
     job_title: String,
+    job_started: Option<std::time::Instant>,
     report_open: bool,
     help_open: bool,
     help: crate::help::HelpDocument,
@@ -246,6 +247,7 @@ impl Default for ToolsPanel {
             job: None,
             report_title: String::new(),
             job_title: String::new(),
+            job_started: None,
             report_open: false,
             help_open: false,
             help: Default::default(),
@@ -418,6 +420,8 @@ impl ToolsPanel {
         let (tx, rx) = mpsc::channel();
         self.cancel.store(false, Ordering::Relaxed);
         self.report_title = title.into();
+        self.job_started = Some(std::time::Instant::now());
+        crate::editor_log::operation!("job.start", job = crate::editor_log::alias(title));
         self.job_title = title.into();
         self.report = Value::Null;
         self.progress = Value::Null;
@@ -438,6 +442,15 @@ impl ToolsPanel {
         self.present(title, value);
     }
     pub fn present(&mut self, title: &str, value: Value) {
+        if let Some(error) = value["error"].as_str() {
+            log::error!("tool {title}: {error}");
+        } else {
+            crate::editor_log::operation!(
+                "tool.finish",
+                tool = crate::editor_log::alias(title),
+                ok = value["ok"].as_bool().unwrap_or(true)
+            );
+        }
         self.report = value;
         self.report_title = title.into();
         self.report_open = true;
@@ -592,10 +605,30 @@ impl ToolsPanel {
                 break;
             };
             match receiver.try_recv() {
-                Ok(JobEvent::Progress(value)) => self.progress = value,
+                Ok(JobEvent::Progress(value)) => {
+                    crate::editor_log::operation!(
+                        "job.progress",
+                        job = crate::editor_log::alias(&self.job_title)
+                    );
+                    self.progress = value;
+                }
                 Ok(JobEvent::Finished(result)) => {
                     self.report_title = self.job_title.clone();
                     self.report = result.unwrap_or_else(|error| json!({"error":error}));
+                    if let Some(error) = self.report["error"].as_str() {
+                        log::error!("job {}: {error}", self.job_title);
+                    }
+                    let ms = self
+                        .job_started
+                        .take()
+                        .map(|t| t.elapsed().as_millis())
+                        .unwrap_or_default();
+                    crate::editor_log::operation!(
+                        "job.finish",
+                        job = crate::editor_log::alias(&self.job_title),
+                        ok = self.report["error"].is_null() && self.report["ok"] != false,
+                        ms = ms
+                    );
                     if self.report["timeline"].is_string() && self.report["ok"] == true {
                         self.movie_ready = self.report["output"].as_str().map(PathBuf::from);
                     }
@@ -633,6 +666,7 @@ impl ToolsPanel {
                     }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
+                    log::error!("job disconnected {}", self.job_title);
                     self.report_title = self.job_title.clone();
                     self.report = json!({"error":"任务连接已中断，请重新执行"});
                     self.job = None;
@@ -2407,6 +2441,7 @@ pub(crate) fn prepare_preview_with_mode(
         }
     }
     let manifest = json!({"format":3,"package_format":3,"story_schema":2,"content_schema":1,"id":game_tools::PREVIEW_ID,"campaign_id":game_tools::PREVIEW_ID,"name":format!("编辑器临时试玩：{script}"),"version":"0.0.0-preview","author":"lom_modkit","description":format!("从 {script}/{node} 开始的临时测试包"),"entry":script,"campaign":{"new_game":true,"disable_official_events":true}});
+    crate::playtest::preview_chapter_targets(&mut preview);
     crate::playtest::replace_manifest(&mut preview.manifest, manifest);
     mode.apply(&mut preview, script, node)?;
     Ok(preview)

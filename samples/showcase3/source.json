@@ -1265,7 +1265,10 @@
         {
           "id": "end1",
           "type": "end",
-          "next_script": "gameplay"
+          "next_script": "gameplay",
+          "_editor": {
+            "note": "章节跳转设置 → 作品章节 → gameplay → 立即跳转"
+          }
         }
       ],
       "start": "initial_time",

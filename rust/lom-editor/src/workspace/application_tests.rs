@@ -761,6 +761,7 @@ fn navigation_frame(
             app.shortcuts(ctx);
             app.toolbar(ctx);
             app.center(ctx);
+            crate::editor_log::interactions(ctx,0);
         },
     )
 }

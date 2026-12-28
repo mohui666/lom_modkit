@@ -279,6 +279,110 @@ fn editor_update_install_uses_the_existing_unsaved_project_decision() {
 }
 
 #[test]
+fn help_menu_offers_recent_logs_without_a_project_change() {
+    use std::io::Read;
+    // Keep the global logger and panic hook out of parallel test cases.
+    if std::env::var_os("LOM_TEST_LOG_CHILD").is_none() {
+        let profile = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "help_menu_offers_recent_logs_without_a_project_change",
+                "--nocapture",
+            ])
+            .env("LOM_TEST_LOG_CHILD", "1")
+            .env("LOCALAPPDATA", profile.path())
+            .env("APPDATA", profile.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let root = profile.path().join("lom_modkit/logs");
+        let read_files = |dir: &std::path::Path, ext: &str| {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.extension().is_some_and(|x| x == ext))
+                .collect::<Vec<_>>()
+        };
+        let logs = read_files(&root, "log");
+        let exports = read_files(&root.join("exports"), "zip");
+        assert_eq!((logs.len(), exports.len()), (1, 1));
+        let disk = std::fs::read_to_string(&logs[0]).unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&exports[0]).unwrap()).unwrap();
+        let mut zipped = String::new();
+        archive
+            .by_index(0)
+            .unwrap()
+            .read_to_string(&mut zipped)
+            .unwrap();
+        for text in [&disk, &zipped] {
+            for sensitive in [
+                "FakeUser",
+                "chapter14",
+                "假对白",
+                "假搜索",
+                "fakeKey",
+                "fakePrivate",
+                "秘密章节",
+            ] {
+                assert!(!text.contains(sensitive), "leaked {sensitive}");
+            }
+            for action in [
+                "F5.event",
+                "chapter.request",
+                "chapter.enter",
+                "chapter.finish",
+                "matched=true",
+                "document",
+                "steps.search",
+                "dialog.error",
+                "logs.export",
+                "timeout=true",
+                "chapter=@",
+            ] {
+                assert!(text.contains(action), "missing {action}: {text}");
+            }
+        }
+        return;
+    }
+    let _guard = crate::editor_log::start().unwrap();
+    let mut probe = crate::editor_log::Panel::default();
+    probe.observe("chapter14", 7, 1, "假搜索");
+    probe.poll(
+        &egui::Context::default(),
+        &mut "假对白".into(),
+        &mut Some(r"C:\Users\FakeUser\秘密章节".into()),
+    );
+    crate::editor_log::playback(
+        &json!({"kind":"enter","script":"chapter14","node":"fakePrivate","timed_out":true,"message":"Bearer fakeKey"}),
+    );
+    log::error!("C:/Users/FakeUser/假对白");
+    let mut fake=Project::new_vanilla_patch("DEMO").unwrap();
+    fake.stories.insert("main".into(),json!({"nodes":[{"id":"fakePrivate","type":"end","next_script":"chapter14"}]}));
+    let source=snapshot(&fake);
+    let mut trace=super::super::chapter_jump::Trace::default();
+    let enter=json!({"kind":"enter","script":"main","node":"fakePrivate"});
+    trace.observe(&enter,&source);
+    trace.observe(&json!({"kind":"enter","script":"chapter14","node":"fakePrivate"}),&source);
+    trace.observe(&enter,&source);
+    trace.observe(&json!({"state":"failed"}),&source);
+    let mut app = app();
+    let before = snapshot(&app.project);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let output = navigation_frame(&mut app, &ctx, vec![]);
+    let event = click_named_option(&output, &crate::i18n::key("menu.help_item"));
+    navigation_frame(&mut app, &ctx, vec![event]);
+    let output = navigation_frame(&mut app, &ctx, vec![]);
+    let event = click_named_option(&output, &crate::i18n::key("logs.export"));
+    navigation_frame(&mut app, &ctx, vec![event]);
+    assert!(before == snapshot(&app.project));
+}
+
+#[test]
 fn file_menu_groups_secondary_actions_without_changing_the_project() {
     let mut app = app();
     let before = snapshot(&app.project);
@@ -701,4 +805,28 @@ fn import_confirmation_generates_unique_identity_and_keeps_display_name() {
     );
     assert!(app.asset_import_dialog.is_none());
     assert!(snapshot(&app.project) == committed);
+}
+
+#[test]
+fn chapter_jump_dialog_routes_a_literal_to_an_authored_chapter_and_undo_restores_it(){
+    let mut app=app();
+    let ctx=egui::Context::default();
+    ctx.enable_accesskit();
+    let literal=json!({"type":"native_action","id":"set","operations":lom_core::native_instructions::chapter_operations("chapter14",false)});
+    app.project.stories.insert("chapter14".into(),json!({"id":"chapter14","title":"Next","story_schema":2,"start":"exit","nodes":[{"id":"exit","type":"end"}]}));
+    app.project.stories.insert("main".into(),json!({"id":"main","story_schema":2,"start":"set","nodes":[literal,{"id":"exit","type":"end"}]}));
+    app.current="main".into();
+    app.center=Center::Node;
+    app.selected=0;
+    app.track();
+    for k in ["jump.open","jump.project","chapter14  Next","jump.now","jump.apply"] {
+        let label=if k.starts_with("jump."){crate::i18n::key(k)}else{k.to_owned()};
+        let output=navigation_frame(&mut app,&ctx,vec![]);
+        let event=click_named_option(&output,&label);
+        navigation_frame(&mut app,&ctx,vec![event]);
+    }
+    assert_eq!(app.story()["nodes"][0]["next_script"],"chapter14");
+    assert_eq!(app.story()["nodes"][0]["type"],"end");
+    app.undo();
+    assert_eq!(app.story()["nodes"][0],literal);
 }

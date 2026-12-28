@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 type Graph = BTreeMap<String, BTreeSet<String>>;
 fn terminal(node: &Value) -> bool {
+    if crate::native_instructions::returns(node) {
+        return true;
+    }
     [
         "end",
         "goto_scene",
@@ -49,7 +52,8 @@ fn reverse(graph: &Graph) -> Graph {
     }
     result
 }
-pub(super) fn flow_issues(stories: &Stories) -> Vec<PreflightIssue> {
+pub(super) fn flow_issues(stories: &Stories, mod_id: &str) -> Vec<PreflightIssue> {
+    let prefix = format!("MOD_{mod_id}_");
     let mut issues = Vec::new();
     let mut chapter_edges: Graph = stories
         .keys()
@@ -78,8 +82,32 @@ pub(super) fn flow_issues(stories: &Stories) -> Vec<PreflightIssue> {
                 )
             })
             .collect();
-        let reached = walk(&graph, [text(story, "start").to_owned()]);
+        // A new setter supersedes the previous target. Stop at terminal steps.
         let reversed = reverse(&graph);
+        let mut loads = BTreeSet::new();
+        if nodes(story).iter().any(|n| {
+            matches!(
+                crate::native_instructions::chapter_target(n),
+                Some((_, false))
+            )
+        }) {
+            let mut stack = Vec::new();
+            let mut stops = BTreeSet::new();
+            for n in nodes(story) {
+                let id = text(n, "id");
+                if crate::native_instructions::chapter_target(n).is_some() || terminal(n) {
+                    stops.insert(id);
+                } else if crate::native_instructions::loads_chapter(n) {
+                    stack.push(id);
+                }
+            }
+            while let Some(id) = stack.pop() {
+                if loads.insert(id) && !stops.contains(id) {
+                    stack.extend(reversed.get(id).into_iter().flatten().map(String::as_str));
+                }
+            }
+        }
+        let reached = walk(&graph, [text(story, "start").to_owned()]);
         if crate::vanilla_import::uses_duel_continuation(story) {
             if let Ok(Some(imported)) = crate::vanilla_import::parse(story) {
                 let steps = nodes(story);
@@ -155,6 +183,45 @@ pub(super) fn flow_issues(stories: &Stories) -> Vec<PreflightIssue> {
                 if node["type"] == "raw" {
                     uncertain.insert(sid.clone());
                 }
+                if let Some((target, immediate)) = crate::native_instructions::chapter_target(node)
+                {
+                    let owned = target.strip_prefix(&prefix);
+                    if target.trim().is_empty() || owned.is_some_and(|id| !stories.contains_key(id))
+                    {
+                        issues.push(PreflightIssue::new(
+                            "warning",
+                            "unknown_script_target",
+                            sid,
+                            nid,
+                            "脚本目标为空或作品章节不存在，请重新选择目标章节",
+                        ));
+                    } else if stories.contains_key(target) && owned.is_none() {
+                        issues.push(PreflightIssue::new("warning","literal_story_target",sid,nid,
+                            "这里使用的是原版脚本名。若要进入同名作品章节，请在跳转设置中选择作品章节"));
+                    }
+                    if !immediate
+                        && !graph
+                            .get(nid)
+                            .into_iter()
+                            .flatten()
+                            .any(|id| loads.contains(id.as_str()))
+                    {
+                        issues.push(PreflightIssue::new(
+                            "warning",
+                            "script_not_loaded",
+                            sid,
+                            nid,
+                            "仅设置了脚本名，后续未发现加载章节的 Init。要直接播放，请选择立即跳转",
+                        ));
+                    }
+                    if immediate {
+                        if let Some(to) = owned.filter(|to| stories.contains_key(*to)) {
+                            chapter_edges.get_mut(sid).unwrap().insert(to.into());
+                            edge_node.insert((sid.clone(), to.to_owned()), nid.to_owned());
+                            continue;
+                        }
+                    }
+                }
                 if terminal(node) {
                     let next = text(node, "next_script");
                     if node["type"] == "end" && stories.contains_key(next) {
@@ -215,4 +282,34 @@ pub(super) fn flow_issues(stories: &Stories) -> Vec<PreflightIssue> {
         ));
     }
     issues
+}
+
+#[cfg(test)]
+mod jump_tests {
+    use super::*;
+    use crate::native_instructions::chapter_operations;
+    use serde_json::json;
+    #[test]
+    fn chapter_jump_checks_targets_and_reachable_loads() {
+        let mut stories = Stories::from([(
+            "main".into(),
+            json!({"start":"set","nodes":[{"id":"set","type":"native_action","operations":chapter_operations("main",false)},{"id":"exit","type":"end"}]}),
+        )]);
+        let codes = |s: &Stories| {
+            flow_issues(s, "demo")
+                .into_iter()
+                .map(|i| i.code)
+                .collect::<Vec<_>>()
+        };
+        assert!(codes(&stories).iter().any(|s| s == "literal_story_target"));
+        assert!(codes(&stories).iter().any(|s| s == "script_not_loaded"));
+        let set = &mut stories.get_mut("main").unwrap()["nodes"][0];
+        set["operations"] = chapter_operations("MOD_demo_main", true);
+        assert!(codes(&stories).iter().any(|s| s == "no_exit_scc"));
+        stories.get_mut("main").unwrap()["nodes"][0]["operations"] =
+            chapter_operations("MOD_demo_missing", false);
+        assert!(codes(&stories).iter().any(|s| s == "unknown_script_target"));
+        stories.get_mut("main").unwrap()["nodes"][1] = json!({"id":"exit","type":"native_action","operations":[{"kind":"call","expression":crate::native_instructions::call_template("luamanager.Init").unwrap()}]});
+        assert!(!codes(&stories).iter().any(|s| s == "script_not_loaded"));
+    }
 }

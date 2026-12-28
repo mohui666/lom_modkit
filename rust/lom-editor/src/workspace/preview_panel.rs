@@ -56,6 +56,7 @@ impl App {
         self.play_mode(from_start, crate::playtest::Mode::Normal);
     }
     pub(super) fn play_mode(&mut self, from_start: bool, mode: crate::playtest::Mode) {
+        crate::editor_log::operation!("F5.request", from_start = from_start);
         if !self.dev_ready_to_write() || !self.apply_pending_drafts() {
             return;
         }
@@ -71,6 +72,11 @@ impl App {
         self.audio.stop();
         self.flush();
         let node = self.playtest_node(from_start);
+        crate::editor_log::operation!(
+            "F5.start",
+            chapter = crate::editor_log::alias(&self.current),
+            node = crate::editor_log::alias(&node)
+        );
         let debug = match self.debug_launch() {
             Ok(debug) => debug,
             Err(error) => {

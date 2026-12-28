@@ -342,7 +342,8 @@ impl Panel {
             self.routes_attempted = false;
             self.job = None;
             self.job_target = None;
-            self.active_target.clear(); self.views.clear();
+            self.active_target.clear();
+            self.views.clear();
         }
         self.focus = Some(bookmark);
         self.filter.clear();
@@ -533,6 +534,142 @@ impl Panel {
             .key
             .as_deref()
     }
+    pub fn jump_target(&mut self, ui: &mut egui::Ui, game: PathBuf, target: &mut String) -> bool {
+        if self.game.as_os_str().is_empty() {
+            self.game = game;
+        }
+        self.poll();
+        if !self.game.as_os_str().is_empty() && !self.catalog_attempted {
+            self.read(ui.ctx(), None);
+        }
+        ui.add(
+            egui::TextEdit::singleline(target)
+                .hint_text(key("vanilla.chapter_search"))
+                .desired_width(f32::INFINITY),
+        );
+        if self.job.is_some() {
+            ui.spinner();
+        }
+        if self.chapters.is_empty() && self.job.is_none() {
+            ui.small(key("vanilla.pick_missing"));
+            if ui.button(key("vanilla.pick_retry")).clicked() {
+                self.read(ui.ctx(), None);
+            }
+        }
+        let matches: Vec<_> = self
+            .chapters
+            .iter()
+            .filter(|t| crate::game_flags::original_chapter_matches(t, "", target.trim()))
+            .collect();
+        egui::ScrollArea::vertical().max_height(180.0).show_rows(
+            ui,
+            ui.text_style_height(&egui::TextStyle::Button) + 6.0,
+            matches.len(),
+            |ui, range| {
+                for i in range {
+                    let id = matches[i];
+                    if ui.selectable_label(target == id, id).clicked() {
+                        target.clone_from(id);
+                    }
+                }
+            },
+        );
+        lom_core::vanilla_patch::valid_target(target.trim())
+            && (self.chapters.is_empty() || self.chapters.iter().any(|t| t == target.trim()))
+    }
+
+    pub fn pick_target(
+        &mut self,
+        ui: &mut egui::Ui,
+        game: PathBuf,
+        search: &mut String,
+        imported: &[String],
+        routes: bool,
+    ) -> Option<String> {
+        if self.game.as_os_str().is_empty() {
+            self.game = game;
+        }
+        self.poll();
+        if !self.game.as_os_str().is_empty() && !self.catalog_attempted {
+            self.read(ui.ctx(), None);
+        }
+        ui.label(key("vanilla.pick_hint"));
+        let input = ui.add(
+            egui::TextEdit::singleline(search)
+                .hint_text(key("vanilla.chapter_search"))
+                .desired_width(f32::INFINITY),
+        );
+        if input.changed() {
+            crate::editor_log::operation!("original.search");
+        }
+        let query = search.trim();
+        let mut selected = None;
+        let known = |s: &str| imported.iter().any(|t| t.eq_ignore_ascii_case(s));
+        let valid = lom_core::vanilla_patch::valid_target(query)
+            && (!routes || !known(query))
+            && (self.chapters.is_empty()
+                || known(query)
+                || self.chapters.iter().any(|s| s.eq_ignore_ascii_case(query)));
+        if self.job.is_some() {
+            ui.spinner();
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        if self.chapters.is_empty() && self.job.is_none() {
+            ui.label(key("vanilla.pick_missing"));
+            if !self.game.as_os_str().is_empty() && ui.button(key("vanilla.pick_retry")).clicked() {
+                self.read(ui.ctx(), None);
+            }
+        }
+        let filtered: Vec<_> = imported
+            .iter()
+            .filter(|_| !routes)
+            .chain(self.chapters.iter().filter(|t| !known(t)))
+            .filter(|t| crate::game_flags::original_chapter_matches(t, "", query))
+            .collect();
+        if filtered.is_empty() && self.job.is_none() && !self.chapters.is_empty() {
+            ui.label(key("vanilla.pick_empty"));
+        }
+        egui::ScrollArea::vertical().max_height(220.).show_rows(
+            ui,
+            ui.spacing().interact_size.y,
+            filtered.len(),
+            |ui, range| {
+                for index in range {
+                    let id = filtered[index];
+                    let label = if known(id) {
+                        format!("{} · {}", id, key("vanilla.pick_existing"))
+                    } else {
+                        id.clone()
+                    };
+                    if ui.selectable_label(false, label).clicked() {
+                        selected = Some(id.clone());
+                    }
+                }
+            },
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(valid, egui::Button::new(key("vanilla.pick_open")))
+                .clicked()
+                || (valid && input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+            {
+                selected = Some(
+                    self.chapters
+                        .iter()
+                        .find(|s| s.eq_ignore_ascii_case(query))
+                        .cloned()
+                        .unwrap_or_else(|| query.to_owned()),
+                );
+            }
+            if ui.button(crate::i18n::tr("取消")).clicked() {
+                ui.close();
+            }
+        });
+        selected
+    }
+
     pub fn next_target(&self, used: &BTreeSet<String>) -> Option<String> {
         self.chapters
             .iter()
@@ -634,6 +771,13 @@ impl Panel {
         };
         self.job = None;
         let requested_target = self.job_target.take();
+        match &result {
+            Ok(_) => crate::editor_log::operation!(
+                "original.loaded",
+                target = crate::editor_log::alias(requested_target.as_deref().unwrap_or(""))
+            ),
+            Err(error) => log::error!("original data: {error}"),
+        }
         match result {
             Err(error) => {
                 if requested_target
@@ -746,7 +890,8 @@ impl Panel {
                         self.chapters.clear();
                         self.sources.clear();
                         self.attempted.clear();
-                        self.active_target.clear(); self.views.clear();
+                        self.active_target.clear();
+                        self.views.clear();
                         self.catalog_attempted = false;
                         self.routes = None;
                         self.graph = None;
@@ -769,46 +914,54 @@ impl Panel {
         ui.separator();
         ui.strong(key("vanilla.chapter"));
         let display = patch.target.clone();
-        ui.add_enabled_ui(patch.edits.is_empty() && patch.menus.is_empty() && self.job.is_none(), |ui| {
-            forms::resource_combo(ui, "vanilla-chapters", &display, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.chapter_filter)
-                        .desired_width(f32::INFINITY)
-                        .hint_text(key("vanilla.chapter_search")),
-                );
-                let query = crate::i18n::simplified_label(&self.chapter_filter).to_lowercase();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for target in &self.chapters {
-                            if !crate::game_flags::original_chapter_matches(target, "", &query) {
-                                continue;
+        ui.add_enabled_ui(
+            patch.edits.is_empty() && patch.menus.is_empty() && self.job.is_none(),
+            |ui| {
+                forms::resource_combo(ui, "vanilla-chapters", &display, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.chapter_filter)
+                            .desired_width(f32::INFINITY)
+                            .hint_text(key("vanilla.chapter_search")),
+                    );
+                    let query = crate::i18n::simplified_label(&self.chapter_filter).to_lowercase();
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for target in &self.chapters {
+                                if !crate::game_flags::original_chapter_matches(target, "", &query)
+                                {
+                                    continue;
+                                }
+                                if ui
+                                    .add_enabled(
+                                        patch.target.eq_ignore_ascii_case(target)
+                                            || !used
+                                                .iter()
+                                                .any(|id| id.eq_ignore_ascii_case(target)),
+                                        egui::Button::selectable(
+                                            patch.target.eq_ignore_ascii_case(target),
+                                            target,
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    patch.target = target.clone();
+                                    ui.close();
+                                }
                             }
-                            if ui
-                                .add_enabled(
-                                    patch.target.eq_ignore_ascii_case(target)
-                                        || !used.iter().any(|id| id.eq_ignore_ascii_case(target)),
-                                    egui::Button::selectable(
-                                        patch.target.eq_ignore_ascii_case(target),
-                                        target,
-                                    ),
-                                )
-                                .clicked()
-                            {
-                                patch.target = target.clone();
-                                ui.close();
-                            }
-                        }
-                    });
-            });
-        });
+                        });
+                });
+            },
+        );
         self.activate_target(&patch.target);
         if patch.target != display && story["title"] == format!("原版章节 · {display}") {
             story["title"] = json!(format!("原版章节 · {}", patch.target));
         }
         if !patch.edits.is_empty() || !patch.menus.is_empty() {
             ui.small(key("vanilla.chapter_has_edits"));
-            if !patch.edits.is_empty() && ui.button(key("migrate.title")).clicked(){self.migrate=true;}
+            if !patch.edits.is_empty() && ui.button(key("migrate.title")).clicked() {
+                self.migrate = true;
+            }
         }
         ui.strong(key("vanilla.content_position"));
         ui.horizontal_wrapped(|ui| {
@@ -896,9 +1049,16 @@ impl Panel {
             }
         }
         if self.content_position == ContentPosition::ActivityMenus {
-            let menus = source.menus.get_or_init(|| lom_core::activity_menu::menu_sites(&source.text));
+            let menus = source
+                .menus
+                .get_or_init(|| lom_core::activity_menu::menu_sites(&source.text));
             if crate::activity_menu_ui::original_menus(
-                ui, catalog, &mut patch.menus, menus, &source.translations, &self.segment_chapters,
+                ui,
+                catalog,
+                &mut patch.menus,
+                menus,
+                &source.translations,
+                &self.segment_chapters,
             ) {
                 story["vanilla_patch"] = json!(patch);
             }
@@ -908,7 +1068,10 @@ impl Panel {
             return;
         }
         if ui
-            .add_enabled(patch.menus.is_empty(), egui::Button::new(key("vanilla.import_chapter")))
+            .add_enabled(
+                patch.menus.is_empty(),
+                egui::Button::new(key("vanilla.import_chapter")),
+            )
             .on_disabled_hover_text(key("activity.keep_patch"))
             .clicked()
         {
@@ -917,10 +1080,12 @@ impl Panel {
                 Ok(mut imported) => {
                     lom_core::native_instructions::split_imported_actions(&mut imported);
                     if let Some(view) = self.views.get(&self.active_target) {
-                        if let Some(site)=source.sites.get(view.selected).filter(|s|s.kind=="say") {
-                            if let Ok(request)=segment_request(story,source,site,"",false) {
-                                let mut view=view.clone();
-                                view.anchor=request.anchor;
+                        if let Some(site) =
+                            source.sites.get(view.selected).filter(|s| s.kind == "say")
+                        {
+                            if let Ok(request) = segment_request(story, source, site, "", false) {
+                                let mut view = view.clone();
+                                view.anchor = request.anchor;
                                 view.save(&mut imported);
                             }
                         }
@@ -942,20 +1107,34 @@ impl Panel {
             .take()
             .filter(|mark| mark.script.eq_ignore_ascii_case(&patch.target))
         {
-            let mut matches: Vec<_> = source.sites.iter().enumerate()
-                .filter(|(_, site)| !mark.text_key.is_empty() && site.key.as_deref() == Some(&mark.text_key))
-                .map(|(i,_)|i).collect();
-            let by_key=!matches.is_empty();
+            let mut matches: Vec<_> = source
+                .sites
+                .iter()
+                .enumerate()
+                .filter(|(_, site)| {
+                    !mark.text_key.is_empty() && site.key.as_deref() == Some(&mark.text_key)
+                })
+                .map(|(i, _)| i)
+                .collect();
+            let by_key = !matches.is_empty();
             if !by_key {
-                matches=source.sites.iter().enumerate()
-                    .filter(|(_,site)| !mark.text.is_empty() && source.display(site)==mark.text)
-                    .map(|(i,_)|i).collect();
+                matches = source
+                    .sites
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, site)| !mark.text.is_empty() && source.display(site) == mark.text)
+                    .map(|(i, _)| i)
+                    .collect();
             }
             if let Some(&index) = matches.first() {
                 self.selected = index;
                 self.center_hit = true;
                 if matches.len() > 1 {
-                    self.filter = if by_key {mark.text_key.clone()} else {mark.text.clone()};
+                    self.filter = if by_key {
+                        mark.text_key.clone()
+                    } else {
+                        mark.text.clone()
+                    };
                 }
                 self.navigation_status = Some(if matches.len() == 1 {
                     "vanilla.located_line".into()
@@ -975,13 +1154,16 @@ impl Panel {
         self.selected = self.selected.min(source.sites.len().saturating_sub(1));
         ui.separator();
         ui.strong(key("vanilla.find_original"));
-        if ui.add(
-            egui::TextEdit::singleline(&mut self.filter)
-                .desired_width(f32::INFINITY)
-                .hint_text(key("vanilla.text_search")),
-        ).changed() {
+        if ui
+            .add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(key("vanilla.text_search")),
+            )
+            .changed()
+        {
             self.selected_scroll = 0.;
-            self.center_hit=true;
+            self.center_hit = true;
         }
         let query = crate::i18n::simplified_label(&self.filter).to_lowercase();
         let hits = source

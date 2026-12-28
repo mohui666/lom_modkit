@@ -1,6 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.9.1**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.1/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.1)
+当前发布版为 **1.9.2**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.2/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.2)
+
+**让原版剧情接上作品章节。** 在「设置下一章节」或「结束剧情」中打开[章节跳转设置](chs/software_usage.md#原版剧情编辑与路线图)，选择作品章节和「立即跳转」。遇到卡住或菜单无响应时，从「帮助」[导出最近两小时的脱敏日志](chs/software_usage.md#导出最近的编辑器日志)。
 
 在「决斗（一对一）」中可以分别选择双方人物。[打开第三章选角示例](../samples/showcase3/README.md#决斗双方选角)。自选我方人物需要 Host 1.9.1。
 

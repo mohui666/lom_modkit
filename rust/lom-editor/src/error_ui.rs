@@ -15,7 +15,9 @@ mod operation_tests;
 
 /// Preserve the complete cause chain before storing an error as UI text.
 pub fn capture(error: impl Display) -> String {
-    format!("{error:#}")
+    let text = format!("{error:#}");
+    log::error!("{text}");
+    text
 }
 
 /// Show the next action in user language. The original error remains in diagnostics.

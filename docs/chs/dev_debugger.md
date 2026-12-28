@@ -68,7 +68,7 @@
 
 ## C# 开发扩展
 
-旧版脚手架使用固定版本 `"1.8.9"`，BepInEx 6 会在加载 Host 1.9.1 时拒绝该依赖。若原工程直接来自旧示例，保留已写的回调，只修改 `Project.cs` 中这一行，然后重新构建和安装 DLL。
+旧版脚手架使用固定版本 `"1.8.9"`，BepInEx 6 会在加载 Host 1.9.2 时拒绝该依赖。若原工程直接来自旧示例，保留已写的回调，只修改 `Project.cs` 中这一行，然后重新构建和安装 DLL。
 
 ```csharp
 [BepInDependency("com.mohui666.mortalmodhost", ">=1.8.9")]

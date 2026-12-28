@@ -52,6 +52,7 @@ impl App {
             .unwrap()
     }
     pub(super) fn add_node(&mut self, kind: &str) {
+        crate::editor_log::operation!("steps.add_node");
         self.add_authored_node(kind, None);
     }
     pub(super) fn add_native_preset(&mut self, preset: &str) {
@@ -141,6 +142,7 @@ impl App {
         }
     }
     pub(super) fn copy(&mut self) {
+        crate::editor_log::operation!("steps.copy");
         let s = self.story();
         self.clipboard = self
             .selected_indices()
@@ -152,6 +154,7 @@ impl App {
         self.status = format!("已复制 {} 个节点，可切换章节后粘贴", self.clipboard.len());
     }
     pub(super) fn paste(&mut self) {
+        crate::editor_log::operation!("steps.paste");
         if self.clipboard.is_empty() {
             return;
         }
@@ -245,6 +248,7 @@ impl App {
         }
     }
     pub(super) fn delete(&mut self) {
+        crate::editor_log::operation!("steps.delete");
         let selected = self.selected_indices();
         let original = self.story();
         let old_nodes = original["nodes"]
@@ -350,6 +354,7 @@ impl App {
         self.move_steps(&indices, boundary);
     }
     pub(super) fn move_steps(&mut self, indices: &[usize], boundary: usize) {
+        crate::editor_log::operation!("steps.move_steps");
         let mut story = self.story().clone();
         let Some(nodes) = story["nodes"].as_array_mut() else {
             return;
@@ -401,6 +406,7 @@ impl App {
             crate::i18n::message("workspace.steps.moved", &[("count", count.to_string())]);
     }
     pub(super) fn select_step(&mut self, index: usize, extend: bool, toggle: bool) {
+        crate::editor_log::operation!("steps.select_step");
         let len = self.story()["nodes"].as_array().map_or(0, Vec::len);
         if index >= len {
             return;

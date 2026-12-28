@@ -44,6 +44,7 @@ pub(super) struct Run {
 }
 #[derive(Default)]
 pub(super) struct History {
+    jump: super::chapter_jump::Trace,
     observer: Option<Observer>,
     pub(super) live: Option<Value>,
     source: Option<Snapshot>,
@@ -396,6 +397,7 @@ impl History {
             ..Default::default()
         }));
         self.live = None;
+        self.jump=Default::default();
         self.observer = Some(observer);
         self.source = Some(source.clone());
         self.pending = None;
@@ -490,6 +492,8 @@ impl App {
                                     matches!(kind, "enter" | "mark").then(|| event.clone());
                             }
                         }
+                        crate::editor_log::playback(&event);
+                        review.jump.observe(&event,source);
                         if let Some(mark) = Arc::make_mut(run).push(&event, source) {
                             review.pending = Some(mark);
                         }
@@ -507,6 +511,7 @@ impl App {
                 if run.state.is_empty() {
                     Arc::make_mut(run).state = "disconnected".into();
                 }
+                review.jump.finish(run.state=="failed" || run.late);
                 review.observer = None;
                 review.live = None;
                 review.source = None;
