@@ -1,8 +1,10 @@
 # lom_modkit 文档
 
-当前发布版为 **1.9.0**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.0/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.0)
+当前发布版为 **1.9.1**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.1/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.1)
 
-[开发者工具总览](chs/developer.md)介绍了 1.9.0 的新入口。按 `Ctrl + Shift + D` 展开工具区，或从「开发者」菜单进入[编剧与批改](chs/dev_authoring.md)、[实机调试](chs/dev_debugger.md)、[素材与演出](chs/dev_media.md)、[路线与测试](chs/developer.md#按工作查找)和[增量编辑与本地接口](chs/developer_api.md)。[物品用途](chs/user_content.md#修改行囊里的物品用途)在作品素材页修改。
+在「决斗（一对一）」中可以分别选择双方人物。[打开第三章选角示例](../samples/showcase3/README.md#决斗双方选角)。自选我方人物需要 Host 1.9.1。
+
+[开发者工具总览](chs/developer.md)介绍了各项工具的入口。按 `Ctrl + Shift + D` 展开工具区，或从「开发者」菜单进入[编剧与批改](chs/dev_authoring.md)、[实机调试](chs/dev_debugger.md)、[素材与演出](chs/dev_media.md)、[路线与测试](chs/developer.md#按工作查找)和[增量编辑与本地接口](chs/developer_api.md)。[物品用途](chs/user_content.md#修改行囊里的物品用途)在作品素材页修改。
 
 按 `Ctrl + Alt + T` 打开[外观设计](chs/software_usage.md#自定义外观)，为面板、控件调色，布置图片和 GIF，或通过 [CLI](chs/cli_parameters.md#外观配色与贴图) 批量管理主题。
 
