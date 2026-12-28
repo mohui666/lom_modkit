@@ -1,6 +1,10 @@
 # 测试入口与验证边界
 
-本版变化见 [1.9.0 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.0)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.9.1 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.1)。本页记录测试入口、观察结果和覆盖范围。
+
+## 决斗双方选角
+
+在全节点样例第三章分别选择赵活和南溪，保存、导出、重开后检查双方角色。用同一人物对战时分别核对血量、天赋和回合发言。再切回默认主角，确认下一场恢复赵活。见 [PR #126](https://github.com/mohui666/lom_modkit/pull/126) 中的实机记录。
 
 ## 自定义物品用途
 
