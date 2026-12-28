@@ -2063,7 +2063,7 @@
     "chs": "回合", "cht": "回合", "en": "Round", "ja": "回合", "ko": "라운드"
   },
   "editor.combat.dialogue_player": {
-    "chs": "赵活", "cht": "趙活", "en": "Zhao Huo", "ja": "趙活", "ko": "조활"
+    "chs": "我方", "cht": "我方", "en": "Player", "ja": "自分側", "ko": "아군"
   },
   "editor.combat.dialogue_enemy": {
     "chs": "对手", "cht": "對手", "en": "Opponent", "ja": "対戦相手", "ko": "상대"

@@ -127,6 +127,9 @@ pub(super) fn show(
             .any(|(_, keys)| keys.contains(&field[0].as_str().unwrap()))
     }) {
         changed |= draw(ui, node, field);
+        if field[0] == "character" {
+            ui.small(crate::i18n::key("usability.combat.roles"));
+        }
         if field[0] == "background" {
             changed |= layout_controls(ui, node);
             ui.small(crate::i18n::key("editor.combat.background_hint"));
@@ -399,14 +402,16 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let output = labels(draw(&mut node));
+        assert!(output.iter().any(|text| text.starts_with("我方角色")));
+        assert!(output.iter().any(|text| text.starts_with("敌方角色")));
         assert!(output.iter().any(|text| text.starts_with("对手最大血量")));
-        assert!(!output.iter().any(|text| text.starts_with("赵活初始血量")));
+        assert!(!output.iter().any(|text| text.starts_with("我方初始血量")));
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::new("problem-field"), "player_health".to_owned())
         });
         draw(&mut node);
         let output = labels(draw(&mut node));
-        assert!(output.iter().any(|text| text.starts_with("赵活初始血量")));
+        assert!(output.iter().any(|text| text.starts_with("我方初始血量")));
         assert_eq!(node, original);
     }
 

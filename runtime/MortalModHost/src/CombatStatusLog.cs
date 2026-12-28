@@ -53,7 +53,7 @@ namespace MortalModHost
             text.Append(" pending=").Append(GameplaySession.PendingCombat);
             string[] keys =
             {
-                "character", "max_health", "health", "max_stamina", "stamina",
+                "character", "player_character", "max_health", "health", "max_stamina", "stamina",
                 "strength", "stamina_power", "dexterity", "sword",
                 "fist", "martial_weapon", "talking", "disposition", "behaviour",
                 "karma", "training", "internal",

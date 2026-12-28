@@ -18,6 +18,10 @@ namespace MortalModHost
         internal static void Run()
         {
             _assertions=0;
+            foreach (string id in new[] { null, "", "   ", "player", " player " })
+                Check(!CombatCharacterPolicy.UsesSelectedPlayer(id), "legacy player path");
+            foreach (string id in new[] { "girl5", "user:demo.same" })
+                Check(CombatCharacterPolicy.UsesSelectedPlayer(id), "explicit player path");
             var normal=C("girl5","normal","mei");var demonic=C("girl5","demonic","demonic");
             Check(CombatIdentityPolicy.Select("girl5","normal",new[]{demonic,normal,normal})==1,"normal appearance wins over earlier same-name variant");
             Check(CombatIdentityPolicy.Select("girl5","demonic",new[]{normal,demonic})==1,"same-name alternate appearance");

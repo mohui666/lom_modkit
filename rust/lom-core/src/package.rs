@@ -475,6 +475,13 @@ fn verify_story_lua_pairs(
             "作品使用新版演出、心系或检定参数，需要 Host {required}"
         );
     }
+    if stories.values().any(validate::uses_combat_player) {
+        let required = validate::COMBAT_PLAYER_MIN_HOST;
+        ensure!(
+            !validate::host_below(manifest, "min_host_version", required)?,
+            "决斗自选我方角色需要 Host {required}"
+        );
+    }
     if stories.values().any(validate::uses_combat_draw) {
         let required = validate::COMBAT_DRAW_MIN_HOST;
         ensure!(
@@ -1787,8 +1794,14 @@ fn pack_documents(
     {
         ensure!(exists(&trigger["script"]), "自由模式触发指向不存在的章节");
     }
-    if stories.values().any(validate::uses_combat_draw) {
-        let required = validate::COMBAT_DRAW_MIN_HOST;
+    let combat_host = if stories.values().any(validate::uses_combat_player) {
+        Some(validate::COMBAT_PLAYER_MIN_HOST)
+    } else if stories.values().any(validate::uses_combat_draw) {
+        Some(validate::COMBAT_DRAW_MIN_HOST)
+    } else {
+        None
+    };
+    if let Some(required) = combat_host {
         if validate::host_below(&manifest, "min_host_version", required)? {
             manifest["min_host_version"] = json!(required);
             if validate::host_below(&manifest, "tested_host_version", required)? {

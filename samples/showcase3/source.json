@@ -4,7 +4,7 @@
     "package_format": 3,
     "story_schema": 2,
     "content_schema": 1,
-    "min_host_version": "1.8.0",
+    "min_host_version": "1.9.1",
     "id": "showcase3",
     "campaign_id": "showcase3",
     "name": "全节点样例3.0·七十七节点实机验收",
@@ -1833,6 +1833,10 @@
               "goto": "combat1"
             },
             {
+              "text": "操作南溪与林灯切磋",
+              "goto": "duel_as_nanxi"
+            },
+            {
               "text": "跳过 Combat",
               "goto": "say3"
             }
@@ -1846,6 +1850,22 @@
           "portrait": "normal",
           "mode": "narrative",
           "goto": "end1"
+        },
+        {
+          "id": "duel_as_nanxi",
+          "type": "combat",
+          "player_character": "special829",
+          "character": "user:showcase.lin_deng",
+          "background": "center",
+          "player_max_health": 500,
+          "player_max_stamina": 100,
+          "player_stamina": 60,
+          "player_strength": 45,
+          "player_sword": 60,
+          "max_health": 280,
+          "max_stamina": 100,
+          "win": "battle_result1",
+          "lose": "battle_result1"
         },
         {
           "id": "combat1",

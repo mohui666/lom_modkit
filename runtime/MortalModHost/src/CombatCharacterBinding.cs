@@ -17,10 +17,16 @@ namespace MortalModHost
             if (!GameplaySession.PendingCombat)
                 throw new InvalidOperationException("Combat 人物绑定时没有待启动的决斗会话");
 
-            string character = GameplaySession.ConfigString("character");
+            CaptureSide(package, GameplaySession.ConfigString("character"), false);
+            if (GameplaySession.HasSelectedCombatPlayer)
+                CaptureSide(package, GameplaySession.ConfigString("player_character").Trim(), true);
+        }
+
+        private static void CaptureSide(ModPackage package, string character, bool player)
+        {
             try
             {
-                CaptureResolved(package, character);
+                CaptureResolved(package, character, player);
             }
             catch (Exception ex)
             {
@@ -39,13 +45,13 @@ namespace MortalModHost
                     catch { }
                 }
                 if (string.IsNullOrWhiteSpace(fallbackName)) fallbackName = "MOD";
-                GameplaySession.BindCombatCharacter(fallbackName, "");
+                GameplaySession.BindCombatCharacter(fallbackName, "", player);
                 LuaManagerPatch.Log?.LogError(
                     "Combat 人物显示资源解析失败；使用人物 ID/本地化名称继续决斗：" + ex);
             }
         }
 
-        private static void CaptureResolved(ModPackage package, string character)
+        private static void CaptureResolved(ModPackage package, string character, bool player)
         {
             if (CombatCharacterPolicy.IsUserCharacter(character))
             {
@@ -59,7 +65,7 @@ namespace MortalModHost
                     || string.IsNullOrWhiteSpace(content.Name))
                     throw new InvalidOperationException(
                         "无法从当前包解析自定义决斗人物名称：" + character);
-                GameplaySession.BindCombatCharacter(content.Name, "");
+                GameplaySession.BindCombatCharacter(content.Name, "", player);
                 return;
             }
 
@@ -96,7 +102,7 @@ namespace MortalModHost
                     if (idleAddress.Length == 0) idleAddress = item.AddressKey;
                 }
             }
-            GameplaySession.BindCombatCharacter(displayName, idleAddress);
+            GameplaySession.BindCombatCharacter(displayName, idleAddress, player);
             if (idleAddress.Length == 0)
                 LuaManagerPatch.Log?.LogWarning(
                     "原版人物没有可回退的 Story 立绘，将优先使用专用 Combat 资源：" + character);

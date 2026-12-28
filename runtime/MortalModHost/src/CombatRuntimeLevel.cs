@@ -24,6 +24,12 @@ namespace MortalModHost
         internal const string RuntimeLevelName = "CL_MORTALMODHOST_RUNTIME";
         private static CombatLevel _runtimeLevel;
         private static CombatStat _runtimeStat;
+        internal static CombatStat SelectedPlayer { get; private set; }
+
+        internal static bool OwnsPlayer(CombatStat stat)
+        {
+            return stat != null && SelectedPlayer != null && stat == SelectedPlayer;
+        }
         private static CombatTalkingDialog _emptyDialog;
         private static CombatTalkingDialog _playerDialog;
 
@@ -77,6 +83,34 @@ namespace MortalModHost
             _runtimeStat.name = RuntimeLevelName + "_STAT";
             ResetAuthorFacingState(_runtimeStat);
             CombatStatOverridePatch.ApplyConfiguredValues(_runtimeStat);
+            if (GameplaySession.HasSelectedCombatPlayer)
+            {
+                string id = GameplaySession.ConfigString("player_character").Trim();
+                CombatStat selected = CombatCharacterPolicy.IsUserCharacter(id) ? null
+                    : BattleOverrideResolver.TryResolveOfficialCombatStat(config, id,
+                        GameplaySession.CombatPlayerIdleAddress);
+                // A portrait-only character still needs an NPC controller for action events.
+                // Never inherit the opponent's authored stats, even for identical IDs.
+                if (selected == null)
+                {
+                    foreach (CombatLevel level in config.List)
+                    {
+                        CombatStat candidate = level == null ? null : level.EnemyStat;
+                        if (candidate == null || candidate.CharacterPrefab == null
+                            || candidate.CombatAvatar == null
+                            || candidate.CharacterPrefab.GetComponent<CombatEnemyController>() == null) continue;
+                        selected = candidate;
+                        break;
+                    }
+                }
+                if (selected == null || selected.CharacterPrefab == null
+                    || selected.CharacterPrefab.GetComponent<CombatEnemyController>() == null)
+                    throw new InvalidOperationException("决斗我方没有可用的角色控制器：" + id);
+                SelectedPlayer = UnityObject.Instantiate(selected);
+                SelectedPlayer.name = RuntimeLevelName + "_PLAYER";
+                ResetAuthorFacingState(SelectedPlayer);
+                CombatStatOverridePatch.ApplyConfiguredValues(SelectedPlayer, true);
+            }
             _emptyDialog = ScriptableObject.CreateInstance<CombatTalkingDialog>();
             _emptyDialog.NormalTalk = EmptyStrings();
             _emptyDialog.GoodTalk = EmptyStrings();
@@ -98,15 +132,18 @@ namespace MortalModHost
             fields.Field("_enemyTalking").SetValue(_emptyDialog);
             // LoadCombatLevelAsset calls SetTalkingDialog before the first action.
             // The chosen enemy's level can use a story-specific player dialogue.
-            foreach (CombatLevel level in config.List)
+            if (!GameplaySession.HasSelectedCombatPlayer)
             {
-                var dialog = level == null ? null : level.PlayerTalking;
-                if (dialog == null || dialog.name != "Player_台詞_通用"
-                    || dialog.NormalTalk == null || dialog.NormalTalk.Length == 0) continue;
-                _playerDialog = UnityObject.Instantiate(dialog);
-                break;
+                foreach (CombatLevel level in config.List)
+                {
+                    var dialog = level == null ? null : level.PlayerTalking;
+                    if (dialog == null || dialog.name != "Player_台詞_通用"
+                        || dialog.NormalTalk == null || dialog.NormalTalk.Length == 0) continue;
+                    _playerDialog = UnityObject.Instantiate(dialog);
+                    break;
+                }
             }
-            if (_playerDialog == null)
+            if (_playerDialog == null && !GameplaySession.HasSelectedCombatPlayer)
                 Debug.LogWarning("[MortalModHost] 找不到赵活通用台词，当前决斗将跳过嘴功语录");
             fields.Field("_playerTalking").SetValue(_playerDialog != null ? _playerDialog : _emptyDialog);
             fields.Field("_talkingEvent").SetValue(null);
@@ -186,6 +223,8 @@ namespace MortalModHost
         {
             if (_runtimeLevel != null) UnityObject.Destroy(_runtimeLevel);
             if (_runtimeStat != null) UnityObject.Destroy(_runtimeStat);
+            if (SelectedPlayer != null) UnityObject.Destroy(SelectedPlayer);
+            SelectedPlayer = null;
             if (_emptyDialog != null) UnityObject.Destroy(_emptyDialog);
             if (_playerDialog != null) UnityObject.Destroy(_playerDialog);
             _runtimeLevel = null;

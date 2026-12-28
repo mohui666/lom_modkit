@@ -24,6 +24,8 @@ namespace MortalModHost
         internal string Result;
         internal string CombatDisplayName;
         internal string CombatIdleAddress;
+        internal string CombatPlayerDisplayName;
+        internal string CombatPlayerIdleAddress;
         internal string StoryBackground;
         internal string SaveSlot;
         internal string SourceSlot;
@@ -85,6 +87,12 @@ namespace MortalModHost
         internal static string LastResult { get { return _lastResult; } }
         internal static string CombatDisplayName { get { return _combatDisplayName; } }
         internal static string CombatIdleAddress { get { return _combatIdleAddress; } }
+        internal static string CombatPlayerDisplayName { get; private set; } = "";
+        internal static string CombatPlayerIdleAddress { get; private set; } = "";
+        internal static bool HasSelectedCombatPlayer
+        {
+            get { return PendingCombat && CombatCharacterPolicy.UsesSelectedPlayer(ConfigString("player_character")); }
+        }
         internal static CombatRoundScript CombatRounds { get; private set; }
 
         internal static bool BelongsTo(ModPackage package)
@@ -115,6 +123,8 @@ namespace MortalModHost
                 Result = _result,
                 CombatDisplayName = _combatDisplayName,
                 CombatIdleAddress = _combatIdleAddress,
+                CombatPlayerDisplayName = CombatPlayerDisplayName,
+                CombatPlayerIdleAddress = CombatPlayerIdleAddress,
                 StoryBackground = storyBackground,
             };
             foreach (KeyValuePair<string, string> pair in _config)
@@ -157,6 +167,8 @@ namespace MortalModHost
             if (string.Equals(checkpoint.Kind, "combat", StringComparison.Ordinal)
                 && !string.IsNullOrWhiteSpace(checkpoint.CombatDisplayName))
                 BindCombatCharacter(checkpoint.CombatDisplayName, checkpoint.CombatIdleAddress);
+            if (HasSelectedCombatPlayer && !string.IsNullOrWhiteSpace(checkpoint.CombatPlayerDisplayName))
+                BindCombatCharacter(checkpoint.CombatPlayerDisplayName, checkpoint.CombatPlayerIdleAddress, true);
             if (!string.IsNullOrEmpty(checkpoint.Result)
                 && !RecordResult(checkpoint.Kind, checkpoint.Result))
                 throw new InvalidOperationException("Gameplay 自动存档结果无效");
@@ -198,12 +210,18 @@ namespace MortalModHost
         /// Story 场景仍在时解析并冻结本场人物身份。Combat 加载后原版
         /// CharacterPlaceholder 已被卸载，不能到那时再猜人物名或立绘地址。
         /// </summary>
-        internal static void BindCombatCharacter(string displayName, string idleAddress)
+        internal static void BindCombatCharacter(string displayName, string idleAddress, bool player = false)
         {
             if (!PendingCombat)
                 throw new InvalidOperationException("只能为已准备的 Combat 绑定人物身份");
             if (string.IsNullOrWhiteSpace(displayName))
                 throw new ArgumentException("Combat 人物名称不能为空", "displayName");
+            if (player)
+            {
+                CombatPlayerDisplayName = displayName.Trim();
+                CombatPlayerIdleAddress = idleAddress ?? "";
+                return;
+            }
             _combatDisplayName = displayName.Trim();
             _combatIdleAddress = idleAddress ?? "";
         }
@@ -362,6 +380,8 @@ namespace MortalModHost
             _result = "";
             _combatDisplayName = "";
             _combatIdleAddress = "";
+            CombatPlayerDisplayName = "";
+            CombatPlayerIdleAddress = "";
             MusicOverrideApplied = false;
             ClearConfig();
         }

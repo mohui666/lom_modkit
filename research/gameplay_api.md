@@ -1,5 +1,18 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-28 单挑的我方选角
+
+在 Windows 安装版 `release_1.0.6001.5` 定向复核以下 `Mortal.Combat` 接口，并用独立副本验证。仅普通单挑使用 `player_character`。未配置、空白或 `player` 仍用原主角流程，旧版赵活的 `player_max_health` 仍是额外基础值。
+
+| 现场接口 | Host 用法 |
+| --- | --- |
+| `CombatManager.LoadCombatLevelAsset()`、`SetPlayerStat()`、`CombatActionController.SetStat(CombatStat)`、`Setup(CombatActionController)` | 加载顺序为设置对手，设置我方，随后用各自的 `CharacterPrefab` 创建角色。切换我方时，用一次性 NPC 数据副本调用原我方的 `SetStat`，跳过从赵活读取存档属性和天赋的步骤。双方即使选择同一人物也各有独立的 `CombatStat` 和天赋列表。 |
+| `CombatStat.Reset()`、`CombatStatController.SetStat(CombatStat)`、`CombatActionController.InitSkill()` | 切换人物时我方用 `player_*` 和 `player_talents` 配置，默认值与自定义对手相同。生命、气的上限和初始值直接设在副本上。初始化技能后保留 `CombatStatItem` 修正。 |
+| `CombatCharacterController.Setup(CombatActionController, CombatActionController, CombatStat)`、`CombatEnemyController.SetData()` | 加载协程只请求敌方的 `SetData`。我方换成 NPC 时，在同一初始化阶段补调我方加载器。分别保留两人的 Story 姓名与 normal 地址，用对应人物解析四帧、缺图回退及详情头像。 |
+| `CombatActionController.MoveToOrigin()`、`CombatCharacterController.RightPosition`、`RightDirection` | 回位读 `_originPosition`，站位读 `_rightPosition`。在本场实例上校正回位点、入场偏移及朝向，角色外层负责水平转向。原生 NPC 的方向 getter 固定朝左，只有承接我方操作的 NPC 需改为朝右。 |
+| `CombatCharacterController.CreateIndexWeaponVFX(int)`、`WeaponPoint`、`HitPoint` | 该版本的 NPC 发射器固定向左。按索引读取本次出手的 `_weaponEffectItem` 中的 `CombatVFXItem.Prefab`，复用其 `ParticleSystemRenderer.sharedMaterial` 绘制从我方武器点到敌方命中点的轨迹。不能假定场景已加载主角飞刀图片。实测左侧 NPC 暗器命中右侧备揍目标，伤害和耗气仍由原版处理。 |
+| `CombatManager.GetEnemyAction()`、`CombatManager.GameOver(bool)`、`CombatManager.OnDisable()` | 对手仍走 `IsAutoAction`、`AutoAction` 或 `GetActionByStat`。面板、胜负和回合上限仍使用原阵营。场景退出时清理本场创建的属性和图像实例。 |
+
 ## 2026-12-26 属性条件默认值与静默奖励
 
 定向复核安装版的 `Mortal.Core.GameStatType`，心相（心理衛生）的 `StringValue` 为 `mental`。`Mortal.Story.LuaManager.GetStatData(string,int)` 与 `Mortal.Story.StatModifyManager.Player(string,int,string,int)` 均按这个字符串查找属性。分支表单和全节点样例使用同一编号，旧工程保留作者填写的键。

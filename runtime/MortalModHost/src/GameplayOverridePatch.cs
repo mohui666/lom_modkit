@@ -127,26 +127,33 @@ namespace MortalModHost
             }
         }
 
-        internal static void ApplyConfiguredValues(CombatStat clone)
+        internal static void ApplyConfiguredValues(CombatStat clone, bool player = false)
         {
             if (clone == null) return;
-            ApplyConfiguredVitality(clone);
-            ApplyInt("strength", 0, 10000, delegate(int v) { clone.Strength = v; });
-            ApplyInt("stamina_power", 0, 10000, delegate(int v) { clone.Stamina = v; });
-            ApplyInt("internal", 0, 10000, delegate(int v) { clone.Internal = v; });
-            ApplyInt("dexterity", 0, 10000, delegate(int v) { clone.Dexterity = v; });
-            ApplyInt("talking", 0, 10000, delegate(int v) { clone.Talking = v; });
-            ApplyInt("defence", 0, 10000, delegate(int v) { clone.Defence = v; });
-            ApplyInt("sword", 0, 10000, delegate(int v) { clone.Sword = v; });
-            ApplyInt("fist", 0, 10000, delegate(int v) { clone.Fist = v; });
-            ApplyInt("martial_weapon", 0, 10000, delegate(int v) { clone.MartialWeapon = v; });
-            ApplyInt("mental", 0, 10000, delegate(int v) { clone.Mental = v; });
-            ApplyInt("disposition", 0, 10000, delegate(int v) { clone.Disposition = v; });
-            ApplyInt("training", 0, 10000, delegate(int v) { clone.Training = v; });
-            ApplyInt("karma", 0, 10000, delegate(int v) { clone.Karma = v; });
-            ApplyInt("behaviour", 0, 10000, delegate(int v) { clone.Behaviour = v; });
-            ApplyInt("poison_resist", 0, 10000, delegate(int v) { clone.PoisonResist = v; });
-            ApplyInt("paralyzed_resist", 0, 10000, delegate(int v) { clone.ParalyzedResist = v; });
+            string prefix = player ? CombatPlayerOverridePolicy.Prefix : "";
+            ApplyConfiguredVitality(clone, prefix);
+            ApplyInt(prefix + "strength", 0, 10000, delegate(int v) { clone.Strength = v; });
+            ApplyInt(prefix + "stamina_power", 0, 10000, delegate(int v) { clone.Stamina = v; });
+            ApplyInt(prefix + "internal", 0, 10000, delegate(int v) { clone.Internal = v; });
+            ApplyInt(prefix + "dexterity", 0, 10000, delegate(int v) { clone.Dexterity = v; });
+            ApplyInt(prefix + "talking", 0, 10000, delegate(int v) { clone.Talking = v; });
+            ApplyInt(prefix + "defence", 0, 10000, delegate(int v) { clone.Defence = v; });
+            ApplyInt(prefix + "sword", 0, 10000, delegate(int v) { clone.Sword = v; });
+            ApplyInt(prefix + "fist", 0, 10000, delegate(int v) { clone.Fist = v; });
+            ApplyInt(prefix + "martial_weapon", 0, 10000, delegate(int v) { clone.MartialWeapon = v; });
+            ApplyInt(prefix + "mental", 0, 10000, delegate(int v) { clone.Mental = v; });
+            ApplyInt(prefix + "disposition", 0, 10000, delegate(int v) { clone.Disposition = v; });
+            ApplyInt(prefix + "training", 0, 10000, delegate(int v) { clone.Training = v; });
+            ApplyInt(prefix + "karma", 0, 10000, delegate(int v) { clone.Karma = v; });
+            ApplyInt(prefix + "behaviour", 0, 10000, delegate(int v) { clone.Behaviour = v; });
+            ApplyInt(prefix + "poison_resist", 0, 10000, delegate(int v) { clone.PoisonResist = v; });
+            ApplyInt(prefix + "paralyzed_resist", 0, 10000, delegate(int v) { clone.ParalyzedResist = v; });
+            if (player)
+            {
+                ApplyTalents(clone, CombatPlayerOverridePolicy.TalentsKey);
+                clone.Reset();
+                return;
+            }
             ApplyInt("weapon_poison_value", 0, 10000, delegate(int v) { clone.WeaponPoisonValue = v; });
             ApplyInt("weapon_paralyzed_value", 0, 10000, delegate(int v) { clone.WeaponParalyzedValue = v; });
             ApplyInt("weapon_hit_addition", 0, 10000, delegate(int v) { clone.WeaponHitAddition = v; });
@@ -180,7 +187,7 @@ namespace MortalModHost
         /// call: max_health alone means a full-health opponent, while health is an
         /// explicit current-value override.
         /// </summary>
-        internal static void ApplyConfiguredVitality(CombatStat stat)
+        internal static void ApplyConfiguredVitality(CombatStat stat, string prefix = "")
         {
             if (stat == null) return;
             int maximumHealth;
@@ -188,13 +195,13 @@ namespace MortalModHost
             int maximumStamina;
             int currentStamina;
             bool hasMaximumHealth = GameplaySession.TryConfigInt(
-                "max_health", 1, 10000000, out maximumHealth);
+                prefix + "max_health", 1, 10000000, out maximumHealth);
             bool hasCurrentHealth = GameplaySession.TryConfigInt(
-                "health", 0, 10000000, out currentHealth);
+                prefix + "health", 0, 10000000, out currentHealth);
             bool hasMaximumStamina = GameplaySession.TryConfigInt(
-                "max_stamina", 0, 100000, out maximumStamina);
+                prefix + "max_stamina", 0, 100000, out maximumStamina);
             bool hasCurrentStamina = GameplaySession.TryConfigInt(
-                "stamina", 0, 100000, out currentStamina);
+                prefix + "stamina", 0, 100000, out currentStamina);
 
             int resolvedMaximum;
             int resolvedCurrent;
@@ -240,7 +247,8 @@ namespace MortalModHost
             if (action == null || action.Stat == null || action.Stat.Data == null)
                 return;
             string head = prefix ?? "";
-            if (!GameplaySession.HasConfig(head + "max_health")
+            if (!CombatRuntimeLevelPatch.OwnsPlayer(action.Stat.Data)
+                && !GameplaySession.HasConfig(head + "max_health")
                 && !GameplaySession.HasConfig(head + "health"))
                 return;
             CombatStatController controller = action.Stat;
@@ -256,7 +264,7 @@ namespace MortalModHost
             data.DefaultHealth = current;
             data.CurrentHealth = current;
             LuaManagerPatch.Log?.LogInfo(
-                "Combat " + (head.Length == 0 ? "敌方" : "赵活")
+                "Combat " + (head.Length == 0 ? "敌方" : "我方")
                 + "基础生命结算（" + stage + "）：base=" + health.BaseValue
                 + "；modify=" + health.ModifyValue
                 + "；final=" + finalMaximum + "；current=" + current);
@@ -316,40 +324,40 @@ namespace MortalModHost
             LogConfiguredVitality("CombatActionController.SetStat", __instance.Stat);
         }
 
-        internal static void ReapplyConfiguredItems(CombatStatController controller)
+        internal static void ReapplyConfiguredItems(CombatStatController controller, string prefix = "")
         {
             if (controller == null) return;
-            ReapplyStatItem(controller, "stamina_power", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "stamina_power", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.Stamina = v;
                 stat.Stamina = new CombatStatItem(v);
             });
-            ReapplyStatItem(controller, "strength", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "strength", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.Strength = v;
                 stat.Strength = new CombatStatItem(v);
             });
-            ReapplyStatItem(controller, "dexterity", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "dexterity", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.Dexterity = v;
                 stat.Dexterity = new CombatStatItem(v);
             });
-            ReapplyStatItem(controller, "sword", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "sword", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.Sword = v;
                 stat.Sword = new CombatStatItem(v);
             });
-            ReapplyStatItem(controller, "fist", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "fist", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.Fist = v;
                 stat.Fist = new CombatStatItem(v);
             });
-            ReapplyStatItem(controller, "martial_weapon", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "martial_weapon", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.MartialWeapon = v;
                 stat.MartialWeapon = new CombatStatItem(v);
             });
-            ReapplyStatItem(controller, "talking", delegate(CombatStatController stat, int v)
+            ReapplyStatItem(controller, prefix + "talking", delegate(CombatStatController stat, int v)
             {
                 if (controller.Data != null) controller.Data.Talking = v;
                 stat.Talking = new CombatStatItem(v);
@@ -439,13 +447,14 @@ namespace MortalModHost
 
     internal static class BattleOverrideResolver
     {
-        internal static CombatStat TryResolveOfficialCombatStat(string character)
+        internal static CombatStat TryResolveOfficialCombatStat(string character, bool player = false)
         {
             if (string.IsNullOrEmpty(character) || CombatCharacterPolicy.IsUserCharacter(character))
                 throw new InvalidOperationException("必须提供官方 Combat 人物 id");
             CombatLevelConfig config = Traverse.Create(CombatManager.Instance)
                 .Field("_levelConfig").GetValue<CombatLevelConfig>();
-            return TryResolveOfficialCombatStat(config, character, GameplaySession.CombatIdleAddress);
+            return TryResolveOfficialCombatStat(config, character,
+                player ? GameplaySession.CombatPlayerIdleAddress : GameplaySession.CombatIdleAddress);
         }
 
         internal static CombatStat TryResolveOfficialCombatStat(
@@ -484,13 +493,12 @@ namespace MortalModHost
             return config == null ? null : config.Get("BL_" + key);
         }
 
-        internal static CombatEnemyAvatar ResolveCombatAvatar(CombatEnemyAvatar fallback)
+        internal static CombatEnemyAvatar ResolveCombatAvatar(CombatEnemyAvatar fallback, string character, bool player)
         {
-            string character = GameplaySession.ConfigString("character");
             if (string.IsNullOrEmpty(character))
                 throw new InvalidOperationException("Combat v3 缺少 character");
             if (CombatCharacterPolicy.IsUserCharacter(character)) return fallback;
-            CombatStat source = TryResolveOfficialCombatStat(character);
+            CombatStat source = TryResolveOfficialCombatStat(character, player);
             if (source == null) return null;
             CombatEnemyAvatar selected = source.CombatAvatar;
             LuaManagerPatch.Log?.LogInfo(
@@ -682,16 +690,42 @@ namespace MortalModHost
         private static readonly List<Sprite> Sprites = new List<Sprite>();
         private static readonly List<Texture2D> Textures = new List<Texture2D>();
         internal static Sprite LastIdleSprite { get; private set; }
+        internal static Sprite PlayerIdleSprite { get; private set; }
+
+        private static void SetIdle(bool player, Sprite sprite)
+        {
+            if (player) PlayerIdleSprite = sprite;
+            else LastIdleSprite = sprite;
+        }
 
         private static void Postfix(CombatEnemyController __instance, ref IEnumerator __result)
         {
             if (!GameplaySession.PendingCombat || __instance == null) return;
-            string character = GameplaySession.ConfigString("character");
-            __result = Wrap(__instance, __result, character);
+            CombatManager manager = CombatManager.Instance;
+            bool player = GameplaySession.HasSelectedCombatPlayer && manager != null
+                && manager.PlayerAction != null && manager.PlayerAction.Character == __instance;
+            string character = GameplaySession.ConfigString(player ? "player_character" : "character");
+            __result = Wrap(__instance, __result, character.Trim(), player);
+            // The game calls SetData only for EnemyAction. The player prefab is
+            // normally a model and never goes through the NPC sprite loader.
+            if (!player && GameplaySession.HasSelectedCombatPlayer && manager != null
+                && manager.EnemyAction != null && manager.EnemyAction.Character == __instance)
+                __result = LoadBoth(manager, __result);
+        }
+
+        private static IEnumerator LoadBoth(CombatManager manager, IEnumerator enemy)
+        {
+            yield return enemy;
+            if (manager == null || !GameplaySession.HasSelectedCombatPlayer) yield break;
+            var player = manager.PlayerAction.Character as CombatEnemyController;
+            if (player == null || !CombatRuntimeLevelPatch.OwnsPlayer(manager.PlayerAction.Stat.Data))
+                throw new InvalidOperationException("决斗我方角色与本场配置不匹配");
+            yield return player.SetData();
+            CombatDuelLayout.Attach(manager);
         }
 
         private static IEnumerator Wrap(
-            CombatEnemyController controller, IEnumerator original, string raw)
+            CombatEnemyController controller, IEnumerator original, string raw, bool player)
         {
             if (CombatCharacterPolicy.IsUserCharacter(raw))
             {
@@ -699,8 +733,8 @@ namespace MortalModHost
                 try
                 {
                     RendererLayout[] layout = CaptureRendererLayout(controller);
-                    Apply(controller, raw);
-                    RestoreRendererLayout(controller, layout, true);
+                    Apply(controller, raw, player);
+                    RestoreRendererLayout(controller, layout, !player);
                 }
                 catch (Exception ex)
                 {
@@ -722,11 +756,11 @@ namespace MortalModHost
                 {
                     stat = CombatStatField != null
                         ? CombatStatField.GetValue(controller) as CombatStat : null;
-                    if (!CombatStatOverridePatch.Owns(stat))
+                    if (!(player ? CombatRuntimeLevelPatch.OwnsPlayer(stat) : CombatStatOverridePatch.Owns(stat)))
                         throw new InvalidOperationException(
-                            "CombatEnemyController.SetData 的 _combatStat 不是本场已克隆的敌方 Stat");
+                            "CombatEnemyController.SetData 的 _combatStat 与当前角色不匹配");
                     originalAvatar = stat.CombatAvatar;
-                    CombatEnemyAvatar verified = BattleOverrideResolver.ResolveCombatAvatar(originalAvatar);
+                    CombatEnemyAvatar verified = BattleOverrideResolver.ResolveCombatAvatar(originalAvatar, raw, player);
                     if (verified != null)
                     {
                         isolatedAvatar = UnityObject.Instantiate(verified);
@@ -734,7 +768,7 @@ namespace MortalModHost
                     }
                     else
                     {
-                        string idleAddress = GameplaySession.CombatIdleAddress;
+                        string idleAddress = player ? GameplaySession.CombatPlayerIdleAddress : GameplaySession.CombatIdleAddress;
                         if (string.IsNullOrEmpty(idleAddress))
                         {
                             keepOriginalAvatar = true;
@@ -801,7 +835,7 @@ namespace MortalModHost
                         SpriteRenderer idleRenderer = Traverse.Create(controller)
                             .Field("_idleSprite").GetValue<SpriteRenderer>();
                         if (idleRenderer != null && idleRenderer.sprite != null)
-                            LastIdleSprite = idleRenderer.sprite;
+                            SetIdle(player, idleRenderer.sprite);
                     }
                     catch (Exception ex)
                     {
@@ -933,7 +967,7 @@ namespace MortalModHost
             VerifyRenderer(owner, "_hurtSprite", avatar.HurtKey, "hurt");
             VerifyRenderer(owner, "_defenceSprite", avatar.DefenceKey, "defence");
             LuaManagerPatch.Log?.LogInfo(
-                "Combat 敌方四帧已在 SetData 绑定同一人物 " + character
+                "Combat 四帧已在 SetData 绑定同一人物 " + character
                 + "：idle=" + avatar.NormalKey
                 + "；attack=" + avatar.AttackKey
                 + "；hurt=" + avatar.HurtKey
@@ -949,9 +983,9 @@ namespace MortalModHost
                     "官方决斗动画未载入 " + logicalName + "：" + addressKey);
         }
 
-        private static void Apply(CombatEnemyController controller, string raw)
+        private static void Apply(CombatEnemyController controller, string raw, bool player)
         {
-            Clear();
+            // Both sides own their runtime sprites until CombatManager.OnDisable.
             ContentRef parsed;
             string error;
             ModPackage package = ModOverlay.CurrentPackage;
@@ -965,10 +999,10 @@ namespace MortalModHost
             Dictionary<string, string> frames = CombatCharacterPolicy.ResolveFrames(
                 content.CombatFrames, normal);
             Sprite idle = Load(content, frames["idle"]);
-            LastIdleSprite = idle;
-            Sprite attack = Load(content, frames["attack"]);
-            Sprite hurt = Load(content, frames["hurt"]);
-            Sprite defence = Load(content, frames["defence"]);
+            SetIdle(player, idle);
+            Sprite attack = frames["attack"] == frames["idle"] ? idle : Load(content, frames["attack"]);
+            Sprite hurt = frames["hurt"] == frames["idle"] ? idle : Load(content, frames["hurt"]);
+            Sprite defence = frames["defence"] == frames["idle"] ? idle : Load(content, frames["defence"]);
             Traverse owner = Traverse.Create(controller);
             Set(owner.Field("_idleSprite").GetValue<SpriteRenderer>(), idle);
             Set(owner.Field("_chargeSprite").GetValue<SpriteRenderer>(), idle);
@@ -1007,6 +1041,7 @@ namespace MortalModHost
         internal static void Clear()
         {
             LastIdleSprite = null;
+            PlayerIdleSprite = null;
             for (int i = 0; i < Sprites.Count; i++) if (Sprites[i] != null) UnityObject.Destroy(Sprites[i]);
             for (int i = 0; i < Textures.Count; i++) if (Textures[i] != null) UnityObject.Destroy(Textures[i]);
             Sprites.Clear();
@@ -1023,9 +1058,10 @@ namespace MortalModHost
     {
         private static void Postfix(CombatStatController __instance, ref string __result)
         {
-            if (!GameplaySession.PendingCombat || __instance == null
-                || !CombatStatOverridePatch.Owns(__instance.Data)) return;
-            string displayName = GameplaySession.CombatDisplayName;
+            if (!GameplaySession.PendingCombat || __instance == null) return;
+            bool player = CombatRuntimeLevelPatch.OwnsPlayer(__instance.Data);
+            if (!player && !CombatStatOverridePatch.Owns(__instance.Data)) return;
+            string displayName = player ? GameplaySession.CombatPlayerDisplayName : GameplaySession.CombatDisplayName;
             if (!string.IsNullOrWhiteSpace(displayName)) __result = displayName;
         }
     }
@@ -1043,9 +1079,10 @@ namespace MortalModHost
             if (!GameplaySession.PendingCombat || __instance == null) return;
             Traverse fields = Traverse.Create(__instance);
             CombatStat stat = fields.Field("_statData").GetValue<CombatStat>();
-            if (!CombatStatOverridePatch.Owns(stat)) return;
+            bool player = CombatRuntimeLevelPatch.OwnsPlayer(stat);
+            if (!player && !CombatStatOverridePatch.Owns(stat)) return;
             UnityEngine.UI.Text nameText = fields.Field("_nameText").GetValue<UnityEngine.UI.Text>();
-            string displayName = GameplaySession.CombatDisplayName;
+            string displayName = player ? GameplaySession.CombatPlayerDisplayName : GameplaySession.CombatDisplayName;
             if (nameText != null && !string.IsNullOrWhiteSpace(displayName))
             {
                 nameText.text = displayName;
@@ -1083,10 +1120,11 @@ namespace MortalModHost
                     .GetValue<CombatActionController>();
                 CombatStat stat = action != null && action.Stat != null
                     ? action.Stat.Data : null;
-                if (!CombatStatOverridePatch.Owns(stat)) return;
+                bool player = CombatRuntimeLevelPatch.OwnsPlayer(stat);
+                if (!player && !CombatStatOverridePatch.Owns(stat)) return;
                 UnityEngine.UI.Image avatar = fields.Field("_avatar")
                     .GetValue<UnityEngine.UI.Image>();
-                Sprite idle = CombatCustomAvatarPatch.LastIdleSprite;
+                Sprite idle = player ? CombatCustomAvatarPatch.PlayerIdleSprite : CombatCustomAvatarPatch.LastIdleSprite;
                 if (idle == null && action != null)
                 {
                     CombatEnemyController enemy = action.Character as CombatEnemyController;
@@ -1185,10 +1223,25 @@ namespace MortalModHost
     [HarmonyPatch(typeof(CombatManager), "SetPlayerStat")]
     internal static class CombatPlayerStatApplyPatch
     {
-        private static void Prefix()
+        private static bool Prefix(CombatManager __instance)
         {
-            if (!GameplaySession.PendingCombat) return;
-            CombatPlayerStatSession.CaptureAndApply();
+            if (!GameplaySession.PendingCombat) return true;
+            if (!GameplaySession.HasSelectedCombatPlayer)
+            {
+                CombatPlayerStatSession.CaptureAndApply();
+                return true;
+            }
+
+            // LoadCombatLevelAsset calls this before Setup constructs CharacterPrefab.
+            // Keep the real PlayerAction, panel, targeting and result orientation.
+            CombatStat selected = CombatRuntimeLevelPatch.SelectedPlayer;
+            if (selected == null)
+                throw new InvalidOperationException("决斗我方未完成初始化");
+            __instance.PlayerAction.SetStat(selected);
+            LuaManagerPatch.Log?.LogInfo("Combat 我方角色已替换：" +
+                GameplaySession.ConfigString("player_character") + "；生命=" +
+                selected.DefaultHealth + "/" + selected.MaxHealth);
+            return false;
         }
 
         private static void Postfix(CombatManager __instance)
@@ -1196,6 +1249,7 @@ namespace MortalModHost
             if (!GameplaySession.PendingCombat || __instance == null) return;
             CombatActionController player = Traverse.Create(__instance)
                 .Field("_playerAction").GetValue<CombatActionController>();
+            if (GameplaySession.HasSelectedCombatPlayer) return;
             if (player != null)
                 CombatPlayerStatSession.CaptureOfficialVitality(player.Stat);
             CombatPlayerStatSession.ApplyExplicitVitality(player);
@@ -1267,7 +1321,12 @@ namespace MortalModHost
                 CombatStatOverridePatch.LogConfiguredVitality("CombatStatController.SetStat", __instance);
                 return;
             }
-            if (playerAction != null && playerAction.Stat == __instance)
+            if (CombatRuntimeLevelPatch.OwnsPlayer(data))
+            {
+                CombatStatOverridePatch.ReapplyConfiguredItems(__instance, CombatPlayerOverridePolicy.Prefix);
+                CombatPlayerStatSession.SyncVitalityItems(__instance);
+            }
+            else if (playerAction != null && playerAction.Stat == __instance)
                 CombatPlayerStatSession.ApplyExplicitVitality(playerAction);
         }
     }
