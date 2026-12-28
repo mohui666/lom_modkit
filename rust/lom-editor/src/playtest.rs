@@ -10,6 +10,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Rebind only explicit project setters, never raw or imported script names.
+pub(crate) fn preview_chapter_targets(project:&mut Project) {
+    let Some(id)=project.manifest["id"].as_str() else{return};
+    for story in project.stories.values_mut(){
+        for node in story.get_mut("nodes").and_then(Value::as_array_mut).into_iter().flatten(){
+            let Some(target)=node["_editor"]["project_set_target"].as_str() else{continue};
+            if let Some((script,false))=lom_core::native_instructions::chapter_target(node){
+                if script==format!("MOD_{id}_{target}"){
+                    node["operations"][0]["expression"]["args"][0]["value"]=Value::String(format!("MOD_{}_{target}",game_tools::PREVIEW_ID));
+                }
+            }
+        }
+    }
+}
+
 /// Preview campaigns replace the work's identity and triggers, but their
 /// story steps still refer to the work's original development definitions.
 pub(crate) fn replace_manifest(manifest: &mut Value, mut preview: Value) {

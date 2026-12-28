@@ -125,6 +125,10 @@ fn is_project_directory(path: &Path) -> anyhow::Result<bool> {
 }
 
 pub(super) fn open_project(path: &Path) -> anyhow::Result<Project> {
+    crate::editor_log::operation!(
+        "project.open",
+        file = crate::editor_log::alias(&path.to_string_lossy())
+    );
     let candidates = project_sources(path)?;
     anyhow::ensure!(
         candidates.len() == 1,
@@ -135,7 +139,14 @@ pub(super) fn open_project(path: &Path) -> anyhow::Result<Project> {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    Project::open_for_editing(&candidates[0])
+    let started = std::time::Instant::now();
+    let result = Project::open_for_editing(&candidates[0]);
+    crate::editor_log::operation!(
+        "project.loaded",
+        ok = result.is_ok(),
+        ms = started.elapsed().as_millis()
+    );
+    result
 }
 
 #[cfg(test)]

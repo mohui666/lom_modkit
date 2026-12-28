@@ -294,6 +294,9 @@ fn created_utc() -> String {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
+    utc_seconds(seconds)
+}
+pub fn utc_seconds(seconds: u64) -> String {
     // Civil calendar conversion of days since 1970-01-01, valid for UTC dates.
     let z = seconds as i64 / 86400 + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;

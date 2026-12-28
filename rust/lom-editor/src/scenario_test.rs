@@ -259,6 +259,7 @@ pub fn prepare(project: &Project, spec: &Value) -> Result<Project> {
         "开发者跳转需要同时运行原版事件"
     );
     let mut preview = project.clone();
+    crate::playtest::preview_chapter_targets(&mut preview);
     let config = preview.scenario.as_mut().context("项目没有事件配置")?;
     let event_id = spec["event_id"].as_str().context("缺少测试事件")?;
     ensure!(

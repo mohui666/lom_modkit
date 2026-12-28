@@ -233,6 +233,8 @@ impl App {
     }
 
     pub(super) fn compile(&mut self) {
+        let started = std::time::Instant::now();
+        crate::editor_log::operation!("check.request");
         self.refresh_branch_labels();
         self.catalog.data["project_flags"] = project_flags(&self.project.stories);
         if self.preflight_tracked {
@@ -243,6 +245,11 @@ impl App {
         self.lua = display_lua(compile_with_assets(&self.project, self.story()));
         self.live_cache.index(&self.diagnostics);
         self.needs_compile = false;
+        crate::editor_log::operation!(
+            "check.finish",
+            issues = self.diagnostics.len(),
+            ms = started.elapsed().as_millis()
+        );
     }
 
     pub(super) fn update_live_compile(&mut self, ctx: &egui::Context) {

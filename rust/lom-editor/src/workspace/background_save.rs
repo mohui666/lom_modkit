@@ -408,6 +408,7 @@ impl App {
     }
 
     fn start_project_save(&mut self, request: SaveRequest) -> bool {
+        crate::editor_log::operation!("save.start", automatic = request.automatic);
         self.track_save_snapshot();
         self.flush();
         let snapshot = self.last.clone();
@@ -426,6 +427,7 @@ impl App {
         let worker = std::thread::Builder::new()
             .name("project-save".into())
             .spawn(move || {
+                let started = std::time::Instant::now();
                 let result = (|| -> anyhow::Result<SavedProject> {
                     let mut project = project_from_snapshot(&worker_snapshot, metadata);
                     crate::persistence::save_project(
@@ -448,6 +450,11 @@ impl App {
                 .map_err(crate::error_ui::capture);
                 // The reconstructed document and byte buffers are dropped on
                 // this thread before the UI receives its small completion.
+                crate::editor_log::operation!(
+                    "save.finish",
+                    ok = result.is_ok(),
+                    ms = started.elapsed().as_millis()
+                );
                 let _ = send.send(Completion::Save(result));
                 if let Some(ctx) = repaint {
                     ctx.request_repaint();

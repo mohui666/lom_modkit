@@ -1157,6 +1157,7 @@ impl App {
         format!("{action} · {subject}")
     }
     pub(super) fn undo(&mut self) {
+        crate::editor_log::operation!("steps.undo");
         if !self.apply_pending_drafts() {
             return;
         }
@@ -1169,6 +1170,7 @@ impl App {
         }
     }
     pub(super) fn redo(&mut self) {
+        crate::editor_log::operation!("steps.redo");
         if !self.apply_pending_drafts() {
             return;
         }

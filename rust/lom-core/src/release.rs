@@ -9,7 +9,7 @@ use crate::project::Project;
 use anyhow::{ensure, Context, Result};
 pub use diagnostic::{
     detect_game_version, detect_runtime_version, export_diagnostic_bundle, sanitize_text,
-    DiagnosticOptions, MAX_COLLECTION_ITEMS, MAX_LOG_OUTPUT_CHARS, MAX_LOG_READ_BYTES,
+    utc_seconds, DiagnosticOptions, MAX_COLLECTION_ITEMS, MAX_LOG_OUTPUT_CHARS, MAX_LOG_READ_BYTES,
     MAX_STRING_CHARS,
 };
 pub use play_bundle::{
@@ -734,7 +734,7 @@ pub fn preflight_with_chapters(
         issues.extend(chapter(sid, story, catalog));
     }
     let analysis = crate::analysis::analyze_project(&project.stories, &project.manifest);
-    issues.extend(flow::flow_issues(&project.stories));
+    issues.extend(flow::flow_issues(&project.stories, project.manifest["id"].as_str().unwrap_or("")));
     for trigger in project.manifest["campaign"]["triggers"]
         .as_array()
         .into_iter()

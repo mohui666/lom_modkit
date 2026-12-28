@@ -403,6 +403,7 @@ impl Workspace {
         if index == self.active || index >= self.tabs.len() {
             return;
         }
+        crate::editor_log::operation!("tab.switch",from=self.active+1,to=index+1);
         let old = &mut self.tabs[self.active].app;
         old.close_dev_session();
         old.track();
@@ -826,6 +827,7 @@ impl eframe::App for Workspace {
             }
         }
         self.tabs[self.active].app.update(ctx, frame);
+        crate::editor_log::interactions(ctx, self.active);
         self.actions(ctx);
         if let Some(studio) = &mut self.appearance {
             studio.finish(ctx, self.tabs[self.active].app.clean_screening());

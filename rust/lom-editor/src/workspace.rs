@@ -40,6 +40,7 @@ mod preview_routes;
 mod project_actions;
 mod project_io;
 mod properties;
+mod chapter_jump;
 mod quick_tools;
 mod recordings;
 mod recovery;
@@ -239,6 +240,8 @@ struct App {
     replace: String,
     status: String,
     error: Option<String>,
+    original_picker: Option<(String, bool)>,
+    log_panel: crate::editor_log::Panel,
     feedback_dialog: Option<crate::feedback::Dialog>,
     text_mod: text_mod::Dialog,
     undo: Vec<Snapshot>,
@@ -465,7 +468,7 @@ pub fn run() -> eframe::Result {
     if args.first().map(String::as_str) == Some("--smoke-preview") {
         let path = args.get(1).map(PathBuf::from).unwrap_or_else(|| {
             eprintln!("用法：lom-editor --smoke-preview <项目目录/JSON/lommod>");
-            std::process::exit(2);
+            crate::editor_log::exit(2);
         });
         match smoke(&path) {
             Ok(v) => {
@@ -474,7 +477,7 @@ pub fn run() -> eframe::Result {
             }
             Err(e) => {
                 eprintln!("{e:#}");
-                std::process::exit(1);
+                crate::editor_log::exit(1);
             }
         }
     }
@@ -497,7 +500,7 @@ pub fn run() -> eframe::Result {
                 i += 1;
                 let Some((from, to)) = args.get(i).and_then(|arg| arg.split_once('=')) else {
                     eprintln!("--screenshot-route 需要 分支ID=目标ID");
-                    std::process::exit(2);
+                    crate::editor_log::exit(2);
                 };
                 screenshot_routes.push((from.to_owned(), to.to_owned()));
             }
@@ -512,7 +515,7 @@ pub fn run() -> eframe::Result {
                     .find(|theme| args.get(i).is_some_and(|id| id == theme.id()));
                 if screenshot_theme.is_none() {
                     eprintln!("--screenshot-theme 需要有效主题 ID");
-                    std::process::exit(2);
+                    crate::editor_log::exit(2);
                 }
             }
             "--screenshot-panel" => {
@@ -579,7 +582,7 @@ pub fn run() -> eframe::Result {
                     eprintln!(
                         "--screenshot-panel 需要 preview-route/settings/appearance/stickers/defaults/content/item/dev-authoring/dev-debug/dev-media/dev-tests/dev-plan/dev-repro/dev-project/dev-tools/dev-tasks/dev-session/commands/problems/tabs/video/development/development-levels/development-requirements/development-csharp/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
-                    std::process::exit(2);
+                    crate::editor_log::exit(2);
                 }
                 screenshot_panel = Some(panel.to_owned());
             }
@@ -652,7 +655,7 @@ pub fn run() -> eframe::Result {
                     app.preview.choose_route(story, app.document_revision, &from, Some(&to));
                     if app.preview.sync_routes(story, app.document_revision).choices().get(&from) != Some(&to) {
                         eprintln!("找不到可预览的分支连线 {from} → {to}");
-                        std::process::exit(2);
+                        crate::editor_log::exit(2);
                     }
                 }
                 if let Some(theme) = screenshot_theme {
@@ -722,6 +725,7 @@ pub fn run() -> eframe::Result {
             );
             workspace.load_appearance(&cc.egui_ctx, !capture || screenshot_theme.is_none(),
                 capture.then_some(screenshot_panel.as_deref()).flatten());
+            crate::editor_log::operation!("workspace.ready");
             Ok(Box::new(workspace))
         }),
     )
@@ -900,6 +904,8 @@ impl App {
             replace: String::new(),
             status: String::new(),
             error,
+            original_picker: None,
+            log_panel: Default::default(),
             feedback_dialog: None,
             text_mod: Default::default(),
             undo: vec![],
@@ -1096,6 +1102,13 @@ impl eframe::App for App {
         self.theme.clear_color()
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.log_panel.observe(
+            &self.current,
+            self.selected,
+            self.document_revision,
+            &self.search,
+        );
+        self.log_panel.poll(ctx, &mut self.status, &mut self.error);
         self.shell.apply_layout(ctx);
         self.gallery.begin(ctx);
         self.watch_input_method(ctx);
@@ -1296,6 +1309,7 @@ impl eframe::App for App {
         self.recordings_dialog(ctx);
         self.migration_dialog(ctx);
         self.extraction_dialog(ctx);
+        self.original_picker_ui(ctx);
         self.compose_dialog(ctx);
         self.guided_export(ctx);
         self.compression_dialog(ctx);

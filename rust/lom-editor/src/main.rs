@@ -1,3 +1,12 @@
+mod editor_log;
+// Existing stderr diagnostics remain visible to command-line callers.
+macro_rules! eprintln {
+    ($($arg:tt)*) => {{
+        let message = format!($($arg)*);
+        log::warn!("{}", message);
+        std::eprintln!("{}", message);
+    }};
+}
 mod activity_menu_ui;
 mod asset_extraction;
 mod asset_query;
@@ -43,33 +52,76 @@ mod workspace;
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
-        println!("活侠传剧情编辑器 {}\n用法：lom-editor [工程目录/JSON/lommod/ZIP/7z]\n  --cli <命令>               执行 CLI，不打开编辑器\n  --cli automation-schema    查询素材、舞台出图、试玩和开发扩展接口\n  --cli appearance [schema|list|targets|请求.json] --json   编辑器配色、贴图与主题管理\n  --cli csharp-export/csharp-build/csharp-install <请求.json> --json\n  --cli dev-project <请求.json> --json   工程差异、合并、增量编辑与复现\n  --cli sdk -o <新目录>      导出 Python SDK 和 VS Code 扩展\n  --smoke-preview <工程>     编译、表单与离线模拟检查（不渲染画面）\n  --help / --version         显示帮助／版本", env!("CARGO_PKG_VERSION"));
+        println!("活侠传剧情编辑器 {}\n用法：lom-editor [工程目录/JSON/lommod/ZIP/7z]\n  --cli <命令>               执行 CLI，不打开编辑器\n  --cli automation-schema    查询素材、舞台出图、试玩和开发扩展接口\n  --cli appearance [schema|list|targets|请求.json] --json   编辑器配色、贴图与主题管理\n  --cli csharp-export/csharp-build/csharp-install <请求.json> --json\n  --cli dev-project <请求.json> --json   工程差异、合并、增量编辑与复现\n  --cli sdk -o <新目录>      导出 Python SDK 和 VS Code 扩展\n  --export-recent-logs       导出最近 2 小时的脱敏编辑器日志 ZIP\n  --smoke-preview <工程>     编译、表单与离线模拟检查（不渲染画面）\n  --help / --version         显示帮助／版本", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {
         println!("lom-editor {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    if args.first().is_some_and(|s| s == "--export-recent-logs") {
+        match editor_log::export_previous() {
+            Ok(path) => println!("{}", path.display()),
+            Err(e) => {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    let _log_guard = editor_log::start()
+        .map_err(|e| std::eprintln!("Editor log: {e:#}"))
+        .ok();
+    let mode = match args.first().map(String::as_str) {
+        Some("--cli") => "cli",
+        Some("--component-task") => "component",
+        Some("--standalone-smoke" | "--smoke-preview") => "smoke",
+        Some("--apply-editor-update") => "update",
+        _ => "gui",
+    };
+    crate::editor_log::operation!("mode", name = mode);
+    if matches!(mode, "cli" | "component") {
+        if let Some(cmd) = args
+            .get(1)
+            .filter(|s| s.len() <= 48 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))
+        {
+            crate::editor_log::operation!(
+                "command",
+                name = match cmd.as_str() {
+                    "sdk" => "sdk",
+                    "check" => "check",
+                    "inspect" => "inspect",
+                    "export" => "export",
+                    "build" => "build",
+                    "dev-project" => "dev-project",
+                    "--self-check" => "self-check",
+                    _ => "other",
+                }
+            );
+        }
+    }
     if args.first().is_some_and(|s| s == "--cli") {
         if let Some(result) = automation::run(&args[1..]) {
             match result {
                 Ok(value) => {
                     println!("{value}");
-                    std::process::exit(if value["ok"] == false { 1 } else { 0 });
+                    editor_log::exit(if value["ok"] == false { 1 } else { 0 });
                 }
                 Err(error) => {
+                    log::error!("{error:#}");
                     println!(
                         "{}",
                         serde_json::json!({"ok":false,"errors":[format!("{error:#}")]})
                     );
-                    std::process::exit(1);
+                    editor_log::exit(1);
                 }
             }
         }
         match components::cli_task(&args[1..]) {
-            Ok(code) => std::process::exit(code),
+            Ok(code) => editor_log::exit(code),
             Err(error) => {
                 if args.iter().any(|s| s == "--json") {
+                    log::error!("{error:#}");
                     println!(
                         "{}",
                         serde_json::json!({"ok":false,"errors":[format!("{error:#}")],"warnings":[]})
@@ -77,7 +129,7 @@ fn main() -> eframe::Result {
                 } else {
                     eprintln!("{error:#}");
                 }
-                std::process::exit(1);
+                editor_log::exit(1);
             }
         }
     }
@@ -89,10 +141,10 @@ fn main() -> eframe::Result {
             Err(anyhow::anyhow!("更新助手需要安装任务文件"))
         };
         match result {
-            Ok(()) => std::process::exit(0),
+            Ok(()) => editor_log::exit(0),
             Err(error) => {
                 eprintln!("{error:#}");
-                std::process::exit(1);
+                editor_log::exit(1);
             }
         }
     }
@@ -115,10 +167,10 @@ fn main() -> eframe::Result {
     }
     if args.first().is_some_and(|s| s == "--component-task") {
         match components::task(&args[1..]) {
-            Ok(code) => std::process::exit(code),
+            Ok(code) => editor_log::exit(code),
             Err(error) => {
                 eprintln!("{error:#}");
-                std::process::exit(1);
+                editor_log::exit(1);
             }
         }
     }
@@ -136,11 +188,11 @@ fn main() -> eframe::Result {
             Ok(()) => return Ok(()),
             Err(error) => {
                 eprintln!("{error:#}");
-                std::process::exit(1);
+                editor_log::exit(1);
             }
         }
     }
-    workspace::run()
+    workspace::run().inspect_err(|error| log::error!("editor exit: {error}"))
 }
 mod advanced;
 

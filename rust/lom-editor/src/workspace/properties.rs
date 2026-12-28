@@ -344,6 +344,7 @@ impl App {
                                     self.center = Center::Assets;
                                 }
                                 let echo_changed = echo::controls(ui,&self.project,&mut node);
+                                let jump_changed=super::chapter_jump::show(ui,&mut node,&self.project,&self.current,&mut self.vanilla,&self.tools_panel);
                                 let response =
                                     self.catalog.node_form_in(ui, &mut node, ids, &stories, story);
                                 self.catalog.stage_characters = None;
@@ -434,8 +435,10 @@ impl App {
                                 let (address_changed,sync)=address::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
                                 let cues_changed=cues::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
                                 let split=super::dialogue_tools::split_controls(ui,self.story(),&node,self.preview.resolution);
-                                if response.changed || image_changed || echo_changed || address_changed || cues_changed {
+                                if jump_changed || response.changed || image_changed || echo_changed || address_changed || cues_changed {
+                                    if jump_changed { self.flush(); }
                                     self.replace_authored_step(node, translated_row);
+                                    if jump_changed { self.flush(); }
                                 }
                                 if let Some(group)=sync { self.apply_address_group(&group); }
                                 if let Some(parts)=split {

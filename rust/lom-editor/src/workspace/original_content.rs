@@ -24,7 +24,10 @@ impl App {
         } else {
             crate::i18n::message(
                 "vanilla.normalize_done",
-                &[("chapters", chapters.to_string()), ("links", links.to_string())],
+                &[
+                    ("chapters", chapters.to_string()),
+                    ("links", links.to_string()),
+                ],
             )
         };
     }
@@ -38,75 +41,139 @@ impl App {
             return;
         }
         self.flush();
-        if self.story()["vanilla_import"]["schema"] == 2 {
-            self.center = Center::Node;
-            self.source_at(self.selected);
+        if self
+            .project
+            .stories
+            .values()
+            .any(|story| story["vanilla_import"]["schema"] == 2)
+        {
+            self.choose_original(false);
             return;
         }
         let existing = self
             .project
             .stories
-            .get(&self.current)
-            .filter(|story| story.get("vanilla_patch").is_some())
-            .map(|_| self.current.clone())
-            .or_else(|| {
-                self.project
-                    .stories
-                    .iter()
-                    .find(|(_, story)| story.get("vanilla_patch").is_some())
-                    .map(|(id, _)| id.clone())
-            });
-        if let Some(id) = existing {
+            .iter()
+            .filter(|(_, story)| story.get("vanilla_patch").is_some())
+            .min_by_key(|(id, _)| **id != self.current)
+            .and_then(|(_, story)| lom_core::vanilla_import::target(story))
+            .unwrap_or("ch1_1")
+            .to_owned();
+        self.open_original_target(existing, false);
+    }
+
+    // An imported chapter is not a reusable patch. Keep the project open while
+    // the catalog is still loading, and never infer the author's next target.
+    pub(super) fn choose_original(&mut self, routes: bool) {
+        crate::editor_log::operation!("original.picker", routes = routes);
+        self.original_picker = Some((String::new(), routes));
+    }
+
+    pub(super) fn original_picker_ui(&mut self, ctx: &egui::Context) {
+        let Some((mut search, routes)) = self.original_picker.take() else {
+            return;
+        };
+        let mut choice = None;
+        let game = self.tools_panel.game_directory();
+        let imported: Vec<_> = self
+            .project
+            .stories
+            .values()
+            .filter_map(lom_core::vanilla_import::target)
+            .map(str::to_owned)
+            .collect();
+        let response = egui::Modal::new(egui::Id::new("original-chapter-picker")).show(ctx, |ui| {
+            ui.set_width(380.0_f32.min(ctx.content_rect().width() - 32.0).max(120.0));
+            ui.heading(crate::i18n::key(if routes {
+                "editor.workspace.routes"
+            } else {
+                "vanilla.content_title"
+            }));
+            choice = self
+                .vanilla
+                .pick_target(ui, game, &mut search, &imported, routes);
+        });
+        if let Some(target) = choice {
+            self.open_original_target(target, routes);
+        } else if !response.should_close() {
+            self.original_picker = Some((search, routes));
+        }
+    }
+
+    fn open_original_target(&mut self, target: String, routes: bool) {
+        if !self.apply_pending_drafts() {
+            return;
+        }
+        self.flush();
+        let found = self
+            .project
+            .stories
+            .iter()
+            .find(|(_, s)| {
+                lom_core::vanilla_import::target(s).is_some_and(|t| t.eq_ignore_ascii_case(&target))
+            })
+            .map(|(id, _)| id.clone());
+        crate::editor_log::operation!(
+            "original.select",
+            target = crate::editor_log::alias(&target),
+            existing = found.is_some(),
+            routes = routes
+        );
+        if let Some(id) = found {
             self.current = id;
         } else {
-            let used: BTreeSet<_> = self
-                .project
-                .stories
-                .values()
-                .filter_map(lom_core::vanilla_import::target)
-                .map(str::to_owned)
-                .collect();
-            let target = if used
-                .iter()
-                .all(|target| !target.eq_ignore_ascii_case("ch1_1"))
-            {
-                Some("ch1_1".to_owned())
+            self.add_original_patch(target);
+            if routes && self.is_vanilla_patch() {
+                self.vanilla.open_routes();
+            }
+            return;
+        }
+        self.selected = 0;
+        self.multiselect.clear();
+        self.selection_anchor = None;
+        self.search.clear();
+        self.center = Center::Node;
+        if self.is_vanilla_patch() {
+            if routes {
+                self.vanilla.open_routes();
             } else {
-                self.vanilla.next_target(&used)
-            };
-            let Some(target) = target else {
-                self.status = crate::i18n::key("vanilla.content_already_imported");
+                self.vanilla.open_content();
+            }
+        } else {
+            self.source_at(0);
+        }
+    }
+
+    fn add_original_patch(&mut self, target: String) {
+        let id = (1..)
+            .map(|index| format!("patch{index}"))
+            .find(|id| {
+                !self
+                    .project
+                    .stories
+                    .keys()
+                    .any(|key| key.eq_ignore_ascii_case(id))
+                    && !self.project.paths.values().any(|path| {
+                        path.to_string_lossy()
+                            .eq_ignore_ascii_case(&format!("{id}.json"))
+                    })
+            })
+            .unwrap();
+        match lom_core::vanilla_patch::new_story(&id, &target) {
+            Ok(story) => {
+                self.project.stories.insert(id.clone(), story);
+                self.current = id;
+                self.track();
+                self.flush();
+            }
+            Err(error) => {
+                self.error = Some(crate::error_ui::capture(error));
                 return;
-            };
-            let id = (1..)
-                .map(|index| format!("patch{index}"))
-                .find(|id| {
-                    !self
-                        .project
-                        .stories
-                        .keys()
-                        .any(|key| key.eq_ignore_ascii_case(id))
-                        && !self.project.paths.values().any(|path| {
-                            path.to_string_lossy()
-                                .eq_ignore_ascii_case(&format!("{id}.json"))
-                        })
-                })
-                .unwrap();
-            match lom_core::vanilla_patch::new_story(&id, &target) {
-                Ok(story) => {
-                    self.project.stories.insert(id.clone(), story);
-                    self.current = id;
-                    self.track();
-                    self.flush();
-                }
-                Err(error) => {
-                    self.error = Some(crate::error_ui::capture(error));
-                    return;
-                }
             }
         }
         self.selected = 0;
         self.multiselect.clear();
+        self.selection_anchor = None;
         self.search.clear();
         self.center = Center::Node;
         self.vanilla.open_content();
@@ -169,6 +236,34 @@ mod tests {
         app.auto_save_project = false;
         app.install(project);
         app
+    }
+
+    #[test]
+    fn imported_first_chapter_and_cold_cache_allow_an_explicit_second_target() {
+        let mut project = Project::new_scenario("addon");
+        project.stories.get_mut("main").unwrap()["vanilla_import"] =
+            json!({"schema":2,"target":"ch1_1"});
+        let mut app = app(project);
+        let ctx = egui::Context::default();
+        let before = snapshot(&app.project);
+        app.open_original_content(&ctx);
+        assert_eq!(app.original_picker.take(), Some((String::new(), false)));
+        assert!(snapshot(&app.project) == before);
+        app.open_vanilla_routes(&ctx);
+        assert!(app.pending.is_none());
+        assert_eq!(app.original_picker.take(), Some((String::new(), true)));
+        app.open_original_target("ch1_2".into(), true);
+        assert!(app.vanilla.route_open());
+        assert_eq!(app.story()["vanilla_patch"]["target"], "ch1_2");
+        assert_eq!(
+            app.project.stories["main"]["vanilla_import"]["target"],
+            "ch1_1"
+        );
+        app.open_original_target("CH1_2".into(), false);
+        assert_eq!(app.project.stories.len(), 2);
+        assert!(!app.vanilla.route_open());
+        app.undo();
+        assert!(snapshot(&app.project) == before);
     }
 
     #[test]
