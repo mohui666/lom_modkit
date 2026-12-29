@@ -1,8 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.9.3**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.3/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.3)
+当前发布版为 **1.9.4**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.4/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.4)
 
-**修复原版剧情续接和重复菜单。** 如果插入事件后只剩背景，或与 Binarizer 联用时出现重复选项，请退出游戏，在「游戏与 MOD → 游戏配置」更新 Host 至 1.9.3，再启动游戏。已有作品无需重新导出。[查看剧情续接说明](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
+**跨章判断自定义旗标。** 战役或决斗结束后，直接回到同一作品预定的章节会保留战前的旗标。测试时从写入前按一次 F5，连续玩到判断处。重新 F5 只还原所选章的路线。请将游戏 Host 更新至 1.9.4。[旗标设置与排查](chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
 
 **让原版剧情接上作品章节。** 在「设置下一章节」或「结束剧情」中打开[章节跳转设置](chs/software_usage.md#原版剧情编辑与路线图)，选择作品章节和「立即跳转」。遇到卡住或菜单无响应时，从「帮助」[导出最近两小时的脱敏日志](chs/software_usage.md#导出最近的编辑器日志)。
 

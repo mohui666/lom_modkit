@@ -2,7 +2,7 @@
 
 MortalModHost 是 BepInEx 6 / Harmony 宿主，负责加载 `.lommod`、把编译后的 Lua 接入《活侠传》现有 Fungus/LuaManager 流程，并承载自定义媒体、战役入口、作品存档隔离和游戏原生视频生成。
 
-当前源码 Host 版本为 **1.9.3**。Host 读取本机游戏还原原版整章差量，校验章节引用、Lua 和已读文本后登记剧情。`addon/sandbox` 作品由 `ScenarioConfig/ScenarioEngine/ScenarioRuntime` 负责配置、纯调度与游戏适配，事件、跨事件任务和统一结算由独立事件配置管理。从 v1.3.4 起，编辑器、CLI 和 Host 使用相同的发行版本号。 [作品包格式](../../docs/chs/mod_format.md) · [事件与任务](../../docs/chs/events_and_tasks.md) · [GitHub Releases](https://github.com/mohui666/lom_modkit/releases)
+当前源码 Host 版本为 **1.9.4**。Host 读取本机游戏还原原版整章差量，校验章节引用、Lua 和已读文本后登记剧情。`addon/sandbox` 作品由 `ScenarioConfig/ScenarioEngine/ScenarioRuntime` 负责配置、纯调度与游戏适配，事件、跨事件任务和统一结算由独立事件配置管理。从 v1.3.4 起，编辑器、CLI 和 Host 使用相同的发行版本号。 [作品包格式](../../docs/chs/mod_format.md) · [事件与任务](../../docs/chs/events_and_tasks.md) · [GitHub Releases](https://github.com/mohui666/lom_modkit/releases)
 
 ## 接口原则
 
@@ -77,6 +77,10 @@ dotnet run --project runtime/MortalModHost/test/SmokeTest/SmokeTest.csproj -c Re
 Rust 工具端离线检查由 `scripts/test-native.sh` 调用；C# SmokeTest 保持独立入口。Windows 单文件构建使用 [`scripts/build-windows.ps1 -NoArchive`](../../scripts/build-windows.ps1)，正式输出为 `out/windows/lom-editor.exe`；参数及本地依赖见 [Rust 工具端](../../docs/chs/rust.md#构建与启动)。
 
 
+### 自定义旗标的生命周期
+
+同包连续剧情共用 `modvars`。从 Story 切换到 Battle 或 Combat 并指定返回 Story 时，Host 只暂存整数字段。返回新的 Lua 环境时，只有作品 ID、包指纹、存档槽和预定章节全部匹配，才恢复一次。进入未覆盖的原版脚本、读档、切换作品、结束剧情或重新试玩都会清除临时状态。已有 v3 作品无需重导。
+
 ### 与 Binarizer 联用
 
-Binarizer 为可选依赖。Host 在原版章节入口事件调度之后、常规重定向之前处理加载。仅当当前模式确有整章覆盖时，才跳过 Binarizer 对该章的重复重定向。若插件接口与预期不同，Host 会记录兼容警告。遇到休息后没有对白或菜单重复，请先核对游戏内 Host 版本，再检查 BepInEx 日志中的重定向警告。
+Binarizer 为可选依赖。Host 在原版章节入口事件调度之后、常规重定向之前处理加载。Host 接管本次调用后，即使脚本已将章名改为下一章，也会跳过本次重复重定向。下一次加载时重新判断归属，未覆盖的脚本仍可由 Binarizer 接管。若插件接口与预期不同，Host 会记录兼容警告。遇到休息后没有对白或菜单重复，请先核对游戏内 Host 版本，再检查 BepInEx 日志中的重定向警告。
