@@ -68,11 +68,13 @@ namespace MortalModHost
 
         private static IEnumerator Resume(LuaManager manager,StoryEntryReturn continuation)
         {
+            string outgoing = manager.ScriptName;
             // Let the event's ChangeScene/end call unwind before the loader stops
             // the MOD coroutine and rebuilds the original Lua environment.
             yield return null;
             float deadline=Time.realtimeSinceStartup+30f;
             while(SceneController.Instance!=null && !Plugin.IsSceneReadyForModNavigation(SceneController.Instance)) {
+                if (_returningManager != manager) yield break;
                 if(Time.realtimeSinceStartup>=deadline) {
                     _returningManager=null;
                     LuaManagerPatch.AbortActivePlayback("等待原版章节续接就绪超时",manager,null,"story_entry_resume");
@@ -81,10 +83,15 @@ namespace MortalModHost
                 yield return null;
             }
             try {
+                if (_returningManager != manager || LuaManagerPatch.HasPendingAbort) yield break;
                 if(manager==null || SceneController.Instance==null || SceneController.Instance.CurrentScene!="Story")
                     throw new InvalidOperationException("原版章节续接的 Story 场景已不可用");
+                if (manager.ScriptName != outgoing) yield break;
                 if(Resources.Load<TextAsset>("Story/ChineseTraditional/"+continuation.Target)==null)
                     throw new InvalidOperationException("当前游戏缺少续接原版章节："+continuation.Target);
+                // Another ExecuteLuaScript prefix can start the original coroutine
+                // during Init, before our normal cleanup runs on the same environment.
+                if (!LuaManagerPatch.TryPrepareStoryReturn(manager, continuation.Target)) yield break;
                 ScenarioRuntime.Complete(manager);
                 manager.SetCurrentTravelScript(continuation.Travel);
                 manager.SetTempScript(1,continuation.Temp1);
@@ -103,7 +110,7 @@ namespace MortalModHost
                 _resumeTarget=null;
                 LuaManagerPatch.AbortActivePlayback("原版章节续接失败",manager,error,"story_entry_resume");
             }
-            finally {_returningManager=null;}
+            finally { if (_returningManager == manager) _returningManager=null; }
         }
 
         internal static void Clear()

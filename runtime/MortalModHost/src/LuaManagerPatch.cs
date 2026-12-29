@@ -469,6 +469,21 @@ namespace MortalModHost
                 delegate(LuaEnvironment target) { ResetLuaEnvironment(target, true); });
         }
 
+        internal static bool TryPrepareStoryReturn(LuaManager manager, string target)
+        {
+            ModPackage outgoing;
+            if (!ModRegistry.TryGetPackageByRegisteredName(manager.ScriptName, out outgoing)) return false;
+            var env = Traverse.Create(manager).Field("_luaEnvironment").GetValue<LuaEnvironment>();
+            bool modTarget = ImportedDuelContinuation.Pending != null
+                || ModRegistry.TryGetVanillaOverride(target, ModPlayModeSession.Allows, out _);
+            return EnvironmentLease.TryPrepareStoryReturn(env, outgoing.Id, modTarget, previous =>
+            {
+                ResetLuaEnvironment(previous, true);
+                // LoadLuaFunction prefixes may read Interpreter before Fungus initializes it.
+                previous.InitEnvironment();
+            });
+        }
+
         private static void ReleaseActiveModEnvironment(bool stopCoroutines, string reason, bool throwOnFailure)
         {
             LuaEnvironment env = EnvironmentLease.Active;
