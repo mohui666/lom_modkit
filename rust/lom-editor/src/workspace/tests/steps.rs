@@ -509,6 +509,36 @@ fn structured_paste_preserves_internal_links_and_reconnects_the_external_exit() 
 }
 
 #[test]
+fn pasted_flag_check_keeps_key_and_rejoins_original_on_failure_only() {
+    let mut app = structured_branch_app();
+    app.selected = app.story()["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|node| node["text"] == "真支原文")
+        .unwrap();
+    let destination = app.story()["nodes"][app.selected]["goto"].clone();
+    // Use the same spelling for the flag and a pasted node. Only the edge
+    // to the node should be remapped.
+    app.clipboard = vec![
+        json!({"id":"gate","type":"custom_flag_check","key":"test_flag","op":"==","value":1,
+               "success":"test_flag","failure":"old_exit"}),
+        json!({"id":"test_flag","type":"end","next_script":"chapter16"}),
+    ];
+    app.paste();
+    assert!(app.error.is_none(), "{:?}", app.error);
+    let story = app.story();
+    let gate = &story["nodes"][app.selected];
+    let jump = &story["nodes"][app.selected + 1];
+    assert_eq!(gate["key"], "test_flag");
+    assert_eq!(gate["success"], jump["id"]);
+    assert_eq!(gate["failure"], destination);
+    assert_eq!(jump["next_script"], "chapter16");
+    let lua = compile_with_assets(&app.project, story).unwrap();
+    assert!(lua.contains(r#"((modvars and modvars["test_flag"]) or 0) == 1"#));
+}
+
+#[test]
 fn pasted_condition_default_rejoins_a_nonadjacent_original_destination() {
     let mut app = structured_branch_app();
     app.selected = app.story()["nodes"]

@@ -197,8 +197,31 @@ pub(super) fn show(
 #[derive(Default)]
 pub(super) struct Trace {
     target: Option<crate::editor_log::Alias>,
-    loading: bool,
+    loading_from: Option<crate::editor_log::Alias>,
 }
+
+// SetNextScript uses the original resource name. F5 reports the project
+// chapter that owns its replacement, just like ModRegistry's lookup.
+fn traced_target<'a>(source: &'a Snapshot, target: &'a str) -> &'a str {
+    let prefix = format!(
+        "MOD_{}_",
+        source.manifest["id"].as_str().unwrap_or_default()
+    );
+    if let Some(local) = target.strip_prefix(&prefix) {
+        return local;
+    }
+    source
+        .stories
+        .iter()
+        .find_map(|(id, story)| {
+            story
+                .original_target()?
+                .eq_ignore_ascii_case(target)
+                .then_some(id.as_str())
+        })
+        .unwrap_or(target)
+}
+
 impl Trace {
     pub(super) fn finish(&mut self, failed: bool) {
         if let Some(target) = self.target.take() {
@@ -209,10 +232,9 @@ impl Trace {
                 confirmed = false
             );
         }
-        self.loading = false;
+        self.loading_from = None;
     }
     pub(super) fn observe(&mut self, event: &Value, source: &Snapshot) {
-        use crate::editor_log::{alias, operation};
         if !crate::editor_log::active() {
             return;
         }
@@ -225,11 +247,24 @@ impl Trace {
         if event["kind"] != "enter" {
             return;
         }
-        let Some(script) = event["script"].as_str() else {
+        let (Some(script), Some(id)) = (event["script"].as_str(), event["node"].as_str()) else {
             return;
         };
+        self.enter(script, id, source);
+    }
+
+    fn enter(&mut self, script: &str, id: &str, source: &Snapshot) {
+        use crate::editor_log::{alias, operation};
         let actual = alias(script);
-        if let Some(target) = self.target.filter(|_| self.loading) {
+        let story = source.stories.get(script);
+        if let (Some(target), Some(from)) = (self.target, self.loading_from) {
+            // Init is deferred until the outgoing Lua coroutine yields. Its
+            // remaining nodes (including resume_original) still enter first.
+            if from == actual
+                && (target != actual || story.and_then(|s| s.entry_node()) != Some(id))
+            {
+                return;
+            }
             operation!(
                 "chapter.enter",
                 target = target,
@@ -237,27 +272,19 @@ impl Trace {
                 matched = target == actual
             );
             self.target = None;
-            self.loading = false;
+            self.loading_from = None;
         }
-        let Some(node) = source
-            .stories
-            .get(script)
-            .and_then(|s| s.observed_node(event["node"].as_str()?))
-        else {
+        let Some(node) = story.and_then(|s| s.observed_node(id)) else {
             return;
         };
         if let Some((target, immediate)) = chapter_target(node) {
-            let prefix = format!(
-                "MOD_{}_",
-                source.manifest["id"].as_str().unwrap_or_default()
-            );
-            self.target = Some(alias(target.strip_prefix(&prefix).unwrap_or(target)));
-            self.loading = immediate;
+            self.target = Some(alias(traced_target(source, target)));
+            self.loading_from = immediate.then_some(actual);
         } else if node["type"] == "end" && node["next_script"].is_string() {
             self.target = node["next_script"].as_str().map(alias);
-            self.loading = true;
+            self.loading_from = Some(actual);
         } else if lom_core::native_instructions::loads_chapter(node) {
-            self.loading = true;
+            self.loading_from = Some(actual);
         } else {
             return;
         }
@@ -266,7 +293,7 @@ impl Trace {
                 "chapter.request",
                 source = actual,
                 target = target,
-                load = self.loading
+                load = self.loading_from.is_some()
             );
         }
     }
@@ -275,7 +302,47 @@ impl Trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::editor_log::alias;
     use serde_json::json;
+
+    #[test]
+    fn chapter_trace_waits_for_the_replacement_after_outgoing_tail_nodes() {
+        let mut project = Project::new_vanilla_patch("DEMO").unwrap();
+        project.manifest["id"] = json!("demo");
+        let ops = chapter_operations("CH_ORIG", true);
+        project.stories.insert(
+            "main".into(),
+            json!({"id":"main","start":"set","nodes":[
+                {"id":"set","type":"native_action","operations":[ops[0]]},
+                {"id":"load","type":"native_action","operations":[{"kind":"call","expression":ops[1]["value"]}]},
+                {"id":"tail","type":"native_action","operations":[]},
+                {"id":"end","type":"end","resume_original":true}
+            ]}),
+        );
+        project.stories.insert(
+            "replacement".into(),
+            json!({"id":"replacement","start":"gate","vanilla_import":{"target":"ch_orig"},"nodes":[
+                {"id":"gate","type":"custom_flag_check"},
+                {"id":"repeat","type":"end","next_script":"replacement"}
+            ]}),
+        );
+        let source = snapshot(&project);
+        let mut trace = Trace::default();
+        trace.enter("main", "set", &source);
+        assert!(trace.target == Some(alias("replacement")) && trace.loading_from.is_none());
+        for node in ["load", "tail", "end"] {
+            trace.enter("main", node, &source);
+            assert!(trace.target == Some(alias("replacement")));
+            assert!(trace.loading_from == Some(alias("main")));
+        }
+        trace.enter("replacement", "gate", &source);
+        assert!(trace.target.is_none() && trace.loading_from.is_none());
+        trace.enter("replacement", "repeat", &source);
+        assert!(trace.loading_from == Some(alias("replacement")));
+        trace.enter("replacement", "gate", &source);
+        assert!(trace.target.is_none() && trace.loading_from.is_none());
+    }
+
     #[test]
     fn chapter_jump_keeps_identity_and_only_terminates_when_requested() {
         let mut n = json!({"type":"native_action","id":"set","goto":"tail","wait_after":1,"_editor":{"vanilla_origin":3}});

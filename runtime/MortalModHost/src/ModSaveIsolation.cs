@@ -148,10 +148,11 @@ namespace MortalModHost
     [HarmonyPatch(typeof(SaveSystem), "LoadGameData", new Type[] { })]
     internal static class ClearModCampaignAfterOfficialLoadPatch
     {
-        private static void Prefix() { CancelTransientDuelOnLoad(); }
+        private static void Prefix() { CancelStoryContinuationOnLoad(); }
 
-        internal static void CancelTransientDuelOnLoad()
+        internal static void CancelStoryContinuationOnLoad()
         {
+            LuaManagerPatch.DiscardSuspendedFlags();
             if (GameplaySession.TransientContinuation == null) return;
             GameplaySceneTransition.Reset();
             CombatPlayerStatSession.Restore();
@@ -167,7 +168,7 @@ namespace MortalModHost
     [HarmonyPatch(typeof(SaveSystem), "AutoLoadGameData", new Type[] { typeof(string) })]
     internal static class ClearModCampaignAfterOfficialAutoLoadPatch
     {
-        private static void Prefix() { ClearModCampaignAfterOfficialLoadPatch.CancelTransientDuelOnLoad(); }
+        private static void Prefix() { ClearModCampaignAfterOfficialLoadPatch.CancelStoryContinuationOnLoad(); }
 
         private static void Postfix(SaveSystem __instance, string slot)
         {

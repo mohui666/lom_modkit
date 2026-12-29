@@ -67,9 +67,9 @@ namespace MortalModHost
         // redirect. Release the outgoing MOD environment before it starts the
         // next original chapter, including exits from a replaced menu.
         [HarmonyPriority(Priority.High)]
-        private static bool Prefix(LuaManager __instance, out string __state)
+        private static bool Prefix(LuaManager __instance, out StoryDispatch<LuaManager> __state)
         {
-            __state = null;
+            __state = new StoryDispatch<LuaManager>(__instance);
             CustomDiceSession.Clear();
             string scriptName = __instance.ScriptName;
             VanillaBookmarkCapture.Begin(scriptName);
@@ -133,7 +133,7 @@ namespace MortalModHost
                 }
                 else
                     Log.LogInfo("MOD 来源会话进入官方脚本 " + (scriptName ?? "(null)") + "：继续保持玩家内容披露");
-                __state = scriptName;
+                __state.AllowOriginal(scriptName);
                 return true; // 官方脚本，走原方法
             }
 
@@ -171,7 +171,11 @@ namespace MortalModHost
                 var env = Traverse.Create(__instance).Field("_luaEnvironment").GetValue<LuaEnvironment>();
                 if (env == null)
                     throw new InvalidOperationException("LuaManager._luaEnvironment 为 null");
-                PrepareEnvironmentForPackage(env, package.Id);
+                // ScriptName is still the actual return destination. scriptName may
+                // already refer to the registered MOD replacement for that chapter.
+                var returningFlags = EnvironmentLease.PrepareStory(env, package,
+                    SaveSystem.Instance?.CurrentSlot, __instance.ScriptName,
+                    target => ResetLuaEnvironment(target, true));
 
                 // 契约 §3.1：结局卡背景图按"当前演出 mod"解析——开演前把包写入 ModOverlay.CurrentPackage
                 ModOverlay.CurrentPackage = package;
@@ -198,6 +202,13 @@ namespace MortalModHost
                 env.InitEnvironment();
                 if (env.Interpreter == null)
                     throw new InvalidOperationException("LuaEnvironment 初始化后 Interpreter 仍为空");
+                if (samePackage && returningFlags != null)
+                {
+                    var values = new Table(env.Interpreter);
+                    foreach (var pair in returningFlags)
+                        values.Set(pair.Key, DynValue.NewNumber(pair.Value));
+                    env.Interpreter.Globals.Set("modvars", DynValue.NewTable(values));
+                }
                 Closure fn = env.LoadLuaFunction(lua, scriptName + ".LuaScript");
                 if (fn == null)
                     throw new InvalidOperationException("Lua 编译失败，LoadLuaFunction 返回 null");
@@ -235,11 +246,17 @@ namespace MortalModHost
             return false; // 该脚本名归 mod 管，成败都跳过原方法
         }
 
-        private static void Postfix(string __state)
+        private static void Postfix(StoryDispatch<LuaManager> __state)
         {
             // Preserve the allowed original name: the original Lua may call Init
             // recursively and change LuaManager.ScriptName before this returns.
-            if (__state != null) PlaytestStatusRuntime.OriginalScriptStarted(__state);
+            if (__state.OriginalScript != null)
+                PlaytestStatusRuntime.OriginalScriptStarted(__state.OriginalScript);
+        }
+
+        private static void Finalizer(StoryDispatch<LuaManager> __state)
+        {
+            __state.End();
         }
 
         [HarmonyPatch(typeof(LuaManager), nameof(LuaManager.Init))]
@@ -355,16 +372,14 @@ namespace MortalModHost
 
             if (ModDisclosure.Active)
                 ModDisclosure.ReportSurfaceFailure(reason);
-            LuaEnvironment env = EnvironmentLease.Active;
+            LuaEnvironment env = EnvironmentLease.Detach();
             try
             {
                 if (instance == null)
                     instance = UnityEngine.Object.FindObjectOfType<LuaManager>();
                 if (env == null && instance != null)
                     env = Traverse.Create(instance).Field("_luaEnvironment").GetValue<LuaEnvironment>();
-                if (EnvironmentLease.Active != null)
-                    EnvironmentLease.Release(delegate(LuaEnvironment active) { ResetLuaEnvironment(active, true); });
-                else if (env != null)
+                if (env != null)
                     ResetLuaEnvironment(env, true);
             }
             catch (Exception ex)
@@ -458,16 +473,31 @@ namespace MortalModHost
             _activeDevelopmentManager = null;
         }
 
-        /// <summary>
-        /// 新 MOD 必须获得全新的 MoonSharp 全局表；同一 MOD 连续章节保留 modflags/modvars。
-        /// 这同时清除之前官方脚本或异常销毁留下的任意全局变量和宿主回调。
-        /// </summary>
-        private static void PrepareEnvironmentForPackage(LuaEnvironment env, string modId)
+        // LuaManager.ChangeScene(name, key, nextScene) unloads Story. This also
+        // covers native chapters that never call mod_gameplay_prepare.
+        internal static void SuspendGameplayFlags(LuaManager manager)
         {
-            EnvironmentLease.Prepare(
-                env, modId,
-                delegate(LuaEnvironment target) { ResetLuaEnvironment(target, true); });
+            var env = EnvironmentLease.Active;
+            var scenes = SceneController.Instance;
+            if (env == null || !ModDisclosure.Active || scenes == null
+                || scenes.CurrentScene != "Story" || scenes.IsPrepare || scenes.IsLoading
+                || !ReferenceEquals(env, Traverse.Create(manager).Field("_luaEnvironment").GetValue<LuaEnvironment>()))
+                return;
+            var table = env.Interpreter?.Globals.Get("modvars");
+            if (table == null || table.Type != DataType.Table) return;
+            var flags = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var pair in table.Table.Pairs)
+            {
+                if (pair.Key.Type != DataType.String || pair.Value.Type != DataType.Number) continue;
+                double value = pair.Value.Number;
+                if (value >= int.MinValue && value <= int.MaxValue && value == Math.Truncate(value))
+                    flags[pair.Key.String] = (int)value;
+            }
+            EnvironmentLease.SuspendFlags(env, ModOverlay.CurrentPackage,
+                SaveSystem.Instance?.CurrentSlot, manager.ScriptName, flags);
         }
+
+        internal static void DiscardSuspendedFlags() { EnvironmentLease.DiscardSuspendedFlags(); }
 
         internal static bool TryPrepareStoryReturn(LuaManager manager, string target)
         {
@@ -487,7 +517,9 @@ namespace MortalModHost
         private static void ReleaseActiveModEnvironment(bool stopCoroutines, string reason, bool throwOnFailure)
         {
             LuaEnvironment env = EnvironmentLease.Active;
-            if (env == null) return;
+            // A destroyed Unity component compares equal to null. Its lease
+            // still owns the pending return and must be detached as well.
+            if (ReferenceEquals(env, null)) return;
             try
             {
                 EnvironmentLease.Release(delegate(LuaEnvironment target)

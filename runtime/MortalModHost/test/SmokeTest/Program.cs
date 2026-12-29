@@ -230,6 +230,7 @@ namespace MortalModHost
                 TestRuntimeTrace();
                 DevDebugTests.Run(modsDir);
                 TestRuntimeEnvironmentLease();
+                TestGameplayFlagReturn();
                 TestLegacyLuaSessions();
                 TestStructuredRuntimeError();
                 TestArchiveLimits();
@@ -378,6 +379,63 @@ namespace MortalModHost
         {
             internal string Global;
             internal int ResetCount;
+        }
+
+        private static void TestGameplayFlagReturn()
+        {
+            var lease = new RuntimeEnvironmentLease<FakeRuntimeEnvironment>();
+            var owner = new ModPackage { Id = "demo", PackageFingerprint = new string('a', 64) };
+            var other = new ModPackage { Id = "other", PackageFingerprint = owner.PackageFingerprint };
+            var replacement = new ModPackage { Id = owner.Id, PackageFingerprint = new string('b', 64) };
+            var first = new FakeRuntimeEnvironment();
+            var next = new FakeRuntimeEnvironment();
+            Action<FakeRuntimeEnvironment> reset = env => { env.Global = null; env.ResetCount++; };
+            void Suspend()
+            {
+                lease.PrepareStory(first, owner, "slot", "a", reset);
+                first.Global = "nonportable";
+                lease.SuspendFlags(first, owner, "slot", "c", new Dictionary<string, int> {
+                    { "test_flag", 1 }, { "Test_flag", 0 }, { "下限", int.MinValue }, { "上限", int.MaxValue }
+                });
+            }
+            Dictionary<string, int> Return() => lease.PrepareStory(next, owner, "slot", "c", reset);
+            Suspend();
+            var flags = Return();
+            Assert(first.Global == null && next.Global == null && flags != null
+                && flags["test_flag"] == 1 && flags["Test_flag"] == 0
+                && flags["下限"] == int.MinValue && flags["上限"] == int.MaxValue,
+                "同包战役回到新 Story 环境应只恢复整数旗标");
+            next.Global = "updated";
+            Assert(lease.PrepareStory(next, owner, "slot", "d", reset) == null
+                && next.Global == "updated" && lease.PrepareStory(first, owner, "slot", "c", reset) == null,
+                "同一环境的后续章节不重放快照，换环境也不能再消费一次");
+
+            foreach (var mismatch in new[] {
+                (other, "slot", "c"), (replacement, "slot", "c"),
+                (owner, "different", "c"), (owner, "slot", "unexpected")
+            })
+            {
+                Suspend();
+                Assert(lease.PrepareStory(next, mismatch.Item1, mismatch.Item2, mismatch.Item3, reset) == null
+                    && lease.PrepareStory(first, owner, "slot", "c", reset) == null,
+                    "换包、换版本、换槽或意外章节必须消费并丢弃旧旗标");
+            }
+            Suspend();
+            lease.DiscardSuspendedFlags();
+            Assert(Return() == null, "同槽读档也不得恢复临时旗标");
+            Suspend();
+            lease.Detach();
+            Assert(Return() == null, "重新 F5 不得继承临时旗标");
+            Suspend();
+            lease.Release(reset);
+            Assert(Return() == null, "退出剧情必须清空临时旗标");
+            Suspend();
+            Assert(lease.TryPrepareStoryReturn(first, owner.Id, false, reset) && lease.Active == null,
+                "#129 真正的原版续接必须在第三方加载前清理旧环境");
+            first.Global = "original coroutine";
+            lease.Release(reset);
+            Assert(first.Global == "original coroutine" && Return() == null,
+                "#129 后续清理不得中止原版协程，原版结束后也不得复用之前的旗标");
         }
 
         /// <summary>

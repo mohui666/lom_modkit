@@ -3026,6 +3026,47 @@ mod tests {
         assert!(lua.contains("maincamera.ActiveVolume(\"stage-dream\", 0)"));
     }
     #[test]
+    fn f5_reconstructs_local_flag_writes_but_never_invents_an_earlier_chapter() {
+        let mut project = Project::new();
+        project.stories.clear();
+        project.stories.insert(
+            "a".into(),
+            json!({"id":"a","start":"before","nodes":[
+                {"id":"before","type":"wait","seconds":0.1},
+                {"id":"write","type":"custom_flag","key":"test_flag","op":"set","value":1},
+                {"id":"leave","type":"end","next_script":"b"}
+            ]}),
+        );
+        for (id, next) in [("b", "c"), ("c", "d")] {
+            project.stories.insert(
+                id.into(),
+                json!({"id":id,"start":"next","nodes":[{"id":"next","type":"end","next_script":next}]}),
+            );
+        }
+        project.stories.insert(
+            "d".into(),
+            json!({"id":"d","start":"gate","nodes":[
+                {"id":"gate","type":"custom_flag_check","key":"test_flag","op":"==","value":1,
+                 "success":"yes","failure":"no"},
+                {"id":"yes","type":"end"},{"id":"no","type":"end"}
+            ]}),
+        );
+        for (script, node, branch, expected) in [
+            ("a", "before", "yes", 1),
+            ("a", "leave", "yes", 1),
+            ("b", "next", "no", 0),
+            ("d", "gate", "no", 0),
+        ] {
+            let preview = prepare_preview(&project, script, node).unwrap();
+            let cases = json!([{"name":node,"story":script,"assert":{
+                "reaches_node":branch,"custom_flags":{"test_flag":expected}
+            }}]);
+            let result = lom_core::analysis::run_story_tests(&preview.stories, &cases).unwrap();
+            assert_eq!(result[0]["status"], "pass", "{script}/{node}: {result}");
+        }
+    }
+
+    #[test]
     fn chapter_start_preview_does_not_reconstruct_unreachable_earlier_steps() {
         let mut project = Project::new();
         project.stories.insert(
