@@ -33,18 +33,25 @@ namespace MortalModHost
             string registered;
             ModPlayModeKind originalMode = ModPlayModeSession.Selected;
             ModPlayModeSession.Select(ModPlayModeKind.Original);
-            Check(!ModRegistry.TryGetVanillaOverride("CH_DEMO",ModPlayModeSession.Allows,out registered), "Original mode must not apply patches");
+            Check(!ModRegistry.TryGetActiveVanillaOverride("CH_DEMO", out registered), "Original mode must not apply patches");
             ModPlayModeSession.Select(ModPlayModeKind.Addon);
-            Check(ModRegistry.TryGetVanillaOverride("ch_demo",ModPlayModeSession.Allows,out registered)
+            Check(ModRegistry.TryGetActiveVanillaOverride("ch_demo", out registered)
                 && registered==first.GetRegisteredScriptName("main"), "Enabled patches must respect deterministic chapter ownership and resource casing");
+            Check(!ModRegistry.TryGetActiveVanillaOverride("ch_demo_option_01", out _)
+                && !ModRegistry.TryGetActiveVanillaOverride("room_work_001", out _)
+                && !ModRegistry.TryGetActiveVanillaOverride(null, out _),
+                "Replacing a menu must leave its original choices and exit available to the other loader");
             Check(ModRegistry.TryGetVanillaOverride("CH_DEMO",package=>ReferenceEquals(package,second),out registered)
                 && registered==second.GetRegisteredScriptName("main"), "Inactive packages must not intercept the selected campaign's chapter");
             Check(warnings.Count==1 && warnings[0].Contains("多个补丁"), "Conflicting chapter ownership must be visible");
             ModRegistry.Rebuild(new[] { second });
-            Check(ModRegistry.TryGetVanillaOverride("ch_demo", ModPlayModeSession.Allows, out registered)
+            Check(ModRegistry.TryGetActiveVanillaOverride("ch_demo", out registered)
                 && registered==second.GetRegisteredScriptName("main"), "Disabling the first addon must reveal the second");
+            ModRegistry.Rebuild(new ModPackage[0]);
+            Check(!ModRegistry.TryGetActiveVanillaOverride("ch_demo", out _),
+                "Disabling all overrides must immediately hand the chapter back");
             ModRegistry.Rebuild(new[] { first,second });
-            Check(ModRegistry.TryGetVanillaOverride("ch_demo", ModPlayModeSession.Allows, out registered)
+            Check(ModRegistry.TryGetActiveVanillaOverride("ch_demo", out registered)
                 && registered==first.GetRegisteredScriptName("main"), "Re-enabling the first addon must restore priority");
             ModPlayModeSession.Select(originalMode);
             ModRegistry.Rebuild(new ModPackage[0]);
