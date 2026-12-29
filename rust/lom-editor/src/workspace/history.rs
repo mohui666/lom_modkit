@@ -414,6 +414,12 @@ impl StorySnapshot {
     pub(super) fn observed_node(&self, id: &str) -> Option<&Value> {
         self.steps().find(|node| node["id"] == id)
     }
+    pub(super) fn original_target(&self) -> Option<&str> {
+        lom_core::vanilla_import::target(&self.fields)
+    }
+    pub(super) fn entry_node(&self) -> Option<&str> {
+        self.fields["start"].as_str()
+    }
     pub(super) fn to_value(&self) -> Value {
         let mut story = (*self.fields).clone();
         if let Some(nodes) = &self.nodes {

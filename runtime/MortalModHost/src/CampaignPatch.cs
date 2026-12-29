@@ -33,6 +33,7 @@ namespace MortalModHost
 
         private static void Postfix(SaveSystem __instance)
         {
+            LuaManagerPatch.DiscardSuspendedFlags();
             ModPackage mod = PendingCampaign;
             if (mod == null)
             {

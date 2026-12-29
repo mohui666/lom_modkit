@@ -1,5 +1,13 @@
 # Gameplay API 实证矩阵
 
+## 2026-12-29 战役与决斗返回剧情
+
+Windows `release_1.0.6001.5` 定向复核 `Mortal.Story.LuaManager.ChangeScene(string, string, string)`、`SetCurrentStoryScript(string)`、`Init()`、`ExecuteLuaScript()` 和 `Fungus.LuaEnvironment.InitEnvironment()`。在独立副本运行整章覆盖时，原版战役先设置返回章节，再从 Story 请求 Battle，下一场景为 Story。返回后的 LuaEnvironment 实例已更换。普通章节在同一 Story 场景内调用 Init 时沿用当前实例。
+
+Host 在已有的 ChangeScene 前缀中核对当前场景、加载状态和调用者，只为返回 Story 的 Battle 或 Combat 暂存自定义整数旗标。续接时按实际 ScriptName 核对原定章节，再由覆盖表确定脚本归属。原版脚本、读档、新游戏和退出均不继承这份临时状态。
+
+与 Binarizer 1.0.0 联用时，`LuaManager.ExecuteLuaScript()` 的 Host 前缀启动协程，首段同步执行可能已将 ScriptName 改为下章。此时 `Mortal.HookCustomStory.LuaScriptRedirect(ref LuaManager)` 仍处于本次调用中。按本次调用记录 Host 是否接管，待下次 Init 再独立判断。实测可避免提前在 MOD 环境里执行未覆盖的原版后续章节。
+
 ## 2026-12-28 单挑的我方选角
 
 在 Windows 安装版 `release_1.0.6001.5` 定向复核以下 `Mortal.Combat` 接口，并用独立副本验证。仅普通单挑使用 `player_character`。未配置、空白或 `player` 仍用原主角流程，旧版赵活的 `player_max_health` 仍是额外基础值。

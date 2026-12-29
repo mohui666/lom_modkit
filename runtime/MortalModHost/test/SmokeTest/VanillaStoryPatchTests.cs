@@ -37,6 +37,7 @@ namespace MortalModHost
             ModPlayModeSession.Select(ModPlayModeKind.Addon);
             Check(ModRegistry.TryGetActiveVanillaOverride("ch_demo", out registered)
                 && registered==first.GetRegisteredScriptName("main"), "Enabled patches must respect deterministic chapter ownership and resource casing");
+            CheckGameplayReturnOwnership(first);
             Check(!ModRegistry.TryGetActiveVanillaOverride("ch_demo_option_01", out _)
                 && !ModRegistry.TryGetActiveVanillaOverride("room_work_001", out _)
                 && !ModRegistry.TryGetActiveVanillaOverride(null, out _),
@@ -77,6 +78,60 @@ namespace MortalModHost
             } catch(InvalidOperationException) {}
             Check(!SystemMessageScope.Suppressed,"An interrupted mutation must restore normal system messages");
             Console.WriteLine("PASS vanilla story edits, original progression, mode isolation, chapter conflicts and temporary message suppression");
+        }
+
+        private static void CheckGameplayReturnOwnership(ModPackage first)
+        {
+            var manager = new object();
+            const string original = "ch_demo_option_01";
+            var coveredCall = new StoryDispatch<object>(manager);
+            try
+            {
+                // The override called SetNextScript before Binarizer's prefix.
+                Check(StoryDispatch<object>.HandledByHost(manager, original),
+                    "#130 A changed ScriptName must not dispatch the next script early");
+                Check(!StoryDispatch<object>.HandledByHost(new object(), original),
+                    "A different manager must not inherit the outer dispatch");
+                var nested = new StoryDispatch<object>(manager);
+                try
+                {
+                    nested.AllowOriginal(original);
+                    Check(!StoryDispatch<object>.HandledByHost(manager, original)
+                        && nested.OriginalScript == original,
+                        "#129 A nested original invocation must be allowed on the same manager");
+                }
+                finally { nested.End(); }
+                Check(StoryDispatch<object>.HandledByHost(manager, original),
+                    "The outer dispatch must still own the rest of its prefixes");
+            }
+            finally { coveredCall.End(); }
+            Check(!StoryDispatch<object>.HandledByHost(manager, original)
+                && StoryDispatch<object>.HandledByHost(manager, "ch_demo"),
+                "#130 Once the call ends only an enabled override blocks the redirect");
+
+            // Use the same active-override lookup as the Binarizer guard.
+            var lease = new RuntimeEnvironmentLease<object>();
+            var outgoing = new object();
+            var incoming = new object();
+            first.PackageFingerprint = new string('a', 64);
+            lease.Prepare(outgoing, first.Id, _ => { });
+            lease.SuspendFlags(outgoing, first, "slot", "ch_demo",
+                new Dictionary<string, int> { { "test_flag", 1 } });
+            bool covered = ModRegistry.TryGetActiveVanillaOverride("ch_demo", out var registered);
+            Check(covered && lease.TryPrepareStoryReturn(outgoing, first.Id, covered, _ => { }),
+                "#129 A covered return must retain its pending MOD state");
+            Check(ModRegistry.TryGetPackageByRegisteredName(registered, out var owner) && owner == first,
+                "#130 The active override must have a single owner");
+            var flags = lease.PrepareStory(incoming, owner, "slot", "ch_demo", _ => { });
+            Check(flags != null && flags["test_flag"] == 1,
+                "#130 Resolve the owner by registered name but match the original return destination");
+            bool optionCovered = ModRegistry.TryGetActiveVanillaOverride("ch_demo_option_01", out _);
+            int resets = 0;
+            Check(!optionCovered && lease.TryPrepareStoryReturn(incoming, owner.Id, optionCovered, _ => resets++),
+                "#130 An uncovered option must remain available to Binarizer");
+            lease.Release(_ => resets++);
+            Check(resets == 1 && lease.Active == null,
+                "#129 A late cleanup must not interfere with the original coroutine");
         }
     }
 }

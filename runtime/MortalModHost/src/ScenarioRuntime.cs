@@ -247,6 +247,8 @@ namespace MortalModHost
             ReturningToFree=name=="Free";
             if (ReturningToFree && EventTestRuntime.DeferSetupReturn(__instance,key,nextScene)) { ReturningToFree=false; return false; }
             if (ReturningToFree && StoryEntryRuntime.TryResume(__instance)) {ReturningToFree=false;return false;}
+            if ((name == "Battle" || name == "Combat") && nextScene == "Story")
+                LuaManagerPatch.SuspendGameplayFlags(__instance);
             if (!ReturningToFree && name!="Title" && name!="End" && name!="GameOver") return true;
             var scenes=SceneController.Instance;
             if (scenes==null || scenes.IsPrepare || scenes.IsLoading) {ReturningToFree=false;return true;}

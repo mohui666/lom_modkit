@@ -41,11 +41,11 @@ namespace MortalModHost
 
         private static bool BeforeRedirect(LuaManager __0, ref bool __result)
         {
-            if (__0 == null || !ModRegistry.TryGetActiveVanillaOverride(__0.ScriptName, out _))
+            if (__0 == null || !StoryDispatch<LuaManager>.HandledByHost(__0, __0.ScriptName))
                 return true;
 
-            // Let LuaManagerPatch own this chapter. Keep the real chapter name
-            // for checkpoints, dialogue keys and in-chapter transitions.
+            // The next chapter gets its own Init and dispatch. Running it here
+            // would expose the outgoing MOD globals to an original script.
             __result = true;
             return false;
         }
