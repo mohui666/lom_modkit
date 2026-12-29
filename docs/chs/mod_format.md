@@ -1,6 +1,6 @@
 # 活侠传 Mod 包格式（v3 契约）
 
-1.9.2 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
+1.9.3 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
 
 物品的「用途」与说明合并保存在 [`description`](user_content.md#修改行囊里的物品用途)。编辑器的暂存、禁用和复测备注保存在 `_editor` 中。详见[开发者工具](developer.md)与[增量编辑协议](developer_api.md)。
 

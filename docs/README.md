@@ -1,6 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.9.2**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.2/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.2)
+当前发布版为 **1.9.3**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.3/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.3)
+
+**修复原版剧情续接和重复菜单。** 如果插入事件后只剩背景，或与 Binarizer 联用时出现重复选项，请退出游戏，在「游戏与 MOD → 游戏配置」更新 Host 至 1.9.3，再启动游戏。已有作品无需重新导出。[查看剧情续接说明](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
 
 **让原版剧情接上作品章节。** 在「设置下一章节」或「结束剧情」中打开[章节跳转设置](chs/software_usage.md#原版剧情编辑与路线图)，选择作品章节和「立即跳转」。遇到卡住或菜单无响应时，从「帮助」[导出最近两小时的脱敏日志](chs/software_usage.md#导出最近的编辑器日志)。
 
