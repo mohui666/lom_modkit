@@ -2,7 +2,7 @@
 
 MortalModHost 是 BepInEx 6 / Harmony 宿主，负责加载 `.lommod`、把编译后的 Lua 接入《活侠传》现有 Fungus/LuaManager 流程，并承载自定义媒体、战役入口、作品存档隔离和游戏原生视频生成。
 
-当前源码 Host 版本为 **1.9.2**。Host 读取本机游戏还原原版整章差量，校验章节引用、Lua 和已读文本后登记剧情。`addon/sandbox` 作品由 `ScenarioConfig/ScenarioEngine/ScenarioRuntime` 负责配置、纯调度与游戏适配，事件、跨事件任务和统一结算由独立事件配置管理。从 v1.3.4 起，编辑器、CLI 和 Host 使用相同的发行版本号。 [作品包格式](../../docs/chs/mod_format.md) · [事件与任务](../../docs/chs/events_and_tasks.md) · [GitHub Releases](https://github.com/mohui666/lom_modkit/releases)
+当前源码 Host 版本为 **1.9.3**。Host 读取本机游戏还原原版整章差量，校验章节引用、Lua 和已读文本后登记剧情。`addon/sandbox` 作品由 `ScenarioConfig/ScenarioEngine/ScenarioRuntime` 负责配置、纯调度与游戏适配，事件、跨事件任务和统一结算由独立事件配置管理。从 v1.3.4 起，编辑器、CLI 和 Host 使用相同的发行版本号。 [作品包格式](../../docs/chs/mod_format.md) · [事件与任务](../../docs/chs/events_and_tasks.md) · [GitHub Releases](https://github.com/mohui666/lom_modkit/releases)
 
 ## 接口原则
 
@@ -75,3 +75,8 @@ dotnet run --project runtime/MortalModHost/test/SmokeTest/SmokeTest.csproj -c Re
 原生组件构建后，运行 `cargo test --locked -p lom-host-native`，以及 SmokeTest 的 `-- --native-modules-only --require-native-integrity` 参数，分别验证 Rust 参考向量和实际跨语言差分；后者在组件未实际加载时直接失败。性能测量应使用游戏自带 Mono，把冷启动、无 profiler 的热循环计时与独立进程的分配计数分开，不能把单个校验函数的倍数当作游戏帧率或视频导出倍数。
 
 Rust 工具端离线检查由 `scripts/test-native.sh` 调用；C# SmokeTest 保持独立入口。Windows 单文件构建使用 [`scripts/build-windows.ps1 -NoArchive`](../../scripts/build-windows.ps1)，正式输出为 `out/windows/lom-editor.exe`；参数及本地依赖见 [Rust 工具端](../../docs/chs/rust.md#构建与启动)。
+
+
+### 与 Binarizer 联用
+
+Binarizer 为可选依赖。Host 在原版章节入口事件调度之后、常规重定向之前处理加载。仅当当前模式确有整章覆盖时，才跳过 Binarizer 对该章的重复重定向。若插件接口与预期不同，Host 会记录兼容警告。遇到休息后没有对白或菜单重复，请先核对游戏内 Host 版本，再检查 BepInEx 日志中的重定向警告。
