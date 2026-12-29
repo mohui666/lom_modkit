@@ -36,6 +36,18 @@ namespace MortalModHost
             return true;
         }
 
+        // A deferred story return must never reset a replacement session. A target
+        // handled by a MOD still goes through Prepare, which can preserve its globals.
+        internal bool TryPrepareStoryReturn(T environment, string ownerId, bool modTarget, Action<T> reset)
+        {
+            if (_active == null || !ReferenceEquals(_active, environment)
+                || !string.Equals(_ownerId, ownerId, StringComparison.Ordinal))
+                return false;
+
+            if (!modTarget) Release(reset);
+            return true;
+        }
+
         /// <summary>Detach first, then reset. Repeated release is intentionally a no-op.</summary>
         internal void Release(Action<T> reset)
         {

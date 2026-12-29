@@ -419,6 +419,26 @@ namespace MortalModHost
                     && second.ResetCount == releasedCount,
                 "卸载清理必须清空所有权且可重复调用");
 
+            // Model a foreign ExecuteLuaScript prefix starting a coroutine before
+            // LuaManagerPatch reaches its ordinary original-script cleanup.
+            lease.Prepare(first, "event", reset);
+            first.Global = "event state";
+            Assert(!lease.TryPrepareStoryReturn(second, "event", false, reset)
+                    && !lease.TryPrepareStoryReturn(first, "other", false, reset)
+                    && first.Global == "event state" && lease.Active == first,
+                "过期的章节续接不得清理其他环境或其他 MOD");
+            Assert(lease.TryPrepareStoryReturn(first, "event", true, reset)
+                    && !lease.Prepare(first, "event", reset) && first.Global == "event state",
+                "续接目标由同包整章覆盖时保留会话");
+            Assert(lease.TryPrepareStoryReturn(first, "event", false, reset)
+                    && first.Global == null && lease.Active == null,
+                "续接原版须在开始下一段前释放旧环境");
+            // The early loader starts on the now clean environment.
+            int beforeOriginal = first.ResetCount;
+            lease.Release(reset);
+            Assert(first.ResetCount == beforeOriginal,
+                "原版前置补丁的后续清理不得停止已启动的原版协程");
+
             var throwing = new RuntimeEnvironmentLease<FakeRuntimeEnvironment>();
             throwing.Prepare(first, "mod_a", reset);
             bool prepareThrew = false;
