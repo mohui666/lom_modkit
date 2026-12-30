@@ -1221,6 +1221,10 @@ pub fn playback_duration(node: &Value) -> f64 {
             "block" | "native_action" => presentation::duration(node).unwrap_or(1.8),
             "background" | "custom_cg" | "overlay" if number(node, "fade", 0.0) > 0.0 => action_duration(node).max(0.1),
             "music" | "sound" if node["op"] == "fadeout" => action_duration(node).max(0.1),
+            "cg" if node["kind"] == "march" => {
+                let legs = lom_core::validate::resolved_march_path(node).map_or(1, |path| path.len() - 1);
+                legs as f64 * presentation::MARCH_LEG_SECONDS + 1.5
+            }
             "cg" if node["kind"] == "big" => action_duration(node).max(0.1),
             "cg" if node["kind"] == "event" && node["action"] == "show" => {
                 action_duration(node).max(0.0) + 1.8

@@ -23,6 +23,8 @@ mod forms;
 mod game_flags;
 mod game_setup;
 mod gif_preview;
+mod march_event;
+mod march_map;
 mod graph_edges;
 mod help;
 mod http_download;

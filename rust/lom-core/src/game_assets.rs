@@ -180,3 +180,55 @@ pub fn unique<'a>(studio: &'a Studio, class: i32, name: &str) -> Result<StudioOb
     }
     Ok(item)
 }
+
+
+/// Read the current installation only. No original art or positions go into projects.
+pub struct MarchMap {
+    pub image: image::RgbaImage,
+    pub points: std::collections::BTreeMap<String, [f32; 2]>,
+}
+
+pub fn march_map(game: &Path) -> Result<MarchMap> {
+    let data = game.join("Mortal_Data");
+    let studio = open(&data.join("level2"))?;
+    let owner = studio.objects().filter(|o| o.class_id() == 114 && basename(o.source_path()) == "level2")
+        // Family trees also use StoryMap. Only the world map has the Home point.
+        .filter(|o| raw(*o).is_ok_and(|b| b.windows(8).any(|w| w == b"\x04\0\0\0Home")))
+        .find(|o| script_type(&studio, *o).is_ok_and(|(ns,name)| ns == "Mortal.Story" && name == "StoryMap"))
+        .context("找不到剧情大地图 StoryMap")?;
+    let bytes = raw(owner)?;
+    let mut r = Reader::at(&bytes, 28);
+    r.string()?;
+    r.skip(3 * 12)?;
+    let background = r.ptr()?;
+    let bg = raw(resolve(&studio,owner,background)?)?;
+    let mut size = Reader::at(&bg,bg.len().checked_sub(16).context("地图尺寸缺失")?);
+    let (width,height) = (size.f32()?,size.f32()?);
+    ensure!(width == 1920. && height == 1080., "地图布局已变化");
+    r.f32()?;
+    let mut points = std::collections::BTreeMap::new();
+    for _ in 0..r.count(1024)? {
+        let id = r.string()?;
+        let obj = resolve(&studio,owner,r.ptr()?)?;
+        ensure!(obj.class_id() == 224, "地图点位不是 RectTransform");
+        let rect = raw(obj)?;
+        let mut layout = Reader::at(&rect,rect.len().checked_sub(40).context("地图点位尺寸缺失")?);
+        for _ in 0..4 {
+            ensure!(layout.f32()? == 0.5, "地图点位锚点已变化");
+        }
+        // The background Image preserves the sprite aspect ratio, fitting its height.
+        let uv = [0.5 + layout.f32()? / (height * 2880. / 2360.), 0.5 - layout.f32()? / height];
+        ensure!(uv.iter().all(|n| (0.0..=1.0).contains(n)), "点位 {id} 超出地图 {uv:?} {height} {width}");
+        if crate::validate::march_points().contains(id.as_str()) {
+            points.insert(id,uv);
+        }
+    }
+    r.end()?;
+    ensure!(points.len() == crate::validate::march_points().len(), "游戏地图缺少已知点位");
+    let sprite = studio.objects().find(|o| o.class_id()==213 && o.name()==Some("background_map")
+        && basename(o.source_path())=="sharedassets2.assets").context("找不到大地图图片")?;
+    let pixels = sprite.decode_sprite(Default::default(),Default::default())?;
+    ensure!((pixels.width,pixels.height)==(2880,2360),"地图比例已变化");
+    let image = image::RgbaImage::from_raw(pixels.width,pixels.height,pixels.pixels).context("地图像素不完整")?;
+    Ok(MarchMap{image,points})
+}

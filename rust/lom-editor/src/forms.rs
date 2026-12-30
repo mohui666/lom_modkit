@@ -1152,6 +1152,7 @@ impl Catalog {
                     }
                     continue;
                 }
+                let was_march = kind == "cg" && key == "kind" && node["kind"] == "march";
                 changed |= self.field(
                     ui,
                     node,
@@ -1187,6 +1188,13 @@ impl Catalog {
                     node_ids,
                     story_ids,
                 );
+                if was_march && node["kind"] != "march" {
+                    node.as_object_mut().unwrap().remove("waypoints");
+                    node.as_object_mut().unwrap().remove("auto_route");
+                } else if !was_march && kind == "cg" && key == "kind" && node["kind"] == "march" {
+                    node["auto_route"] = json!(true);
+                    node["action"] = json!("show");
+                }
                 if key == "character" && matches!(kind.as_str(), "move" | "offset") {
                     ui.separator();
                     changed |= performance::controls(ui, node);
@@ -2993,29 +3001,93 @@ fn dim_target_buttons(ui: &mut Ui, node: &mut Value) -> bool {
 
 fn march_route(ui: &mut Ui, node: &mut Value) -> bool {
     use crate::i18n::key;
-    ui.label(key("march.route"));
-    let route = format!(
-        "{} → {}",
-        node["key"].as_str().unwrap_or(""),
-        node["key2"].as_str().unwrap_or("")
-    );
+    let points = lom_core::validate::march_points();
+    let mut path = lom_core::validate::march_path(node)
+        .into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let last = path.len() - 1;
     let mut changed = false;
-    resource_combo(ui, "march-route", &route, |ui| {
-        search_menu(ui, |ui, query| {
-            for [from, to] in lom_core::validate::march_routes() {
-                let name = format!("{from} → {to}");
-                if resource_matches(from, &name, query)
-                    && ui.selectable_label(route == name, name).clicked()
-                {
-                    node["action"] = json!("show");
-                    node["key"] = json!(from);
-                    node["key2"] = json!(to);
+    let mut remove = None;
+    ui.label(key("march.route"));
+    let mut auto = node["auto_route"] == true;
+    if ui.checkbox(&mut auto, key("march.auto")).changed() {
+        node["auto_route"] = json!(auto);
+        changed = true;
+    }
+    if auto {
+        ui.small(key("march.auto_hint"));
+    }
+    for i in 0..=last {
+        ui.horizontal(|ui| {
+            if i == 0 {
+                ui.label(key("march.start"));
+            } else if i == last {
+                ui.label(key("march.end"));
+            } else {
+                ui.label(format!("{} {i}", key("march.via")));
+                if ui.add_enabled(i > 1, egui::Button::new("↑")).clicked() {
+                    path.swap(i, i - 1);
                     changed = true;
-                    ui.close();
+                }
+                if ui.add_enabled(i + 1 < last, egui::Button::new("↓")).clicked() {
+                    path.swap(i, i + 1);
+                    changed = true;
+                }
+                if ui.small_button(key("march.remove")).clicked() {
+                    remove = Some(i);
                 }
             }
+            let current = path[i].clone();
+            resource_combo(ui, ("march-point", i), &crate::march_map::label(&current), |ui| {
+                search_menu(ui, |ui, query| {
+                    for &point in points {
+                        if crate::march_map::matches(point, query)
+                            && ui.selectable_label(current == point, crate::march_map::label(point)).clicked()
+                        {
+                            path[i] = point.to_owned();
+                            changed = true;
+                            ui.close();
+                        }
+                    }
+                });
+            });
         });
+    }
+    if let Some(i) = remove {
+        path.remove(i);
+        changed = true;
+    }
+    ui.horizontal_wrapped(|ui| {
+        resource_combo_width(ui, "march-add", &key("march.add"), 125., 0., |ui| {
+            search_menu(ui, |ui, query| {
+                for &point in points {
+                    if crate::march_map::matches(point, query) && ui.button(crate::march_map::label(point)).clicked() {
+                        path.insert(path.len() - 1, point.to_owned());
+                        changed = true;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        if ui.button(key("march.reverse")).clicked() {
+            path.reverse();
+            changed = true;
+        }
     });
+    if changed {
+        node["action"] = json!("show");
+        node["key"] = json!(path[0]);
+        node["key2"] = json!(path.last());
+        if path.len() > 2 {
+            node["waypoints"] = json!(&path[1..path.len() - 1]);
+        } else {
+            node.as_object_mut().unwrap().remove("waypoints");
+        }
+    }
+    match lom_core::validate::resolved_march_path(node) {
+        Ok(route) => { ui.label(route.into_iter().map(crate::march_map::label).collect::<Vec<_>>().join(" → ")); }
+        Err(_) if auto && path.iter().any(|id| id == "C") => { ui.colored_label(ui.visuals().warn_fg_color, key("march.unlinked")); }
+        Err(_) => { ui.colored_label(ui.visuals().warn_fg_color, key("march.invalid")); }
+    }
     ui.small(key("march.hint"));
     changed
 }

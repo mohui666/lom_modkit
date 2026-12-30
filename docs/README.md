@@ -1,8 +1,10 @@
 # lom_modkit 文档
 
-当前发布版为 **1.9.4**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.4/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.4)
+当前发布版为 **1.9.5**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.5/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.5)
 
-**跨章判断自定义旗标。** 战役或决斗结束后，直接回到同一作品预定的章节会保留战前的旗标。测试时从写入前按一次 F5，连续玩到判断处。重新 F5 只还原所选章的路线。请将游戏 Host 更新至 1.9.4。[旗标设置与排查](chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
+**在大地图上排路线。** 在「图片/标题显示 → 大地图行军」里点「在地图上点选路线」，依次选唐门、江陵、襄阳。开启自动寻路后，可在途中经过的六道峡插入骰子检定，让成功和失败接到不同剧情。[行军与途中检定](chs/author_tools.md#在大地图上排路线和插入掷骰事件)
+
+**跨章判断自定义旗标。** 战役或决斗结束后，直接回到同一作品预定的章节会保留战前的旗标。测试时从写入前按一次 F5，连续玩到判断处。重新 F5 只还原所选章的路线。请将游戏 Host 更新至 1.9.5。[旗标设置与排查](chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
 
 **让原版剧情接上作品章节。** 在「设置下一章节」或「结束剧情」中打开[章节跳转设置](chs/software_usage.md#原版剧情编辑与路线图)，选择作品章节和「立即跳转」。遇到卡住或菜单无响应时，从「帮助」[导出最近两小时的脱敏日志](chs/software_usage.md#导出最近的编辑器日志)。
 

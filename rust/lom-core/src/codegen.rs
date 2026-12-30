@@ -1440,7 +1440,9 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
             ));
         }
         "cg" if s(node, "kind") == "march" => {
-            out.push(format!("\trunwait(mainui.ShowMap({}, {}))", q(node, "key"), q(node, "key2")));
+            for leg in crate::validate::resolved_march_path(node)?.windows(2) {
+                out.push(format!("\trunwait(mainui.ShowMap({}, {}))", lua_str(leg[0]), lua_str(leg[1])));
+            }
             out.push(wait("1".to_owned()));
             out.push("\trunwait(mainui.HideMap())".into());
         }
