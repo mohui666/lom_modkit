@@ -6077,7 +6077,8 @@ mod tests {
             } else {
                 turn.as_object_mut().unwrap().remove("wait_for_completion");
             }
-            let story = json!({"id":"main","start":"turn","nodes":[turn,{"id":"end","type":"end"}]});
+            let story =
+                json!({"id":"main","start":"turn","nodes":[turn,{"id":"end","type":"end"}]});
             let lua = lom_core::codegen::compile_story(&story, None, None, None).unwrap();
             let after = lua.split_once("characters.Rotate(").unwrap().1;
             assert_eq!(after.matches("wait(1.25)").count(), expected);

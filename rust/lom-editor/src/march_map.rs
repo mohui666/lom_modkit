@@ -268,7 +268,7 @@ pub fn show(ui: &mut Ui, node: &mut Value, game: PathBuf) -> bool {
             ),
             Some(Err(error)) => {
                 ui.colored_label(ui.visuals().warn_fg_color, error);
-                if ui.button(tr("重试")).clicked() {
+                if ui.button(key("march.retry")).clicked() {
                     ui.data_mut(|d| d.remove::<Cache>(egui::Id::new(("march.art", &game))));
                 }
             }
