@@ -1,6 +1,6 @@
 # 活侠传 Mod 包格式（v3 契约）
 
-1.9.5 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
+1.9.6 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
 
 物品的「用途」与说明合并保存在 [`description`](user_content.md#修改行囊里的物品用途)。编辑器的暂存、禁用和复测备注保存在 `_editor` 中。详见[开发者工具](developer.md)与[增量编辑协议](developer_api.md)。
 
@@ -250,7 +250,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `item` | `kind`("book"/"misc"/"special"/"consumable"), `item`, `count`(默认1)；可选 `remove`(bool默认false) | 原版物品走 `AddBook/AddMisc/AddSpecial(id,count)`，原版 remove 仅 book/misc。1.4 的 `user:` 内容走 `mod_item(kind,id,count)`；consumable 仅允许用户消耗品 |
 | `use_item` | `item`，必须是本包 `user:` 养成消耗品引用 | `mod_use_item(item)`；实际应用属性效果并扣除一件；决斗专用药由决斗道具入口使用 |
 | `flag` | `flag` | mod 剧情 flag：`statmodifymanager.AddStory(flag)` + `modflags[flag]=true` |
-| `custom_flag` | `key`、`op`、`value` | 本次连续剧情的整数旗标，未设置时按 0 判断。Host 1.9.5 起，战役或决斗后直接返回同一包预定的章节时保留其值。名称允许中文，1 至 64 个字符，禁止首尾空白和控制字符。`set` 赋值，`add` 增减，超出 Int32 范围时停在边界。 |
+| `custom_flag` | `key`、`op`、`value` | 本次连续剧情的整数旗标，未设置时按 0 判断。Host 1.9.6 起，战役或决斗后直接返回同一包预定的章节时保留其值。名称允许中文，1 至 64 个字符，禁止首尾空白和控制字符。`set` 赋值，`add` 增减，超出 Int32 范围时停在边界。 |
 | `custom_flag_check` | `key`、`op`、`value`、`success`、`failure` | 按 `>=`、`>`、`<=`、`<`、`==` 比较整数。条件成立走 success，否则走 failure。与原版旗标、剧情标记、事件变量分开，读写 Host 的本次剧情表 `modvars`，不写存档。 |
 | `game_flag` | `flag`, `value`；可选 `op`("set"默认/"add") | 官方任务 flag：`SetFlag(id, 状态)` / `AddFlag(id, ±增量)`。**id 必须是游戏已有 FlagData**（14_属性与Flag 表），否则游戏静默忽略 |
 | `enemy` | `op`("team"=向心力/"level"=门派规模/"people"=门派人数/"id"=选择当前敌对门派), `enemy`(战役门派 id), `value`(变化量，id 操作不需要), `display`(仅 team/people 使用，默认1) | 修改 **Battle 多人战役**使用的门派状态 `ModifyEnemyTeam/Level/People/Id`；不配置 Combat 一对一决斗敌人 |

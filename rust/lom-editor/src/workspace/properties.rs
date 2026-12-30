@@ -292,7 +292,17 @@ impl App {
                                         },
                                     );
                                 }
+                                let mut rotation_changed = false;
                                 if node["type"] == "rotate" {
+                                    if node["wait_for_completion"] != true
+                                        && node["character"].as_str().is_some_and(|id| !id.is_empty() && !id.starts_with("user:"))
+                                    {
+                                        ui.small(crate::i18n::key("editor.rotation.interrupt"));
+                                        if ui.button(crate::i18n::key("editor.rotation.wait")).clicked() {
+                                            node["wait_for_completion"] = serde_json::json!(true);
+                                            rotation_changed = true;
+                                        }
+                                    }
                                     let mut legacy = self.preview.legacy_character_rotation;
                                     if ui
                                         .checkbox(
@@ -451,7 +461,7 @@ impl App {
                                 let (address_changed,sync)=address::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
                                 let cues_changed=cues::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
                                 let split=super::dialogue_tools::split_controls(ui,self.story(),&node,self.preview.resolution);
-                                if march_changed || jump_changed || response.changed || image_changed || echo_changed || address_changed || cues_changed {
+                                if rotation_changed || march_changed || jump_changed || response.changed || image_changed || echo_changed || address_changed || cues_changed {
                                     if jump_changed { self.flush(); }
                                     self.replace_authored_step(node, translated_row);
                                     if jump_changed { self.flush(); }

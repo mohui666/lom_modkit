@@ -4020,7 +4020,8 @@
     "rotate": {
       "character": "",
       "angle": 180,
-      "duration": 1
+      "duration": 1,
+      "wait_for_completion": true
     },
     "dayenv": {
       "day_type": 1
