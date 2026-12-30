@@ -1,6 +1,6 @@
 # 活侠传 Mod 包格式（v3 契约）
 
-1.9.4 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
+1.9.5 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
 
 物品的「用途」与说明合并保存在 [`description`](user_content.md#修改行囊里的物品用途)。编辑器的暂存、禁用和复测备注保存在 `_editor` 中。详见[开发者工具](developer.md)与[增量编辑协议](developer_api.md)。
 
@@ -231,7 +231,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `transition` | `phase`("in"/"out")；可选 `dir`(默认"lr"，lr/rl/tb/bt) | 黑场转场 `runwait(transitionblack.TransitionIn/Out(dir))`。**必须成对使用**：TransitionIn 隐藏剧情 UI 并盖满黑幕，TransitionOut 才恢复；有 in 无 out 时编译器警告（画面会一直黑屏） |
 | `camera` | `name`, `active`(bool)，可选 `duration`、`exclude_characters` | 镜头滤镜，如 stage-memory/stage-dream/stage-fire/stage-blurdim；`stage-gray-100` 是游戏自带的黑白（全灰度）滤镜。`duration` 为非负渐入／渐出秒数，0 或省略为立即切换；`exclude_characters` 是「滤镜后渲染的人物（保持原彩）」ID 数组，支持原版与 `user:` 人物。所选人物及气泡在场景后处理之后、对白和黑幕之前绘制，其他舞台人物继续在滤镜前渲染；对应滤镜淡出结束后恢复原顺序。扩展字段需要 Host 1.5.10 |
 | `block` | `flowchart`("view"/"common"), `name`；可选 `vars`: `[{"name","value"}]` | 通用 flowchart 块调用：`getvar` 逐个赋值后 `runblock(fc, name)`。覆盖 out_white/shake/flash/vshock 等 |
-| `cg` | `action`("show"/"hide"), `kind`("picture"/"item"/"big"/"map"/"family"/"title")；可选 `key`, `key2`, `n1`, `n2` | mainui 图片/地图/家谱/标题：`ShowPicture(key)`/`HidePicture`/`ShowItemPicture`/`ShowBigPicture`/`ShowMap(key,key2)`/`ShowFamilyTree(key,key2,n1,n2)`/`DisplayTitle(key)` 等。picture/item/event/big 的 `key=user:...` 可引用本包 image/item/martial 的主图；自定义 picture/item 及 item/martial 图标复用需要 Host 1.5.13。大图支持 `background_only=true`（仅显示底色，无需 key）；可选 `fade_in` 为每段淡入秒数（默认1），纯底色只执行第一段，图片为底色与图片两段；自定义图片大图与底色扩展需要 Host 1.5.9。 |
+| `cg` | `action`("show"/"hide"), `kind`("picture"/"item"/"big"/"map"/"march"/"family"/"title")；可选 `key`, `key2`, `n1`, `n2` | mainui 图片/地图/家谱/标题：`ShowPicture(key)`/`HidePicture`/`ShowItemPicture`/`ShowBigPicture`/`ShowMap(key,key2)`/`ShowFamilyTree(key,key2,n1,n2)`/`DisplayTitle(key)` 等。picture/item/event/big 的 `key=user:...` 可引用本包 image/item/martial 的主图；自定义 picture/item 及 item/martial 图标复用需要 Host 1.5.13。大图支持 `background_only=true`（仅显示底色，无需 key）；可选 `fade_in` 为每段淡入秒数（默认1），纯底色只执行第一段，图片为底色与图片两段；自定义图片大图与底色扩展需要 Host 1.5.9。 |
 | `dim` | `character` 或 `all=true`，`dimmed`(bool 必填)，`mode`(可选) | `manual` 持续保持亮暗，`until_dialogue` 保持到下一句对白，`auto` 立即恢复自动。旧作品省略 `mode` 时仍持续保持，新步骤默认 `until_dialogue`。临时和恢复自动需要 Host 1.5.1。`all=true` 对执行此步时已登场的原版与自定义人物生效，需要 Host 1.6.14。 |
 | `message` | `text`（必填非空，多行合法） | 系统提示 `mainui.DisplayMessageText(text)` 显示**原文**（DisplayMessage 走本地化 key 解析，用 Text 版避免自定文本被当 key 查空） |
 | `rotate` | `character`, `angle`(int 必填，默认 180), `duration`(float 必填，默认 1，>0) | 人物旋转到绝对 Z 角度，保留正负方向与圈数；0→355 为逆时针 355°，0→360 为整圈，355→360 为继续 5°。官方角色走 `characters.Rotate(key, angle, duration)`，Host 包装其原版旋转入口；`user:` 角色走 `mod_char_rotate` 后等待相同时长。大角度修正需要 Host 1.5.2，Lua 接口与旧包格式不变 |
@@ -250,7 +250,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `item` | `kind`("book"/"misc"/"special"/"consumable"), `item`, `count`(默认1)；可选 `remove`(bool默认false) | 原版物品走 `AddBook/AddMisc/AddSpecial(id,count)`，原版 remove 仅 book/misc。1.4 的 `user:` 内容走 `mod_item(kind,id,count)`；consumable 仅允许用户消耗品 |
 | `use_item` | `item`，必须是本包 `user:` 养成消耗品引用 | `mod_use_item(item)`；实际应用属性效果并扣除一件；决斗专用药由决斗道具入口使用 |
 | `flag` | `flag` | mod 剧情 flag：`statmodifymanager.AddStory(flag)` + `modflags[flag]=true` |
-| `custom_flag` | `key`、`op`、`value` | 本次连续剧情的整数旗标，未设置时按 0 判断。Host 1.9.4 起，战役或决斗后直接返回同一包预定的章节时保留其值。名称允许中文，1 至 64 个字符，禁止首尾空白和控制字符。`set` 赋值，`add` 增减，超出 Int32 范围时停在边界。 |
+| `custom_flag` | `key`、`op`、`value` | 本次连续剧情的整数旗标，未设置时按 0 判断。Host 1.9.5 起，战役或决斗后直接返回同一包预定的章节时保留其值。名称允许中文，1 至 64 个字符，禁止首尾空白和控制字符。`set` 赋值，`add` 增减，超出 Int32 范围时停在边界。 |
 | `custom_flag_check` | `key`、`op`、`value`、`success`、`failure` | 按 `>=`、`>`、`<=`、`<`、`==` 比较整数。条件成立走 success，否则走 failure。与原版旗标、剧情标记、事件变量分开，读写 Host 的本次剧情表 `modvars`，不写存档。 |
 | `game_flag` | `flag`, `value`；可选 `op`("set"默认/"add") | 官方任务 flag：`SetFlag(id, 状态)` / `AddFlag(id, ±增量)`。**id 必须是游戏已有 FlagData**（14_属性与Flag 表），否则游戏静默忽略 |
 | `enemy` | `op`("team"=向心力/"level"=门派规模/"people"=门派人数/"id"=选择当前敌对门派), `enemy`(战役门派 id), `value`(变化量，id 操作不需要), `display`(仅 team/people 使用，默认1) | 修改 **Battle 多人战役**使用的门派状态 `ModifyEnemyTeam/Level/People/Id`；不配置 Combat 一对一决斗敌人 |
@@ -418,7 +418,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 - `say.address` 包含组名 `name`、默认称呼 `fallback`、可选好感对象 `character` 和 1～24 条 `rules`。每行有 `text`，另需至少一个条件。`min` 表示好感下限，`choice` 检查伏笔，`key` 与 `value` 成对检查存档变量下限。同一行的条件都满足时命中，从上到下取第一行，替换正文中的 `【当前称呼】`。译文也要保留该占位符。
 - `say.cues` 可含 1～32 个触发点。`at` 为原始正文从零开始的 Unicode 标量序号，`word` 为该处的原文。位置在称呼替换之前计数，不能落在控制标签或自动称呼内部。`pause` 需要 `duration`，`sound` 需要 `name`，`portrait` 需要 `character`、`portrait`，`shock` 需要 `character`、`duration`。时长取 0.01～60 秒。改稿后位置和原词不符须重新选取。
 - 可翻译 `步骤.address.fallback`、`步骤.address.rules.序号.text`、`步骤.cues.序号.word` 及 `步骤.modifiers.序号.name/status`。译文中的演出词必须能唯一定位，可增加相邻字消除歧义。未翻译的原句保留精确位置，支持重复词。
-- `cg` 的 `kind="march"` 使用 `action="show"`，`key` 和 `key2` 为[有向路线](../../data/ref/march_routes.json)的起点及终点。例如 `Home` 至 `A1`。到达后等待一秒并自动收图。该演出单独使用时复用原有地图接口。
+- `cg` 的 `kind="march"` 使用 `action="show"`，`key` 和 `key2` 分别为起点和终点，可选 `waypoints` 字符串数组按顺序指定途经点。点位来自游戏 StoryMap，包含[原剧情使用的点位](../../data/ref/march_routes.json)及 C、J1、K3，可以自由组合，允许折返，相邻点不能相同。可选 `auto_route=true` 按已知路段双向寻路（C 仅支持直达），在每对指定点之间补齐最少路段，等长时按点位代码排序。省略或关闭时直接连接指定点，兼容旧版单段输出。到达终点一秒后自动收图。使用多段路线需新版编辑器，Host 接口不变。
 
 ### 3.6 人物曲线与音乐过渡（Host ≥1.8.0）
 

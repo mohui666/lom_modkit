@@ -345,6 +345,8 @@ impl App {
                                 }
                                 let echo_changed = echo::controls(ui,&self.project,&mut node);
                                 let jump_changed=super::chapter_jump::show(ui,&mut node,&self.project,&self.current,&mut self.vanilla,&self.tools_panel);
+                                let march_changed = node["type"] == "cg" && node["kind"] == "march"
+                                    && crate::march_map::show(ui, &mut node, self.tools_panel.game_directory());
                                 let response =
                                     self.catalog.node_form_in(ui, &mut node, ids, &stories, story);
                                 self.catalog.stage_characters = None;
@@ -431,14 +433,46 @@ impl App {
                                         }
                                     }
                                 }
+                                let mut march_stop = None;
+                                if node["type"] == "cg" && node["kind"] == "march" && node["action"] == "show" {
+                                    if let Ok(path) = lom_core::validate::resolved_march_path(&node) {
+                                        crate::forms::resource_combo(ui, "march-event", &crate::i18n::key("march.dice"), |ui| {
+                                            for (i, point) in path.iter().enumerate().skip(1) {
+                                                if ui.button(format!("{i}  ·  {}", crate::march_map::label(point))).clicked() {
+                                                    march_stop = Some(i);
+                                                    ui.close();
+                                                }
+                                            }
+                                        });
+                                        ui.small(crate::i18n::key("march.dice_hint"));
+                                    }
+                                }
                                 let mut translated_row = response.translated_row;
                                 let (address_changed,sync)=address::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
                                 let cues_changed=cues::controls(ui,&self.catalog,&self.project,&self.current,&mut node,&mut translated_row);
                                 let split=super::dialogue_tools::split_controls(ui,self.story(),&node,self.preview.resolution);
-                                if jump_changed || response.changed || image_changed || echo_changed || address_changed || cues_changed {
+                                if march_changed || jump_changed || response.changed || image_changed || echo_changed || address_changed || cues_changed {
                                     if jump_changed { self.flush(); }
                                     self.replace_authored_step(node, translated_row);
                                     if jump_changed { self.flush(); }
+                                }
+                                if let Some(stop) = march_stop {
+                                    let mut edited = self.story().clone();
+                                    let result = crate::march_event::insert(
+                                        &mut edited, self.selected, stop, self.new_story_node("dice"),
+                                        self.next_id("march"), self.next_id("end"),
+                                    );
+                                    match result {
+                                        Ok(()) => {
+                                            self.track();
+                                            self.flush();
+                                            self.project.stories.insert(self.current.clone(), edited);
+                                            self.select_step(self.selected + 1, false, false);
+                                            self.track();
+                                            self.flush();
+                                        }
+                                        Err(error) => self.error = Some(crate::error_ui::capture(error)),
+                                    }
                                 }
                                 if let Some(group)=sync { self.apply_address_group(&group); }
                                 if let Some(parts)=split {

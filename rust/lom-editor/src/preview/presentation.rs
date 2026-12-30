@@ -466,6 +466,16 @@ pub(super) fn paint_foreground(p: &egui::Painter, r: Rect, s: &Value) {
     }
 }
 
+// StoryMap.Show fades for 0.5s then moves for 1s on each call.
+pub(super) const MARCH_LEG_SECONDS: f64 = 1.5;
+
+fn march_frame(legs: usize, elapsed: Option<f64>) -> (usize, f32) {
+    let seconds = elapsed.unwrap_or(1.0).max(0.);
+    let leg = ((seconds / MARCH_LEG_SECONDS) as usize).min(legs - 1);
+    let t = (seconds - leg as f64 * MARCH_LEG_SECONDS - 0.5).clamp(0., 1.);
+    (leg, t as f32)
+}
+
 pub(super) fn diagram(p: &egui::Painter, r: Rect, n: &Value, elapsed: Option<f64>) {
     let kind = text(n, "kind");
     let family = kind == "family";
@@ -481,7 +491,17 @@ pub(super) fn diagram(p: &egui::Painter, r: Rect, n: &Value, elapsed: Option<f64
         egui::StrokeKind::Inside,
     );
     let center = r.center();
-    let heading = crate::i18n::key(&format!("editor.preview.{kind}_diagram"));
+    let mut heading = crate::i18n::key(&format!("editor.preview.{kind}_diagram"));
+    let mut labels = [text(n, "key"), text(n, "key2")];
+    let mut t = 0.;
+    if kind == "march" {
+        let Ok(path) = lom_core::validate::resolved_march_path(n) else { return };
+        let legs = path.len() - 1;
+        let (leg, progress) = march_frame(legs, elapsed);
+        labels = [path[leg], path[leg + 1]];
+        t = progress;
+        heading.push_str(&format!("  {} / {legs}", leg + 1));
+    }
     p.text(
         center - Vec2::new(0., h * 0.142),
         egui::Align2::CENTER_CENTER,
@@ -499,20 +519,17 @@ pub(super) fn diagram(p: &egui::Painter, r: Rect, n: &Value, elapsed: Option<f64
         );
     } else {
         p.arrow(a, b - a, Stroke::new((h * 0.006).max(1.), gold));
-        let t = if kind == "march" {
-            elapsed.map_or(0.5, |v| v.clamp(0., 1.) as f32)
-        } else {
-            0.
-        };
         p.circle_filled(a.lerp(b, t), h * 0.022, paper);
         p.circle_filled(a, h * 0.016, gold);
         p.circle_stroke(b, h * 0.02, Stroke::new(1.0_f32, gold));
     }
-    for (at, k, v) in [(a, "key", "n1"), (b, "key2", "n2")] {
+    for (at, name, v) in [(a, labels[0], "n1"), (b, labels[1], "n2")] {
         let label = if family {
-            format!("{}   ·   {}", text(n, k), n[v])
+            format!("{}   ·   {}", name, n[v])
+        } else if kind == "march" {
+            crate::march_map::label(name)
         } else {
-            text(n, k).to_owned()
+            name.to_owned()
         };
         let region = Rect::from_center_size(
             at + Vec2::new(0., h * 0.105),
@@ -532,6 +549,17 @@ pub(super) fn diagram(p: &egui::Painter, r: Rect, n: &Value, elapsed: Option<f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn march_frames_advance_through_automatic_stops_and_hold_at_destination() {
+        let node = json!({"type":"cg","kind":"march","key":"Home","key2":"K2","auto_route":true});
+        assert_eq!(playback_duration(&node), 7.5);
+        assert_eq!(march_frame(4, Some(0.25)), (0, 0.0));
+        assert_eq!(march_frame(4, Some(1.0)), (0, 0.5));
+        assert_eq!(march_frame(4, Some(1.5)), (1, 0.0));
+        assert_eq!(march_frame(4, Some(4.0)), (2, 0.5));
+        assert_eq!(march_frame(4, Some(7.5)), (3, 1.0));
+    }
 
     #[test]
     fn scene_replaces_stale_view_name_and_reveal_keeps_the_actor() {

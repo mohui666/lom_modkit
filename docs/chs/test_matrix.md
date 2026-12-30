@@ -1,6 +1,6 @@
 # 测试入口与验证边界
 
-本版变化见 [1.9.4 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.4)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.9.5 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.5)。本页记录测试入口、观察结果和覆盖范围。
 
 ## 决斗双方选角
 

@@ -292,6 +292,8 @@
         "scale": "num",
         "key": "str",
         "key2": "str",
+        "waypoints": "list",
+        "auto_route": "bool",
         "n1": "num",
         "n2": "num",
         "color": "num",

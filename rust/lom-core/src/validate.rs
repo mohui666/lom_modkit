@@ -26,6 +26,81 @@ pub fn march_routes() -> &'static [[String; 2]] {
     })
 }
 
+pub fn march_points() -> &'static BTreeSet<&'static str> {
+    static POINTS: LazyLock<BTreeSet<&str>> = LazyLock::new(|| {
+        // StoryMap.Points also contains three stops unused by the stock scripts.
+        march_routes().iter().flatten().map(String::as_str).chain(["C", "J1", "K3"]).collect()
+    });
+    &POINTS
+}
+
+pub fn march_path(node: &Value) -> Vec<&str> {
+    std::iter::once(s(node, "key"))
+        .chain(node["waypoints"].as_array().into_iter().flatten().map(|p| p.as_str().unwrap_or_default()))
+        .chain(std::iter::once(s(node, "key2")))
+        .collect()
+}
+
+/// StoryMap accepts either direction. A script may only demonstrate one of them.
+pub fn march_graph() -> &'static BTreeMap<&'static str, BTreeSet<&'static str>> {
+    static GRAPH: LazyLock<BTreeMap<&str, BTreeSet<&str>>> = LazyLock::new(|| {
+        let mut graph = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for [a, b] in march_routes() {
+            graph.entry(a).or_default().insert(b);
+            graph.entry(b).or_default().insert(a);
+        }
+        // Visible extensions of J_A1_Path and J3_K_Path. C has no confirmed road.
+        for (a,b) in [("J1","J2"),("K2","K3")] {
+            graph.entry(a).or_default().insert(b);
+            graph.entry(b).or_default().insert(a);
+        }
+        graph.entry("C").or_default();
+        graph
+    });
+    &GRAPH
+}
+
+/// Expand each pair independently so required stops and intentional returns survive.
+pub fn resolved_march_path(node: &Value) -> Result<Vec<&str>> {
+    let path = march_path(node);
+    for (i, point) in path.iter().enumerate() {
+        ensure!(march_points().contains(point),
+            "行军路线第 {} 个点「{}」无效，请从大地图点位中重新选择", i + 1, point);
+        ensure!(i == 0 || path[i - 1] != *point,
+            "行军路线第 {} 个点与前一点重复，请更换或删除重复点", i + 1);
+    }
+    if node["auto_route"] != true {
+        return Ok(path);
+    }
+    let graph = march_graph();
+    let mut result = vec![path[0]];
+    for pair in path.windows(2) {
+        let (start, end) = (pair[0], pair[1]);
+        let mut queue = VecDeque::from([start]);
+        let mut parent = BTreeMap::from([(start, start)]);
+        while let Some(point) = queue.pop_front() {
+            if point == end {
+                break;
+            }
+            for &next in &graph[point] {
+                if let std::collections::btree_map::Entry::Vacant(entry) = parent.entry(next) {
+                    entry.insert(point);
+                    queue.push_back(next);
+                }
+            }
+        }
+        ensure!(parent.contains_key(end), "无法从 {start} 到达 {end}，请调整点位或关闭自动寻路");
+        let offset = result.len();
+        let mut point = end;
+        while point != start {
+            result.push(point);
+            point = parent[point];
+        }
+        result[offset..].reverse();
+    }
+    Ok(result)
+}
+
 pub fn node_schema() -> &'static Value {
     static SCHEMA: OnceLock<Value> = OnceLock::new();
     SCHEMA.get_or_init(|| {
@@ -1872,8 +1947,10 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             int_field(n, "color", 0, 2)?;
             if s(n, "kind") == "march" {
                 ensure!(n["action"] == "show", "行军结束后地图会自动收起，请将操作改为显示");
-                ensure!(march_routes().iter().any(|[from,to]| from == s(n,"key") && to == s(n,"key2")),
-                    "原版地图没有这条已确认的行军路线，请从行军路线中选择起点和终点");
+                resolved_march_path(n)?;
+            } else {
+                ensure!(!has(n, "waypoints") && !has(n, "auto_route"),
+                    "途经点和自动寻路仅用于大地图行军，请移除 waypoints 和 auto_route");
             }
             if crate::content::is_custom_event_picture(n) {
                 range(n, "image_x", -100.0, 100.0)?;

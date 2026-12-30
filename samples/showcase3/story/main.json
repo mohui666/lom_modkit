@@ -985,7 +985,38 @@
       "action": "show",
       "kind": "march",
       "key": "Home",
-      "key2": "A1"
+      "auto_route": true,
+      "waypoints": [
+        "J3"
+      ],
+      "key2": "K1"
+    },
+    {
+      "id": "march_roll",
+      "type": "dice",
+      "header": "途中奇遇",
+      "max": 99,
+      "bonus": 0,
+      "bands": [
+        {
+          "upper": 49,
+          "text": "失手",
+          "goto": "march_resume"
+        },
+        {
+          "text": "顺利",
+          "goto": "march_resume"
+        }
+      ]
+    },
+    {
+      "id": "march_resume",
+      "type": "cg",
+      "action": "show",
+      "kind": "march",
+      "auto_route": true,
+      "key": "K1",
+      "key2": "K2"
     },
     {
       "id": "cg1",
