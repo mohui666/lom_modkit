@@ -224,8 +224,8 @@ impl App {
                         .max_height((screen.height() * 0.50).max(90.))
                         .id_salt(("preview-route-list", selected, query))
                         .show(ui, |ui| {
-                            for fork in forks {
-                                let (index, active, exits) = (fork.index, fork.active, fork.exits);
+                            for fork in forks.iter() {
+                                let (index, active, exits) = (fork.index, fork.active, &fork.exits);
                                 // Imported chapters can have hundreds of forks. Reserve
                                 // offscreen groups without laying out every port and title.
                                 if query.is_empty() {

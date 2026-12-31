@@ -1,6 +1,10 @@
 # 测试入口与验证边界
 
-本版变化见 [1.9.6 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.6)。本页记录测试入口、观察结果和覆盖范围。
+本版变化见 [1.9.7 GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.7)。本页记录测试入口、观察结果和覆盖范围。
+
+## 长章节与渲染后端
+
+在相同工程和步骤下分别以 `--renderer glow` 和 `--renderer wgpu` 启动，核对选中步骤、分支连线、人物位置、对白和素材显示。修改一句后撤销、重做，再切换分支，对照重新打开时的预览结果。用[性能复测命令](rust.md#编辑器性能复测)记录增量校验、完整重算、首次加载和缓存命中耗时。离线模拟、实际窗口和游戏内试玩分开记录。
 
 ## 决斗双方选角
 

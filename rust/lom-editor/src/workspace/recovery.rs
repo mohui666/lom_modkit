@@ -82,7 +82,10 @@ impl App {
     pub(super) fn idle_repaint_delay(&self) -> Duration {
         let mut delay = self.idle_save_delay();
         if self.needs_compile && self.live_compile.is_none() {
-            delay = delay.min(live_compile::DEBOUNCE.saturating_sub(self.last_edit.elapsed()));
+            // An overdue check can be waiting for worker capacity. Avoid a
+            // tight repaint loop during that retry window.
+            let until_due = live_compile::DEBOUNCE.saturating_sub(self.last_edit.elapsed());
+            delay = delay.min(until_due.max(Duration::from_millis(16)));
         }
         if self.pending_history.is_some() {
             delay = delay.min(Duration::from_millis(650).saturating_sub(self.last_edit.elapsed()));

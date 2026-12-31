@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn delta_undo_coalesces_typing_and_promotes_mixed_batches_without_losing_edits() {
+    let mut app = app();
+    let mut p = Project::new();
+    p.stories.insert(
+        "main".into(),
+        json!({"id":"main","start":"a","nodes":[
+        {"id":"a","type":"say","text":"before","mode":"narrative"},
+        {"id":"b","type":"say","text":"other","mode":"narrative"},
+        {"id":"end","type":"end"}]}),
+    );
+    app.install(p);
+    app.sync_preview_selection();
+    let original = app.last.clone();
+    let layout = app.graph_layout_revision;
+    for line in ["one", "two", "three"] {
+        let mut node = app.story()["nodes"][0].clone();
+        node["text"] = json!(line);
+        app.replace_authored_step(node, None);
+    }
+    app.flush();
+    assert!(
+        matches!(&app.undo[..], [history::Entry::Step { index: 0, node, .. }] if node["text"] == "before")
+    );
+    assert_eq!(
+        original.stories["main"].to_value()["nodes"][0]["text"],
+        "before"
+    );
+    assert!(app.history_label(false).contains("three"));
+    app.undo();
+    assert!(app.last == original && !app.dirty());
+    assert!(app.history_label(true).contains("three"));
+    app.redo();
+    assert_eq!(app.graph_layout_revision, layout);
+    let typed = app.last.clone();
+    for (i, line) in [(0, "changed"), (1, "second")] {
+        app.selected = i;
+        let mut node = app.story()["nodes"][i].clone();
+        node["text"] = json!(line);
+        app.replace_authored_step(node, None);
+    }
+    app.project.manifest["name"] = json!("changed name");
+    app.track();
+    app.flush();
+    assert!(matches!(app.undo.last(), Some(history::Entry::Document(_))));
+    let batch = app.last.clone();
+    app.undo();
+    assert!(app.last == typed && snapshot(&app.project) == typed);
+    app.redo();
+    assert!(app.last == batch && snapshot(&app.project) == batch);
+    app.undo();
+    app.undo();
+    assert!(app.last == original && snapshot(&app.project) == original);
+    app.project.stories.get_mut("main").unwrap()["nodes"][1]["text"] = json!("raw");
+    app.track();
+    assert!(app.redo.is_empty());
+    app.project.stories.get_mut("main").unwrap()["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    app.track();
+    app.undo();
+    assert!(app.last == original && snapshot(&app.project) == original);
+}
+
+#[test]
 fn raw_step_edits_keep_the_directory_and_undo_without_replacing_unchanged_rows() {
     let mut app = app();
     let mut project = Project::new();
@@ -186,6 +251,39 @@ fn chapter_views_and_search_follow_bulk_edits_replacements_and_undo() {
     app.track();
     assert!(!app.last.stories.contains_key("other"));
     assert!(app.last.stories.contains_key("third"));
+}
+
+#[test]
+fn inserted_names_reserve_live_parked_and_new_ids_and_do_not_leak_across_undo() {
+    let mut app = app();
+    app.project.stories.get_mut("main").unwrap()["_editor"]["parked"] =
+        json!([{"nodes":[{"id":"wait1"},{"id":"line_copy1"}]}]);
+    app.track();
+    app.flush();
+    let old = std::sync::Arc::as_ptr(&app.chapter_view());
+    app.add_node("wait");
+    assert_eq!(app.story()["nodes"][app.selected]["id"], "wait2");
+    assert_eq!(old, std::sync::Arc::as_ptr(&app.chapter_view()));
+    app.clipboard = vec![json!({"type":"wait","id":"line","seconds":0.5})];
+    for n in 2..=5 {
+        app.paste();
+        let id = format!("line_copy{n}");
+        let view = app.chapter_view();
+        assert_eq!(old, std::sync::Arc::as_ptr(&view));
+        assert_eq!(view.ids[app.selected], id);
+        assert!(view.contains_id(&id));
+        assert_eq!(app.story()["nodes"][app.selected]["id"], id);
+        assert_eq!(view.rows, authoring::section_rows(app.story()));
+    }
+    let old_view = app.chapter_view();
+    app.undo();
+    assert!(!app.chapter_view().contains_id("line_copy5"));
+    assert!(old_view.contains_id("line_copy5"));
+    app.paste();
+    assert_eq!(app.story()["nodes"][app.selected]["id"], "line_copy5");
+    app.project.stories.get_mut("main").unwrap()["nodes"][0]["id"] = json!("line_copy6");
+    app.paste();
+    assert_eq!(app.story()["nodes"][app.selected]["id"], "line_copy7");
 }
 
 #[test]

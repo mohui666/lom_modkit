@@ -237,7 +237,7 @@ impl App {
                                     } else {
                                         "image"
                                     };
-                                    let options = self.catalog.options(
+                                    let options = self.catalog.shared_options(
                                         if official {
                                             "story_picture"
                                         } else if node["type"] == "combat" {
@@ -248,8 +248,6 @@ impl App {
                                             "user_image"
                                         },
                                         &node,
-                                        &[],
-                                        &[],
                                     );
                                     ui.push_id(
                                         (

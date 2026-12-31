@@ -69,14 +69,17 @@ fn legacy_validation_acceptance_and_warning_parity() {
         };
         let result = if case["kind"] == "manifest" {
             validate_manifest(&input).map(|()| vec![])
-        } else {
+        } else if let Some(overrides) = case["catalog_overrides"]
+            .as_object()
+            .filter(|v| !v.is_empty())
+        {
             let mut catalog = editor_data().clone();
-            if let Some(overrides) = case["catalog_overrides"].as_object() {
-                for (key, value) in overrides {
-                    catalog[key] = value.clone();
-                }
+            for (key, value) in overrides {
+                catalog[key] = value.clone();
             }
             validate_story_with_catalog(&input, &catalog)
+        } else {
+            validate_story_with_catalog(&input, editor_data())
         };
         if result.is_ok() != expected {
             mismatches.push(format!(
@@ -109,6 +112,20 @@ fn legacy_validation_acceptance_and_warning_parity() {
 fn story(nodes: Value) -> Value {
     json!({"id":"test","start":"n1","nodes":nodes})
 }
+#[test]
+fn transition_warnings_keep_only_leading_exits_and_trailing_entrances() {
+    let phases = ["out", "out", "in", "in", "out", "out", "in", "in"];
+    let nodes = phases.iter().enumerate().map(|(i, phase)| {
+        json!({"id":format!("n{}",i+1),"type":"transition","phase":phase,"dir":"lr"})
+    }).chain([json!({"id":"done","type":"end"})]).collect();
+    let issues = validate_story(&story(Value::Array(nodes))).unwrap();
+    let ids: Vec<_> = issues
+        .iter()
+        .map(|message| message.split('"').nth(1).unwrap())
+        .collect();
+    assert_eq!(ids, ["n1", "n2", "n7", "n8"]);
+}
+
 #[test]
 fn schema_exposes_legacy_nodes_and_parallel_group() {
     let nodes = node_schema()["nodes"].as_object().unwrap();

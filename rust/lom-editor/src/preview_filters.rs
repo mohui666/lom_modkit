@@ -195,7 +195,7 @@ pub struct FilterImage {
     gray: Option<ColorImage>,
     tint_gray: Option<ColorImage>,
     output: std::sync::Arc<ColorImage>,
-    rendered: Option<Settings>,
+    rendered: Option<(Settings, u16, u16)>,
 }
 impl FilterImage {
     pub fn new(pixels: ColorImage) -> Self {
@@ -219,14 +219,6 @@ impl FilterImage {
         self.output.clone()
     }
     pub fn update(&mut self, settings: &Settings) -> bool {
-        if self.rendered.as_ref().is_some_and(|old| {
-            old.color == settings.color
-                && old.desaturation == settings.desaturation
-                && old.blur == settings.blur
-                && old.blur_max == settings.blur_max
-        }) {
-            return false;
-        }
         let tint_weight = (settings.color_weight * 256.0 + 0.5).clamp(0.0, 256.0) as u16;
         let gray_weight = (settings.desaturation * 256.0 + 0.5).clamp(0.0, 256.0) as u16;
         let endpoint = Settings {
@@ -234,6 +226,13 @@ impl FilterImage {
             blur: settings.blur_max,
             ..Settings::default()
         };
+        // Only 257 weights produce distinct premultiplied frames. Adjacent
+        // animation ticks in the same bucket need no blend or texture upload.
+        if self.rendered.as_ref().is_some_and(|(old, tint, gray)| {
+            *tint == tint_weight && *gray == gray_weight && *old == endpoint
+        }) {
+            return false;
+        }
         if tint_weight > 0 && self.tint.as_ref().is_none_or(|(old, _)| *old != endpoint) {
             let mut pixels = self.source.clone();
             endpoint.apply(&mut pixels);
@@ -253,7 +252,7 @@ impl FilterImage {
             let mut pixels = self.source.clone();
             Settings {
                 desaturation: 1.0,
-                ..endpoint
+                ..endpoint.clone()
             }
             .apply(&mut pixels);
             self.tint_gray = Some(pixels);
@@ -276,7 +275,7 @@ impl FilterImage {
                 }
             }
         }
-        self.rendered = Some(settings.clone());
+        self.rendered = Some((endpoint, tint_weight, gray_weight));
         true
     }
 }
@@ -298,8 +297,16 @@ fn blend(output: &mut ColorImage, from: &ColorImage, to: &ColorImage, weight: u1
         output.pixels.copy_from_slice(&to.pixels);
         return;
     }
-    for ((target, from), to) in output.pixels.iter_mut().zip(&from.pixels).zip(&to.pixels) {
-        *target = mix(*from, *to, weight);
+    // Independent byte lanes allow LLVM to vectorize the interpolation.
+    // The largest rounded numerator is 255 * 256 + 128, which fits in u16.
+    let inverse = 256 - weight;
+    for ((target, &a), &b) in output
+        .as_raw_mut()
+        .iter_mut()
+        .zip(from.as_raw())
+        .zip(to.as_raw())
+    {
+        *target = ((u16::from(a) * inverse + u16::from(b) * weight + 128) >> 8) as u8;
     }
 }
 
@@ -334,6 +341,48 @@ mod tests {
                 assert_eq!(mix(make(a), make(b), weight).to_array(), expected);
             }
         }
+    }
+
+    #[test]
+    fn byte_blend_matches_packed_pixels_and_skips_equivalent_uploads() {
+        // Odd width also exercises the scalar tail of a vectorized loop.
+        let row = |seed: u8| {
+            ColorImage::new(
+                [263, 1],
+                (0..263)
+                    .map(|i| {
+                        let n = (i as u8).wrapping_mul(seed);
+                        Color32::from_rgba_premultiplied(
+                            n,
+                            !n,
+                            n.wrapping_add(seed),
+                            n.rotate_left(2),
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let a = row(17);
+        let b = row(49);
+        let mut result = a.clone();
+        for weight in 0..=256 {
+            blend(&mut result, &a, &b, weight);
+            for i in 0..263 {
+                assert_eq!(result.pixels[i], mix(a.pixels[i], b.pixels[i], weight));
+            }
+        }
+        let fade = |weight: f32| {
+            Settings::from_state(&json!({
+                "camera_filters":{"stage-memory":true}, "camera_filter_weights":{"stage-memory":weight}
+            }))
+        };
+        let mut cached = FilterImage::new(a);
+        assert!(cached.update(&fade(0.5)));
+        let frame = cached.pixels();
+        assert!(!cached.update(&fade(0.5001)));
+        assert!(std::sync::Arc::ptr_eq(&cached.pixels(), &frame));
+        assert!(cached.update(&fade(0.51)));
+        assert_ne!(cached.pixels(), frame);
     }
 
     #[test]

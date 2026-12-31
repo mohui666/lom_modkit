@@ -1,9 +1,7 @@
 use super::*;
 
-#[test]
 #[cfg(windows)]
-#[ignore = "manual ten-minute soak with an original chapter from the installed game"]
-fn original_chapter_edit_soak() {
+fn imported_soak_app() -> (App, String) {
     let path = std::env::var_os("LOM_ORIGINAL_SOAK_SOURCE").expect("set LOM_ORIGINAL_SOAK_SOURCE");
     let input = lom_core::load_json(path).unwrap();
     let source = input["source"].as_str().unwrap();
@@ -29,6 +27,152 @@ fn original_chapter_edit_soak() {
     let mut app = app();
     app.install(project);
     app.current = "main".into();
+    (app, target.to_owned())
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "manual comparison on a locally imported chapter"]
+fn measure_imported_line_edit() {
+    let (mut app, _) = imported_soak_app();
+    let nodes = app.story()["nodes"].as_array().unwrap();
+    let index = nodes.iter().rposition(|n| n["type"] == "say").unwrap();
+    let mut edited = nodes[index].clone();
+    let target = edited["id"].as_str().unwrap().to_owned();
+    app.selected = index;
+    let mut rebuilt = Preview::new(Path::new("."));
+    let mut cached_times = Vec::new();
+    let mut rebuilt_times = Vec::new();
+    let mut edit_times = Vec::new();
+    let mut checks = Vec::new();
+    let mut uncached = Vec::new();
+    let mut cache = live_compile::Cache::default();
+    for i in 0..25 {
+        edited["text"] = json!(format!("长章节编辑 {i}"));
+        let started = Instant::now();
+        app.replace_authored_step(edited.clone(), None);
+        let edit = started.elapsed();
+        let revision = app.document_revision;
+        let story = &app.project.stories["main"];
+        let started = Instant::now();
+        let current = app.preview.state_versioned(story, &target, revision);
+        let cached = started.elapsed();
+        let started = Instant::now();
+        let full = rebuilt.state_versioned(story, &target, revision);
+        let rebuild = started.elapsed();
+        assert_eq!(current, full);
+        assert_eq!(story["nodes"][index]["text"], edited["text"]);
+        let started = Instant::now();
+        app.prepare_live_snapshot();
+        let incremental = cache.analyze(&app.last);
+        let checked = started.elapsed();
+        let started = Instant::now();
+        let reference = live_compile::Cache::default().analyze(&app.last);
+        let complete = started.elapsed();
+        assert_eq!(incremental, reference);
+        if i > 0 {
+            checks.push(checked.as_secs_f64() * 1e3);
+            uncached.push(complete.as_secs_f64() * 1e3);
+            cached_times.push(cached.as_secs_f64() * 1e3);
+            rebuilt_times.push(rebuild.as_secs_f64() * 1e3);
+            edit_times.push(edit.as_secs_f64() * 1e3);
+        }
+    }
+    report_timings("imported_edit", &mut edit_times);
+    report_timings("imported_checks", &mut checks);
+    report_timings("imported_checks_rebuilt", &mut uncached);
+    report_timings("imported_preview_cached", &mut cached_times);
+    report_timings("imported_preview_rebuilt", &mut rebuilt_times);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "manual imported chapter insert, replay and undo timings"]
+fn measure_imported_insertion() {
+    let (mut app, _) = imported_soak_app();
+    app.sync_preview_selection();
+    let count = app.story()["nodes"].as_array().unwrap().len();
+    app.clipboard =
+        vec![json!({"id":"test","type":"say","mode":"narrative","text":"插入回放验证"})];
+    let mut full = Preview::new(Path::new("."));
+    let mut inserts = Vec::new();
+    let mut cached = Vec::new();
+    let mut rebuilt = Vec::new();
+    let mut checks = Vec::new();
+    let mut cache = live_compile::Cache::default();
+    app.prepare_live_snapshot();
+    cache.analyze(&app.last);
+    for i in 0..25 {
+        let base = count / 2 + i * 17;
+        let nodes = app.story()["nodes"].as_array().unwrap();
+        let row = (base..nodes.len() - 1)
+            .find(|&row| {
+                nodes[row]["goto"].is_string() && nodes[row]["goto"] == nodes[row + 1]["id"]
+            })
+            .unwrap();
+        app.selected = row;
+        let start = Instant::now();
+        app.paste();
+        let insert = start.elapsed();
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(app.selected, row + 1);
+        let story = &app.project.stories["main"];
+        let target = story["nodes"][app.selected]["id"].as_str().unwrap();
+        let start = Instant::now();
+        let actual = app
+            .preview
+            .state_versioned(story, target, app.document_revision);
+        let reuse = start.elapsed();
+        let start = Instant::now();
+        let reference = full.state_versioned(story, target, app.document_revision);
+        let rebuild = start.elapsed();
+        assert_eq!(actual, reference);
+        let started = Instant::now();
+        app.prepare_live_snapshot();
+        let updated = cache.analyze(&app.last);
+        let check = started.elapsed();
+        assert_eq!(updated, live_compile::Cache::default().analyze(&app.last));
+        if i > 0 {
+            checks.push(check.as_secs_f64() * 1e3);
+            inserts.push(insert.as_secs_f64() * 1e3);
+            cached.push(reuse.as_secs_f64() * 1e3);
+            rebuilt.push(rebuild.as_secs_f64() * 1e3);
+        }
+    }
+    report_timings("imported_paste", &mut inserts);
+    report_timings("imported_insert_checks", &mut checks);
+    report_timings("imported_insert_preview", &mut cached);
+    report_timings("imported_insert_rebuilt", &mut rebuilt);
+    for redo in [false, true] {
+        let mut times = Vec::new();
+        for i in 1..=25 {
+            let start = Instant::now();
+            if redo {
+                app.redo()
+            } else {
+                app.undo()
+            }
+            times.push(start.elapsed().as_secs_f64() * 1e3);
+            let expected = count + if redo { i } else { 25 - i };
+            assert_eq!(app.story()["nodes"].as_array().unwrap().len(), expected);
+        }
+        report_timings(
+            if redo {
+                "imported_insert_redo"
+            } else {
+                "imported_insert_undo"
+            },
+            &mut times,
+        );
+    }
+    assert!(snapshot(&app.project) == app.last);
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "manual ten-minute soak with an original chapter from the installed game"]
+fn original_chapter_edit_soak() {
+    let (mut app, target) = imported_soak_app();
     // Installation expands legacy compound instructions into editable steps.
     let len = app.story()["nodes"].as_array().unwrap().len();
     app.managed_tab = true;
@@ -50,6 +194,8 @@ fn original_chapter_edit_soak() {
     let mut edit_at = began;
     let mut evidence_at = began;
     let mut edits = 0;
+    let mut frame_times = Vec::new();
+    let mut insert_times = Vec::new();
     let mut slow_frames = 0;
     let mut slowest_frame = Duration::ZERO;
     let mut slowest_insert = Duration::ZERO;
@@ -80,7 +226,9 @@ fn original_chapter_edit_soak() {
             app.center = Center::Node;
             let start = Instant::now();
             app.paste();
-            slowest_insert = slowest_insert.max(start.elapsed());
+            let elapsed = start.elapsed();
+            slowest_insert = slowest_insert.max(elapsed);
+            insert_times.push(elapsed.as_secs_f64() * 1000.0);
             assert!(app.error.is_none(), "{:?}", app.error);
             let story = app.story();
             assert_eq!(story["nodes"][index + 2]["id"], continuation);
@@ -103,8 +251,16 @@ fn original_chapter_edit_soak() {
         ));
         let elapsed = started.elapsed();
         slowest_frame = slowest_frame.max(elapsed);
+        frame_times.push(elapsed.as_secs_f64() * 1000.0);
         if elapsed >= Duration::from_millis(250) {
             slow_frames += 1;
+            println!(
+                "ORIGINAL_SLOW at_s={:.3} elapsed_ms={:.3} edits={edits} saving={} checking={}",
+                began.elapsed().as_secs_f64(),
+                elapsed.as_secs_f64() * 1000.,
+                app.saving(),
+                app.live_compile.is_some()
+            );
         }
         if tick >= evidence_at {
             let label = format!("original_at_{}s_edits_{edits}", began.elapsed().as_secs());
@@ -121,9 +277,21 @@ fn original_chapter_edit_soak() {
     app.flush();
     assert_eq!(app.story()["nodes"].as_array().unwrap().len(), len + edits);
     lom_core::validate::validate_story(app.story()).unwrap();
+    assert!(edits > 0);
+    assert_eq!(app.undo.len(), edits.min(100));
+    report_timings("original_frame", &mut frame_times);
+    report_timings("original_insert", &mut insert_times);
     memory("original_final");
     println!("ORIGINAL_SOAK finished_secs={} edits={edits} undo={} frames_over_250ms={slow_frames} max_frame_ms={} max_insert_ms={}",
         began.elapsed().as_secs(), app.undo.len(), slowest_frame.as_millis(), slowest_insert.as_millis());
+    let last = app.last.clone();
+    app.undo();
+    assert_eq!(
+        app.story()["nodes"].as_array().unwrap().len(),
+        len + edits - 1
+    );
+    app.redo();
+    assert!(snapshot(&app.project) == last);
 }
 
 #[cfg(windows)]
@@ -167,6 +335,29 @@ fn memory(label: &str) {
         counters.values[8] as f64 / 1048576.0,
         counters.values[0] as f64 / 1048576.0
     );
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "manual comparison of shared versus private form catalogs"]
+fn measure_catalog_memory() {
+    let first = Catalog::new();
+    memory("catalog_base");
+    let mut catalogs = (0..12)
+        .map(|_| {
+            let mut catalog = Catalog::new();
+            catalog.sync_assets(&Default::default());
+            assert!(std::ptr::eq(&*first.data, &*catalog.data));
+            catalog
+        })
+        .collect::<Vec<_>>();
+    memory("catalog_shared_12");
+    for catalog in &mut catalogs {
+        catalog.schema.to_mut();
+        catalog.data.to_mut();
+    }
+    memory("catalog_private_12");
+    std::hint::black_box(catalogs);
 }
 
 #[test]
@@ -326,6 +517,9 @@ fn release_editor_stress_profile() {
         for (view, label) in [(View::Stage, "stage"), (View::Graph, "graph")] {
             app.view = view;
             app.selected = 0;
+            draw_ready(&ctx, &mut app, |app| {
+                draw(app, 3);
+            });
             for _ in 0..3 {
                 draw(&mut app, 3);
             }
@@ -477,7 +671,7 @@ fn profile_whole_editor_edits() {
         for (view, label) in [(View::Stage, "stage"), (View::Graph, "graph")] {
             app.view = view;
             let start = Instant::now();
-            draw(&mut app);
+            draw_ready(&ctx, &mut app, &mut draw);
             let first = start.elapsed().as_secs_f64() * 1000.;
             for _ in 0..3 {
                 draw(&mut app);

@@ -271,6 +271,51 @@ fn structured_branch_app() -> App {
 }
 
 #[test]
+fn imported_dialogue_preserves_route_until_origin_or_link_changes() {
+    let mut app = structured_branch_app();
+    let before = app.story().clone();
+    let (at, mut line) = before["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .find(|(_, node)| node["text"] == "真支原文")
+        .map(|(i, n)| (i, n.clone()))
+        .unwrap();
+    app.selected = at;
+    let target = line["id"].as_str().unwrap().to_owned();
+    let original = app
+        .preview
+        .state_versioned(&before, &target, app.document_revision)
+        .clone();
+    let layout = app.graph_layout_revision;
+    line["text"] = json!("revision");
+    app.replace_authored_step(line.clone(), None);
+    assert_eq!(app.graph_layout_revision, layout);
+    let story = &app.project.stories["main"];
+    let changed = app
+        .preview
+        .state_versioned(story, &target, app.document_revision);
+    assert_ne!(*changed, original);
+    assert_eq!(*changed, preview::simulate(story, &target));
+    app.undo();
+    assert_eq!(app.story(), &before);
+    assert_eq!(
+        *app.preview
+            .state_versioned(&before, &target, app.document_revision),
+        original
+    );
+    app.redo();
+    line["_editor"]["vanilla_origin"] = json!(999);
+    app.replace_authored_step(line.clone(), None);
+    assert_ne!(app.graph_layout_revision, layout);
+    let layout = app.graph_layout_revision;
+    line["goto"] = before["nodes"][0]["id"].clone();
+    app.replace_authored_step(line, None);
+    assert_ne!(app.graph_layout_revision, layout);
+}
+
+#[test]
 fn structured_duel_add_and_paste_route_both_results_to_the_original_successor() {
     let mut app = structured_branch_app();
     app.selected = 0;
@@ -478,6 +523,7 @@ fn legacy_paste_selects_every_independent_command_and_undo_removes_them_together
 #[test]
 fn structured_paste_preserves_internal_links_and_reconnects_the_external_exit() {
     let mut app = structured_branch_app();
+    let before = app.story().clone();
     app.selected = app.story().clone()["nodes"]
         .as_array()
         .unwrap()
@@ -505,7 +551,14 @@ fn structured_paste_preserves_internal_links_and_reconnects_the_external_exit() 
         origins[anchor].unwrap(), &nodes[anchor]
     ));
     lom_core::validate::validate_story(&story).unwrap();
-    compile_with_assets(&app.project, &story).unwrap();
+    let lua = compile_with_assets(&app.project, &story).unwrap();
+    assert!(app.last == snapshot(&app.project));
+    app.undo();
+    assert_eq!(app.story(), &before);
+    assert!(app.last == snapshot(&app.project));
+    app.redo();
+    assert_eq!(app.story(), &story);
+    assert_eq!(compile_with_assets(&app.project, app.story()).unwrap(), lua);
 }
 
 #[test]

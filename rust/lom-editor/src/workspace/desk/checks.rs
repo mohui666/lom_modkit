@@ -204,6 +204,9 @@ pub(in crate::workspace) struct Checks {
     show: usize,
 }
 impl Checks {
+    pub(in crate::workspace) fn suspend_images(&mut self) {
+        self.preview.reset_images();
+    }
     // The multi-size view uses the same branch limits, layouts and bounds
     // as the single-size check. Each pass gets a fresh set of pixel bounds.
     pub(in crate::workspace) fn at_size(a: &App, size: [u32; 2]) -> Self {
@@ -378,6 +381,9 @@ impl Checks {
     }
 }
 impl Panel for Checks {
+    fn suspend(&mut self) {
+        self.suspend_images();
+    }
     fn pending(&self) -> bool {
         !self.todo.is_empty()
     }

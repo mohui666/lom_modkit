@@ -2,7 +2,7 @@ use super::{egui, opaque_bounds, Rect, Value};
 use lom_core::project::{Asset, Assets};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
 };
@@ -149,10 +149,25 @@ impl<'a> AssetSource<'a> {
 }
 
 pub(super) struct Pixels {
-    pub(super) image: egui::ColorImage,
+    pub(super) image: Arc<egui::ColorImage>,
+    pub(super) filter: Option<Box<super::filters::FilterImage>>,
     pub(super) gif: Option<crate::gif_preview::Player>,
     pub(super) opaque: Rect,
     pub(super) source_size: [usize; 2],
+}
+
+impl Pixels {
+    /// Compute expensive endpoints (notably blur) on the decoding worker.
+    /// The frame thread can still apply the latest blend weights on arrival.
+    pub(super) fn filtered(mut self, settings: &super::filters::Settings) -> Self {
+        if *settings != super::filters::Settings::default() {
+            let mut filter = super::filters::FilterImage::new(Arc::unwrap_or_clone(self.image));
+            filter.update(settings);
+            self.image = filter.pixels();
+            self.filter = Some(Box::new(filter));
+        }
+        self
+    }
 }
 
 pub(super) fn decode(source: AssetSource<'_>, max_side: u32) -> Option<Pixels> {
@@ -162,7 +177,8 @@ pub(super) fn decode(source: AssetSource<'_>, max_side: u32) -> Option<Pixels> {
         let source_size = gif.source_size;
         let opaque = opaque_bounds(&first);
         return Some(Pixels {
-            image: (*gif.first()).clone(),
+            image: gif.first(),
+            filter: None,
             gif: Some(gif),
             opaque,
             source_size,
@@ -182,121 +198,105 @@ pub(super) fn decode(source: AssetSource<'_>, max_side: u32) -> Option<Pixels> {
     .into_rgba8();
     let size = [image.width() as usize, image.height() as usize];
     Some(Pixels {
-        image: egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw()),
+        image: Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+            size,
+            image.as_raw(),
+        )),
+        filter: None,
         gif: None,
         opaque: opaque_bounds(&image),
         source_size,
     })
 }
 
+// Capture only the selected asset. A cloned Asset shares its checked backing
+// store and keeps unrelated project media out of a decoder's lifetime.
 pub(super) enum LoadSource {
-    Project(AssetSnapshot, String),
+    Project(Asset),
     Library(PathBuf),
 }
-
-struct Job {
-    key: String,
-    source: LoadSource,
-    max_side: u32,
-    ctx: egui::Context,
+impl From<AssetSource<'_>> for LoadSource {
+    fn from(source: AssetSource<'_>) -> Self {
+        match source {
+            AssetSource::Project(asset) => Self::Project(asset.clone()),
+            AssetSource::Library(path) => Self::Library(path),
+        }
+    }
 }
-
-impl Job {
-    fn decode(&self) -> Option<Pixels> {
-        let source = match &self.source {
-            LoadSource::Project(assets, path) => AssetSource::Project(assets.get(path)?),
-            LoadSource::Library(path) => AssetSource::Library(path.clone()),
-        };
-        decode(source, self.max_side)
+impl LoadSource {
+    pub(super) fn source(&self) -> AssetSource<'_> {
+        match self {
+            Self::Project(asset) => AssetSource::Project(asset),
+            Self::Library(path) => AssetSource::Library(path.clone()),
+        }
     }
 }
 
 pub(super) enum Load {
     Ready(Pixels),
     Pending,
-    Missing,
+    Missing(String),
 }
 
+#[derive(Default)]
 pub(super) struct Loader {
-    jobs: mpsc::Sender<Job>,
-    results: mpsc::Receiver<(String, Option<Pixels>)>,
-    queued: BTreeSet<String>,
+    queued: BTreeMap<String, crate::workers::Task<Result<Pixels, String>>>,
     ready: BTreeMap<String, Pixels>,
-    failed: BTreeSet<String>,
+    failed: BTreeMap<String, String>,
+    pub(super) effects: BTreeMap<String, crate::workers::Task<anyhow::Result<Pixels>>>,
 }
 
 impl Loader {
-    pub(super) fn new() -> Option<Self> {
-        let (jobs, incoming) = mpsc::channel::<Job>();
-        let (complete, results) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("preview-images".into())
-            .spawn(move || {
-                while let Ok(job) = incoming.recv() {
-                    let pixels = job.decode();
-                    if complete.send((job.key, pixels)).is_err() {
-                        break;
-                    }
-                    job.ctx.request_repaint();
-                }
-            })
-            .ok()?;
-        Some(Self {
-            jobs,
-            results,
-            queued: BTreeSet::new(),
-            ready: BTreeMap::new(),
-            failed: BTreeSet::new(),
-        })
-    }
-
     pub(super) fn begin_frame(&mut self) {
-        // Completed uploads are only retained for the next render pass. An image
-        // from a view that was closed meanwhile must not keep a pixel buffer.
         self.ready.clear();
-        while let Ok((key, result)) = self.results.try_recv() {
-            self.queued.remove(&key);
-            if let Some(pixels) = result {
-                self.ready.insert(key, pixels);
-            } else {
-                self.failed.insert(key);
+        self.queued.retain(|key, task| {
+            match task.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(Ok(pixels)) => {
+                    self.ready.insert(key.clone(), pixels);
+                }
+                failure => {
+                    if self.failed.len() >= 256 {
+                        self.failed.clear();
+                    }
+                    let message = match failure {
+                        Ok(Err(message)) => message,
+                        _ => crate::i18n::key("media_lab.image_invalid"),
+                    };
+                    self.failed.insert(key.clone(), message);
+                }
             }
-        }
-    }
-
-    pub(super) fn clear_failures(&mut self) {
-        self.failed.clear();
+            false
+        });
     }
 
     pub(super) fn load(
         &mut self,
         ctx: &egui::Context,
         key: &str,
-        source: LoadSource,
-        max_side: u32,
+        decode: impl FnOnce() -> Result<Pixels, String> + Send + 'static,
     ) -> Load {
         if let Some(pixels) = self.ready.remove(key) {
             return Load::Ready(pixels);
         }
-        if self.failed.contains(key) {
-            return Load::Missing;
+        if let Some(error) = self.failed.get(key) {
+            return Load::Missing(error.clone());
         }
         // Bound both the queued work and the unconsumed results. A completed
         // job requests a repaint so visible images skipped here get another turn.
-        if self.queued.len() < 4 && !self.queued.contains(key) {
-            if self
-                .jobs
-                .send(Job {
-                    key: key.to_owned(),
-                    source,
-                    max_side,
-                    ctx: ctx.clone(),
-                })
-                .is_err()
-            {
-                return Load::Missing;
+        let detail_pending = key.starts_with("detail:")
+            && self.queued.keys().any(|name| name.starts_with("detail:"));
+        if !detail_pending && self.queued.len() < 4 && !self.queued.contains_key(key) {
+            match crate::workers::Lane::Images.submit(ctx, decode) {
+                Ok(Some(task)) => {
+                    self.queued.insert(key.to_owned(), task);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("preview decoder unavailable: {error}");
+                    return Load::Missing(error.to_string());
+                }
             }
-            self.queued.insert(key.to_owned());
         }
         Load::Pending
     }

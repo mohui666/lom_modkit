@@ -7,8 +7,7 @@ use eframe::egui;
 use lom_core::project::Asset;
 use std::{
     collections::VecDeque,
-    sync::{mpsc, Arc, OnceLock},
-    time::Duration,
+    sync::{mpsc, Arc},
 };
 
 const LONG_EDGE: u32 = 768;
@@ -52,45 +51,6 @@ fn decode(asset: &Asset, ext: &str, side: u32) -> Result<Image> {
     })
 }
 
-struct Request {
-    asset: Asset,
-    ext: String,
-    side: u32,
-    ctx: egui::Context,
-    result: mpsc::SyncSender<Result<Image>>,
-}
-
-fn send(request: Request) -> Result<bool> {
-    static WORKER: OnceLock<Option<mpsc::SyncSender<Request>>> = OnceLock::new();
-    let tx = WORKER.get_or_init(|| {
-        let (tx, rx) = mpsc::sync_channel::<Request>(4);
-        std::thread::Builder::new()
-            .name("lom-asset-thumbnails".into())
-            .spawn(move || {
-                for req in rx {
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        decode(&req.asset, &req.ext, req.side)
-                    }))
-                    .unwrap_or_else(|_| Err(anyhow::anyhow!(key("media_lab.image_invalid"))));
-                    if req.result.send(result).is_ok() {
-                        req.ctx.request_repaint();
-                    }
-                }
-            })
-            .ok()
-            .map(|_| tx)
-    });
-    let worker = tx
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!(key("media_lab.image_invalid")))?;
-    match worker.try_send(request) {
-        Ok(()) => Ok(true),
-        Err(mpsc::TrySendError::Full(_)) => Ok(false),
-        Err(mpsc::TrySendError::Disconnected(_)) => {
-            Err(anyhow::anyhow!(key("media_lab.image_invalid")))
-        }
-    }
-}
 struct Ready {
     revision: u64,
     texture: egui::TextureHandle,
@@ -101,7 +61,7 @@ struct Ready {
 pub(super) struct Cache {
     requested_side: Option<u32>,
     entries: VecDeque<Ready>,
-    pending: Option<(u64, mpsc::Receiver<Result<Image>>)>,
+    pending: Option<(u64, crate::workers::Task<Result<Image>>)>,
     failed: Option<(u64, String)>,
     bytes: usize,
 }
@@ -205,16 +165,11 @@ impl Cache {
                 .and_then(|v| v.to_str())
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            let (tx, rx) = mpsc::sync_channel(1);
-            match send(Request {
-                asset: asset.clone(),
-                ext,
-                ctx: ui.ctx().clone(),
-                side,
-                result: tx,
-            }) {
-                Ok(true) => self.pending = Some((id, rx)),
-                Ok(false) => ui.ctx().request_repaint_after(Duration::from_millis(50)),
+            let asset = asset.clone();
+            match crate::workers::Lane::Images.submit(ui.ctx(), move || decode(&asset, &ext, side))
+            {
+                Ok(Some(task)) => self.pending = Some((id, task)),
+                Ok(None) => {}
                 Err(e) => {
                     self.failed = Some((id, e.to_string()));
                     ui.ctx().request_repaint();
@@ -247,6 +202,7 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
     fn icon(w: u32, h: u32) -> Asset {
         let mut png = std::io::Cursor::new(Vec::new());
         let image = image::RgbaImage::from_pixel(w, h, image::Rgba([240, 117, 88, 128]));

@@ -48,6 +48,44 @@ fn stage_guard_branch_join_and_reversible_repair() {
 }
 
 #[test]
+fn stage_warnings_keep_action_order_across_character_batches_and_cycles() {
+    let cast: Vec<_> = (0..137).map(|i| format!("actor{i}")).collect();
+    let mut steps: Vec<_> = cast
+        .iter()
+        .enumerate()
+        .map(|(i, id)| json!({"id":format!("show{i}"),"type":"show","character":id}))
+        .collect();
+    steps.extend([
+        json!({"id":"fork","type":"choice","options":[{"goto":"hide"},{"goto":"join"}]}),
+        json!({"id":"hide","type":"parallel","actions":[
+            {"type":"hide","character":"actor63"},
+            {"type":"hide","character":"actor64"},
+            {"type":"hide","character":"actor129"}
+        ]}),
+        json!({"id":"join","type":"say","mode":"narrative","highlight_characters":cast}),
+        json!({"id":"again","type":"choice","options":[{"goto":"join"},{"goto":"reset"}]}),
+        json!({"id":"reset","type":"parallel","actions":[
+            {"type":"hide_all"},{"type":"show","character":"actor64"}
+        ]}),
+        json!({"id":"final","type":"say","mode":"narrative",
+            "highlight_characters":["actor129","actor64","actor63","actor129"]}),
+        json!({"id":"end","type":"end"}),
+        json!({"id":"isolated","type":"move","character":"absent"}),
+    ]);
+    assert_eq!(
+        find_stage_issues(&story(Value::Array(steps))),
+        [
+            ("join".into(), "actor63".into()),
+            ("join".into(), "actor64".into()),
+            ("join".into(), "actor129".into()),
+            ("final".into(), "actor129".into()),
+            ("final".into(), "actor63".into()),
+            ("final".into(), "actor129".into())
+        ]
+    );
+}
+
+#[test]
 fn guard_preserves_self_loop_and_retargets_all_branch_forms() {
     let mut s = story(json!([
         {"id":"check","type":"stat_check","success":"act","failure":"act"},

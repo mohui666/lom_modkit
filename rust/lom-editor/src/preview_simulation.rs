@@ -2,6 +2,7 @@
 use super::{effects, initial_state, text, Simulation};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
 const CHECKPOINT_STRIDE: usize = 64;
 // Keep an entry for each stride of a long chapter as well as recent clicks.
@@ -10,99 +11,187 @@ const RECENT_TARGETS: usize = 12;
 const MAX_CHECKPOINTS: usize = 256;
 const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
 
+// A slot identifies a single ID for the lifetime of a route index. Inserting
+// rows moves display indices, never the slots used by graph edges or parents.
+// Missing targets still get a slot so malformed stories remain previewable.
 #[derive(Default)]
 struct Routes {
     has_nodes: bool,
-    nodes: HashMap<String, usize>,
-    previous: HashMap<String, Previous>,
-    forks: BTreeMap<usize, Vec<String>>,
+    slots: HashMap<Arc<str>, usize>,
+    vertices: Vec<Vertex>,
+    start: Option<usize>,
+    forks: BTreeMap<usize, Vec<usize>>,
+    options: std::cell::RefCell<Option<Options>>,
     incoming: Vec<Vec<usize>>,
+    can_insert: bool,
+    resumes: Vec<usize>,
 }
+struct Vertex {
+    id: Arc<str>,
+    row: Option<usize>,
+    exits: Vec<usize>,
+    previous: Option<Previous>,
+    unchanged: bool,
+    visited: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Previous {
-    node: Option<String>,
+    node: Option<usize>,
     depth: usize,
 }
 impl Routes {
+    fn intern(&mut self, id: &str) -> usize {
+        if let Some(&slot) = self.slots.get(id) {
+            return slot;
+        }
+        let id: Arc<str> = id.into();
+        let slot = self.vertices.len();
+        self.slots.insert(id.clone(), slot);
+        self.vertices.push(Vertex {
+            id,
+            row: None,
+            exits: Vec::new(),
+            previous: None,
+            unchanged: false,
+            visited: false,
+        });
+        slot
+    }
+
+    fn vertex(&self, id: &str) -> Option<&Vertex> {
+        self.vertices.get(*self.slots.get(id)?)
+    }
+
+    fn row(&self, id: &str) -> Option<usize> {
+        self.vertex(id)?.row
+    }
+
+    fn previous(&self, id: &str) -> Option<Previous> {
+        self.vertex(id)?.previous
+    }
+
+    fn register(&mut self, node: &Value, row: usize) -> usize {
+        let id = text(node, "id");
+        let slot = self.intern(id);
+        let vertex = &mut self.vertices[slot];
+        // The first occurrence supplies the stage. All occurrences supply
+        // links. Implicit resumes can acquire a different target after a paste.
+        self.can_insert &= !id.is_empty() && vertex.row.is_none();
+        if node["type"] == "end" && node["resume_original"] == true {
+            self.resumes.push(slot);
+        }
+        if node["id"].is_string() {
+            vertex.row.get_or_insert(row);
+        }
+        slot
+    }
+
+    fn link(&mut self, story: &Value, row: usize, slot: usize) {
+        for target in lom_core::analysis::successor_ids(story, row) {
+            let dest = self.intern(target);
+            self.vertices[slot].exits.push(dest);
+        }
+    }
+
     fn new(story: &Value, choices: &mut BTreeMap<String, String>) -> Self {
         let Some(nodes) = story["nodes"].as_array() else {
             return Self::default();
         };
         let mut result = Self {
             has_nodes: true,
-            nodes: HashMap::with_capacity(nodes.len()),
-            previous: HashMap::with_capacity(nodes.len()),
+            slots: HashMap::with_capacity(nodes.len()),
+            vertices: Vec::with_capacity(nodes.len()),
+            can_insert: true,
             ..Self::default()
         };
-        let mut links: HashMap<&str, Vec<String>> = HashMap::with_capacity(nodes.len());
-        for (index, node) in nodes.iter().enumerate() {
-            if let Some(id) = node["id"].as_str() {
-                // The existing simulator applies the first duplicate ID, while
-                // route discovery includes links from every occurrence.
-                result.nodes.entry(id.to_owned()).or_insert(index);
-            }
-            let targets = lom_core::analysis::successors(story, index);
-            match links.entry(text(node, "id")) {
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(targets);
-                }
-                std::collections::hash_map::Entry::Occupied(mut e) => e.get_mut().extend(targets),
-            }
+        for (row, node) in nodes.iter().enumerate() {
+            let slot = result.register(node, row);
+            result.link(story, row, slot);
         }
-        result.incoming.resize_with(nodes.len(), Vec::new);
-        for (id, targets) in &links {
-            let Some(&index) = result.nodes.get(*id) else {
-                continue;
-            };
+        result.start = story["start"]
+            .as_str()
+            .or_else(|| nodes.first()?.get("id")?.as_str())
+            .map(|id| result.intern(id));
+        result.can_insert &= result.vertices.len() == nodes.len();
+        result.rebuild(nodes.len(), choices, None);
+        result
+    }
+
+    fn rebuild(
+        &mut self,
+        rows: usize,
+        choices: &mut BTreeMap<String, String>,
+        anchor: Option<usize>,
+    ) {
+        self.incoming.resize_with(rows, Vec::new);
+        for parents in &mut self.incoming {
+            parents.clear();
+        }
+        self.forks.clear();
+        for vertex in &self.vertices {
+            let Some(index) = vertex.row else { continue };
             let mut valid = Vec::new();
-            for target in targets {
-                if let Some(&next) = result.nodes.get(target) {
-                    result.incoming[next].push(index);
-                    if targets.len() > 1 {
-                        valid.push(target.clone());
+            for &target in &vertex.exits {
+                let dest = &self.vertices[target];
+                if let Some(next) = dest.row {
+                    self.incoming[next].push(index);
+                    if vertex.exits.len() > 1 {
+                        valid.push(next);
                     }
                 }
             }
             if valid.len() > 1 {
-                result.forks.insert(index, valid);
+                self.forks.insert(index, valid);
             }
         }
         choices.retain(|id, to| {
-            result
-                .nodes
-                .get(id)
-                .and_then(|i| result.forks.get(i))
-                .is_some_and(|targets| targets.contains(to))
+            self.row(id)
+                .and_then(|i| self.forks.get(&i))
+                .zip(self.row(to))
+                .is_some_and(|(targets, row)| targets.contains(&row))
         });
-        let Some(start) = story["start"]
-            .as_str()
-            .or_else(|| nodes.first()?.get("id")?.as_str())
-        else {
-            return result;
-        };
+        self.trace(choices, anchor);
+    }
 
-        // Finish every path that respects the selected exits before trying
-        // alternatives. Keep unselected arms reachable for direct editing.
-        // Each vertex gets one parent, even when a choice loops back.
-        let mut queue = VecDeque::from([(start, None, 1usize)]);
+    // Switching an incoming route only changes the preferred parents. Keep
+    // the ID table, adjacency lists, and the set of available exits intact.
+    fn trace(&mut self, choices: &mut BTreeMap<String, String>, anchor: Option<usize>) {
+        *self.options.get_mut() = None;
+        let Some(start) = self.start else { return };
+        for v in &mut self.vertices {
+            v.visited = false;
+        }
+        // Traverse selected exits first. Checkpoint validity requires the
+        // entire path, not just the same length or the same immediate parent.
+        let mut queue = VecDeque::from([(start, None::<usize>, 1usize)]);
         let mut deferred = VecDeque::new();
         loop {
-            while let Some((id, parent, depth)) = queue.pop_front() {
-                if result.previous.contains_key(id) {
+            while let Some((slot, parent, depth)) = queue.pop_front() {
+                if self.vertices[slot].visited {
                     continue;
                 }
-                result.previous.insert(
-                    id.to_owned(),
-                    Previous {
-                        node: parent.map(str::to_owned),
-                        depth,
-                    },
-                );
-                for next in links.get(id).into_iter().flatten() {
-                    let edge = (next.as_str(), Some(id), depth + 1);
-                    if choices.get(id).is_some_and(|chosen| chosen != next) {
-                        deferred.push_back(edge);
+                let edge = Previous {
+                    node: parent,
+                    depth,
+                };
+                let unchanged = self.vertices[slot].previous == Some(edge)
+                    && Some(slot) != anchor
+                    && parent.is_none_or(|p| self.vertices[p].unchanged);
+                self.vertices[slot].visited = true;
+                self.vertices[slot].previous = Some(edge);
+                self.vertices[slot].unchanged = unchanged;
+                let vertex = &self.vertices[slot];
+                let selected = if vertex.exits.len() > 1 {
+                    choices.get(vertex.id.as_ref())
+                } else {
+                    None
+                };
+                for &next in &vertex.exits {
+                    let step = (next, Some(slot), depth + 1);
+                    if selected.is_some_and(|chosen| chosen != self.vertices[next].id.as_ref()) {
+                        deferred.push_back(step);
                     } else {
-                        queue.push_back(edge);
+                        queue.push_back(step);
                     }
                 }
             }
@@ -111,24 +200,94 @@ impl Routes {
             }
             std::mem::swap(&mut queue, &mut deferred);
         }
-        result
-            .forks
-            .retain(|i, _| result.previous.contains_key(text(&nodes[*i], "id")));
-        choices.retain(|id, _| result.previous.contains_key(id));
-        result
+        for v in &mut self.vertices {
+            if !v.visited {
+                v.previous = None;
+                v.unchanged = false;
+                if v.exits.len() > 1 {
+                    if let Some(row) = v.row {
+                        self.forks.remove(&row);
+                    }
+                }
+            }
+        }
+        choices.retain(|id, _| self.previous(id).is_some());
+    }
+
+    fn insert(
+        &mut self,
+        story: &Value,
+        at: usize,
+        count: usize,
+        choices: &mut BTreeMap<String, String>,
+    ) -> bool {
+        let Some(nodes) = story["nodes"].as_array() else {
+            return false;
+        };
+        if !self.can_insert
+            || at == 0
+            || count == 0
+            || at > self.incoming.len()
+            || nodes.len() != self.incoming.len() + count
+        {
+            return false;
+        }
+        let Some(&anchor) = self.slots.get(text(&nodes[at - 1], "id")) else {
+            return false;
+        };
+        if self.vertices[anchor].row != Some(at - 1) {
+            return false;
+        }
+        let inserted = &nodes[at..at + count];
+        let mut seen = std::collections::HashSet::with_capacity(count);
+        for node in inserted {
+            let id = text(node, "id");
+            if id.is_empty()
+                || self.slots.contains_key(id)
+                || !seen.insert(id)
+                || effect_mode(node) != (false, false)
+            {
+                return false;
+            }
+        }
+        for v in &mut self.vertices {
+            if let Some(row) = &mut v.row {
+                if *row >= at {
+                    *row += count;
+                }
+            }
+        }
+        // An inserted row may claim an origin before its old owner. Refresh
+        // implicit resumes even when they sit outside the edited range.
+        for n in 0..self.resumes.len() {
+            let slot = self.resumes[n];
+            if slot != anchor {
+                if let Some(row) = self.vertices[slot].row {
+                    self.vertices[slot].exits.clear();
+                    self.link(story, row, slot);
+                }
+            }
+        }
+        self.vertices[anchor].exits.clear();
+        self.link(story, at - 1, anchor);
+        for (n, node) in inserted.iter().enumerate() {
+            let slot = self.register(node, at + n);
+            self.link(story, at + n, slot);
+        }
+        self.can_insert &= self.vertices.len() == nodes.len();
+        self.rebuild(nodes.len(), choices, Some(anchor));
+        true
     }
 
     fn path(&self, target: &str) -> Option<Vec<String>> {
-        self.previous.get(target)?;
-        let mut path = vec![target.to_owned()];
-        let mut current = target;
-        while let Some(previous) = self
-            .previous
-            .get(current)
-            .and_then(|route| route.node.as_ref())
-        {
-            path.push(previous.clone());
-            current = previous;
+        let mut cursor = self.vertex(target)?;
+        let mut path = Vec::with_capacity(cursor.previous?.depth);
+        loop {
+            path.push(cursor.id.to_string());
+            let Some(parent) = cursor.previous?.node else {
+                break;
+            };
+            cursor = &self.vertices[parent];
         }
         path.reverse();
         Some(path)
@@ -213,6 +372,7 @@ fn effect_mode(node: &Value) -> (bool, bool) {
 pub(crate) struct Cache {
     story: Option<Value>,
     revision: Option<u64>,
+    pending_insert: Option<(usize, usize)>,
     routes: Routes,
     choices: BTreeMap<String, String>,
     chapter: String,
@@ -224,6 +384,13 @@ pub(crate) struct Cache {
     #[cfg(test)]
     last_applied_nodes: usize,
 }
+// Keep only the current route picker's result, including its active rows.
+struct Options {
+    target: usize,
+    forks: Arc<[Fork]>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Fork {
     pub index: usize,
     pub active: Option<usize>,
@@ -238,7 +405,8 @@ impl Cache {
     pub(crate) fn playback_exit(&self, from: &str) -> Option<&str> {
         let next = self.choices.get(from)?;
         // Replaying a selected loop indefinitely would hide the exit prompt.
-        (self.routes.previous.get(next)?.node.as_deref() == Some(from)).then_some(next)
+        let parent = self.routes.previous(next)?.node?;
+        (self.routes.vertices[parent].id.as_ref() == from).then_some(next)
     }
 
     pub(crate) fn has_forks(&self) -> bool {
@@ -269,19 +437,31 @@ impl Cache {
 
     // Include nested forks skipped by the shortest path. Sort by proximity
     // to the current step, independently of which arm is being previewed.
-    pub(crate) fn forks_to(&self, target: &str) -> Vec<Fork> {
-        let Some(path) = self.routes.path(target) else {
-            return Vec::new();
+    pub(crate) fn forks_to(&self, target: &str) -> Arc<[Fork]> {
+        let Some(vertex) = self.routes.vertex(target).filter(|v| v.previous.is_some()) else {
+            return Arc::default();
         };
-        let Some(&last) = self.routes.nodes.get(target) else {
-            return Vec::new();
+        let Some(last) = vertex.row else {
+            return Arc::default();
         };
+        if let Some(hit) = self
+            .routes
+            .options
+            .borrow()
+            .as_ref()
+            .filter(|hit| hit.target == last)
+        {
+            return hit.forks.clone();
+        }
         let distance = self.distances_to(last);
         let mut active = vec![None; distance.len()];
-        for pair in path.windows(2) {
-            if let Some(&i) = self.routes.nodes.get(&pair[0]) {
-                active[i] = self.routes.nodes.get(&pair[1]).copied();
+        let mut child = vertex;
+        while let Some(parent) = child.previous.and_then(|e| e.node) {
+            let previous = &self.routes.vertices[parent];
+            if let Some(row) = previous.row {
+                active[row] = child.row;
             }
+            child = previous;
         }
         let mut result = Vec::new();
         for (&index, exits) in &self.routes.forks {
@@ -290,7 +470,7 @@ impl Cache {
             }
             let options: Vec<_> = exits
                 .iter()
-                .filter_map(|to| self.routes.nodes.get(to).copied())
+                .copied()
                 .filter(|&to| index == last || distance[to] != usize::MAX)
                 .collect();
             if options.len() > 1 {
@@ -302,45 +482,51 @@ impl Cache {
             }
         }
         result.sort_by_key(|fork| (distance[fork.index], std::cmp::Reverse(fork.index)));
-        result
+        let forks: Arc<[Fork]> = result.into();
+        self.routes.options.replace(Some(Options {
+            target: last,
+            forks: forks.clone(),
+        }));
+        forks
     }
 
     pub(super) fn path(&self, target: &str) -> Option<Vec<String>> {
         self.routes.path(target)
     }
 
-    pub(super) fn choose(&mut self, story: &Value, from: &str, to: Option<&str>) -> bool {
+    pub(super) fn choose(&mut self, from: &str, to: Option<&str>) -> bool {
         if let Some(to) = to {
-            let Some(exits) = self
-                .routes
-                .nodes
-                .get(from)
-                .and_then(|i| self.routes.forks.get(i))
-            else {
+            let Some(mut child) = self.routes.vertex(from).filter(|v| v.previous.is_some()) else {
                 return false;
             };
-            if !exits.iter().any(|id| id == to) {
+            let (Some(index), Some(target)) = (child.row, self.routes.row(to)) else {
+                return false;
+            };
+            if !self
+                .routes
+                .forks
+                .get(&index)
+                .is_some_and(|exits| exits.contains(&target))
+            {
                 return false;
             }
             // A longer scene in an inner arm must not make an outer shortcut
             // win. Pin just the upstream forks needed to reach this decision.
-            let Some(path) = self.routes.path(from) else {
-                return false;
-            };
-            let distance = self.distances_to(self.routes.nodes[from]);
-            for pair in path.windows(2) {
-                let Some(&i) = self.routes.nodes.get(&pair[0]) else {
-                    continue;
-                };
-                if let Some(exits) = self.routes.forks.get(&i) {
-                    if exits
-                        .iter()
-                        .any(|id| distance[self.routes.nodes[id]] == usize::MAX)
-                        || self.choices.get(&pair[0]).is_some_and(|id| id != &pair[1])
+            let distance = self.distances_to(index);
+            while let Some(parent) = child.previous.and_then(|e| e.node) {
+                let previous = &self.routes.vertices[parent];
+                if let Some(exits) = previous.row.and_then(|i| self.routes.forks.get(&i)) {
+                    if exits.iter().any(|&row| distance[row] == usize::MAX)
+                        || self
+                            .choices
+                            .get(previous.id.as_ref())
+                            .is_some_and(|id| id != child.id.as_ref())
                     {
-                        self.choices.insert(pair[0].clone(), pair[1].clone());
+                        self.choices
+                            .insert(previous.id.to_string(), child.id.to_string());
                     }
                 }
+                child = previous;
             }
             self.choices.insert(from.into(), to.into());
         } else if from.is_empty() {
@@ -348,9 +534,8 @@ impl Cache {
         } else {
             self.choices.remove(from);
         }
-        self.routes = Routes::new(story, &mut self.choices);
-        self.checkpoints.clear();
-        self.checkpoint_bytes = 0;
+        self.routes.trace(&mut self.choices, None);
+        self.retain_unchanged_paths();
         true
     }
 
@@ -359,105 +544,153 @@ impl Cache {
     pub(super) fn prefer_incoming(&mut self, story: &Value, from: &str, to: &str) -> bool {
         if self
             .routes
-            .nodes
-            .get(from)
-            .and_then(|i| self.routes.forks.get(i))
+            .row(from)
+            .and_then(|i| self.routes.forks.get(&i))
             .is_some()
         {
             return !self.choices.get(from).is_some_and(|id| id == to)
-                && self.choose(story, from, Some(to));
+                && self.choose(from, Some(to));
         }
+        let (Some(&source), Some(&dest)) = (self.routes.slots.get(from), self.routes.slots.get(to))
+        else {
+            return false;
+        };
         if self
             .routes
-            .previous
-            .get(to)
-            .is_none_or(|e| e.node.as_deref() == Some(from))
+            .previous(to)
+            .is_none_or(|e| e.node == Some(source))
         {
             return false;
         }
-        let Some(path) = self.routes.path(from) else {
+        let Some(source_path) = self.routes.previous(from) else {
             return false;
         };
-        if path.iter().any(|id| id == to) {
-            return false;
-        }
-        let Some(&index) = self.routes.nodes.get(from) else {
-            return false;
-        };
-        if !lom_core::analysis::successors(story, index)
-            .iter()
-            .any(|id| id == to)
-        {
-            return false;
-        }
-        let Some(edge) = self.routes.previous.get_mut(to) else {
-            return false;
-        };
-        edge.node = Some(from.into());
-        edge.depth = path.len() + 1;
-        let mut dependents = BTreeMap::<String, Vec<String>>::new();
-        for (id, edge) in &self.routes.previous {
-            if let Some(parent) = &edge.node {
-                dependents
-                    .entry(parent.clone())
-                    .or_default()
-                    .push(id.clone());
+        let mut cursor = Some(source);
+        while let Some(slot) = cursor {
+            if slot == dest {
+                return false;
             }
+            cursor = self.routes.vertices[slot].previous.and_then(|p| p.node);
         }
-        let mut todo = vec![(to.to_owned(), path.len() + 1)];
-        while let Some((id, depth)) = todo.pop() {
-            for child in dependents.remove(&id).into_iter().flatten() {
-                if let Some(e) = self.routes.previous.get_mut(&child) {
-                    e.depth = depth + 1;
+        let Some(index) = self.routes.row(from) else {
+            return false;
+        };
+        if !lom_core::analysis::successor_ids(story, index).contains(&to) {
+            return false;
+        }
+        *self.routes.options.get_mut() = None;
+        let depth = source_path.depth + 1;
+        self.routes.vertices[dest].previous = Some(Previous {
+            node: Some(source),
+            depth,
+        });
+        // Every preferred child is already an outgoing edge. Only paths
+        // below this merge need new depths and discarded stage checkpoints.
+        let mut todo = vec![(dest, depth)];
+        let mut seen = vec![false; self.routes.vertices.len()];
+        while let Some((slot, depth)) = todo.pop() {
+            if std::mem::replace(&mut seen[slot], true) {
+                continue;
+            }
+            let vertex = &mut self.routes.vertices[slot];
+            if let Some(edge) = &mut vertex.previous {
+                edge.depth = depth;
+            }
+            if let Some(point) = self.checkpoints.remove(vertex.id.as_ref()) {
+                self.checkpoint_bytes -= point.bytes;
+            }
+            for &child in &self.routes.vertices[slot].exits {
+                if self.routes.vertices[child]
+                    .previous
+                    .is_some_and(|e| e.node == Some(slot))
+                {
+                    todo.push((child, depth + 1));
                 }
-                todo.push((child, depth + 1));
             }
         }
-        self.checkpoints.clear();
-        self.checkpoint_bytes = 0;
         true
     }
 
     pub(crate) fn node_index(&self, id: &str) -> Option<usize> {
-        self.routes.nodes.get(id).copied()
+        self.routes.row(id)
     }
 
     /// Keep the same first-duplicate and unreachable-step rules as the stage.
     /// Follow the chosen parents without allocating an owned ID for every step.
     pub(crate) fn node_path(&self, target: &str) -> Vec<Option<usize>> {
-        let mut cursor = target;
         let mut path = Vec::new();
+        let mut cursor = self.routes.vertex(target);
         loop {
-            path.push(self.node_index(cursor));
-            let Some(parent) = self
-                .routes
-                .previous
-                .get(cursor)
-                .and_then(|p| p.node.as_deref())
-            else {
+            path.push(cursor.and_then(|v| v.row));
+            let Some(parent) = cursor.and_then(|v| v.previous?.node) else {
                 break;
             };
-            cursor = parent;
+            cursor = self.routes.vertices.get(parent);
         }
         path.reverse();
         path
+    }
+
+    pub(super) fn note_insertion(&mut self, at: usize, count: usize, revision: u64) {
+        self.pending_insert = (self.revision == Some(revision)).then_some((at, count));
+    }
+
+    fn apply_insertion(&mut self, story: &Value, at: usize, count: usize) -> bool {
+        if text(story, "id") != self.chapter
+            || !self.routes.insert(story, at, count, &mut self.choices)
+        {
+            return false;
+        }
+        if story.get("vanilla_import").is_some() {
+            self.story = None;
+        } else if let Some(cached) = &mut self.story {
+            let Some(nodes) = cached["nodes"].as_array_mut() else {
+                return false;
+            };
+            let Some(changed) = story["nodes"]
+                .as_array()
+                .and_then(|v| v.get(at - 1..at + count))
+            else {
+                return false;
+            };
+            nodes.splice(at - 1..at, changed.iter().cloned());
+        }
+        self.retain_unchanged_paths();
+        true
+    }
+
+    fn retain_unchanged_paths(&mut self) {
+        self.checkpoints.retain(|id, point| {
+            if self
+                .routes
+                .vertex(id)
+                .is_some_and(|v| v.previous.is_some() && v.unchanged)
+            {
+                return true;
+            }
+            self.checkpoint_bytes -= point.bytes;
+            false
+        });
     }
 
     pub(super) fn update_line(&mut self, index: usize, node: &Value, revision: u64) -> bool {
         if self.revision != Some(revision) {
             return false;
         }
-        let Some(story) = &mut self.story else {
-            return false;
-        };
-        let Some(previous) = story["nodes"].get_mut(index) else {
-            return false;
-        };
-        if previous["id"] != node["id"] {
+        if let Some(story) = &mut self.story {
+            let Some(previous) = story["nodes"].get_mut(index) else {
+                return false;
+            };
+            if previous["id"] != node["id"] {
+                return false;
+            }
+            *previous = node.clone();
+        } else if self.routes.row(text(node, "id")) != Some(index) {
+            // Tracked imports deliberately retain no AST. The caller proved
+            // that the live edit preserves the route and origin association.
             return false;
         }
-        *previous = node.clone();
-        if let Some(route) = self.routes.previous.get(text(node, "id")) {
+        if let Some(route) = self.routes.previous(text(node, "id")) {
             self.discard_from(route.depth);
         }
         self.revision = Some(revision.wrapping_add(1));
@@ -477,6 +710,17 @@ impl Cache {
     fn synchronize_source(&mut self, story: &Value, revision: Option<u64>, editable: bool) -> bool {
         if revision.is_some() && revision == self.revision {
             return false;
+        }
+        if let Some((at, count)) = self.pending_insert.take() {
+            if editable
+                && self
+                    .revision
+                    .is_some_and(|old| revision == Some(old.wrapping_add(1)))
+                && self.apply_insertion(story, at, count)
+            {
+                self.revision = revision;
+                return true;
+            }
         }
         // This pass compares the story and discovers the changed nodes at
         // once. Only a change to an action's effect mode needs a global rescan.
@@ -563,7 +807,7 @@ impl Cache {
             {
                 return None;
             }
-            if let Some(previous) = self.routes.previous.get(text(node, "id")) {
+            if let Some(previous) = self.routes.previous(text(node, "id")) {
                 depth = depth.min(previous.depth);
             }
             changed.push(index);
@@ -591,7 +835,7 @@ impl Cache {
             self.checkpoint_bytes -= previous.bytes;
         }
         let capacity =
-            (RECENT_TARGETS + self.routes.nodes.len() / CHECKPOINT_STRIDE).min(MAX_CHECKPOINTS);
+            (RECENT_TARGETS + self.routes.incoming.len() / CHECKPOINT_STRIDE).min(MAX_CHECKPOINTS);
         while self.checkpoints.len() >= capacity
             || self.checkpoint_bytes + bytes > MAX_CHECKPOINT_BYTES
         {
@@ -645,7 +889,7 @@ impl Cache {
                 effects: effects::Simulation::default(),
             };
         }
-        let route = self.routes.previous.get(target);
+        let route = self.routes.previous(target);
         let reached = route.is_some();
         let steps = route.map_or(1, |route| route.depth);
         let mut walk = Vec::new();
@@ -653,23 +897,17 @@ impl Cache {
         if reached {
             // Only prefixes preceding the target are usable: state_before must
             // still contain the old dialog, actors and effects at that boundary.
-            let mut current = target;
-            while let Some(previous) = self
-                .routes
-                .previous
-                .get(current)
-                .and_then(|route| route.node.as_ref())
-            {
-                if let Some(point) = self.checkpoints.get_mut(previous) {
+            let mut cursor = route;
+            while let Some(parent) = cursor.and_then(|p| p.node) {
+                let previous = &self.routes.vertices[parent];
+                if let Some(point) = self.checkpoints.get_mut(previous.id.as_ref()) {
                     self.tick = self.tick.wrapping_add(1);
                     point.touched = self.tick;
                     closest = Some((point.stage.clone(), point.depth));
                     break;
                 }
-                // Store only the first matching node index. Avoid allocating
-                // and re-hashing every parent ID on a long uncached jump.
-                walk.push(self.routes.nodes.get(previous).copied());
-                current = previous;
+                walk.push(previous.row);
+                cursor = previous.previous;
             }
         }
         let (mut stage, completed) =
@@ -693,7 +931,7 @@ impl Cache {
         }
         let mut before = stage.value.clone();
         before["effects"] = stage.effects.sample(0.0, None);
-        let node = self.routes.nodes.get(target).map(|index| &nodes[*index]);
+        let node = self.routes.row(target).map(|index| &nodes[index]);
         if let Some(node) = node {
             stage.apply(
                 node,
@@ -767,6 +1005,58 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual timing for switching and inspecting incoming routes"]
+    fn measure_engine_incoming_routes() {
+        let mut nodes = Vec::new();
+        for i in 0..1_000 {
+            let next = format!("fork{}", i + 1);
+            nodes.push(json!({"id":format!("fork{i}"),"type":"choice","options":[
+                {"goto":format!("a{i}")},{"goto":format!("b{i}")}
+            ]}));
+            for arm in ["a", "b"] {
+                nodes.push(
+                    json!({"id":format!("{arm}{i}"),"type":"wait","seconds":0.1,"goto":next}),
+                );
+            }
+        }
+        nodes.push(json!({"id":"fork1000","type":"end"}));
+        let story = json!({"id":"sample","start":"fork0","nodes": nodes});
+        let mut cache = Cache::default();
+        cache.synchronize(&story, Some(1));
+        let mut times = [vec![], vec![], vec![]];
+        for i in 0..44 {
+            let target = if i % 2 == 0 { "b750" } else { "a750" };
+            let start = std::time::Instant::now();
+            assert!(cache.choose("fork750", Some(target)));
+            let select = start.elapsed();
+            let start = std::time::Instant::now();
+            let options = cache.forks_to("fork1000");
+            let build = start.elapsed();
+            let start = std::time::Instant::now();
+            let hit = std::hint::black_box(cache.forks_to("fork1000"));
+            let read = start.elapsed();
+            assert_eq!(options.len(), 1000);
+            assert_eq!(hit.len(), options.len());
+            assert_eq!(
+                hit.iter().find(|f| f.index == 2250).unwrap().active,
+                cache.node_index(target)
+            );
+            if i >= 4 {
+                for (samples, time) in times.iter_mut().zip([select, build, read]) {
+                    samples.push(time.as_secs_f64() * 1e6);
+                }
+            }
+        }
+        for (label, mut samples) in ["select", "options", "repeated"].into_iter().zip(times) {
+            samples.sort_by(f64::total_cmp);
+            println!(
+                "INCOMING {label} median_us={:.2} p95_us={:.2}",
+                samples[20], samples[38]
+            );
+        }
+    }
+
+    #[test]
     fn screening_uses_the_same_states_without_an_edit_snapshot() {
         let story = json!({"start":"a","nodes":[
             {"id":"a","type":"say","character":"player","text":"还没来。"},
@@ -779,6 +1069,174 @@ mod tests {
         assert!(cache.story.is_none());
         assert_states(&mut cache, &story, "c");
         assert_states(&mut cache, &story, "b");
+    }
+
+    #[test]
+    fn changing_a_route_reuses_the_topology_and_only_unchanged_stage_prefixes() {
+        let story = json!({"id":"sample","start":"start","nodes":[
+            {"id":"start","type":"wait","seconds":0.5},
+            {"id":"fork","type":"choice","options":[{"goto":"a"},{"goto":"b"}]},
+            {"id":"a","type":"show","character":"A","goto":"join"},
+            {"id":"b","type":"show","character":"B","goto":"join"},
+            {"id":"join","type":"wait","seconds":0.5},
+            {"id":"done","type":"end"}
+        ]});
+        let mut cache = Cache::default();
+        cache.synchronize(&story, Some(1));
+        let options = cache.forks_to("done");
+        assert_eq!(
+            options.as_ref(),
+            [Fork {
+                index: 1,
+                active: Some(2),
+                exits: vec![2, 3]
+            }]
+        );
+        assert!(Arc::ptr_eq(&options, &cache.forks_to("done")));
+        for id in ["start", "a", "b", "join", "done"] {
+            assert_states(&mut cache, &story, id);
+        }
+        let vertices = cache.routes.vertices.as_ptr();
+        assert!(cache.choose("fork", Some("b")));
+        assert_eq!(cache.routes.vertices.as_ptr(), vertices);
+        assert!(cache.checkpoints.contains_key("start") && cache.checkpoints.contains_key("a"));
+        assert!(!cache.checkpoints.contains_key("join") && !cache.checkpoints.contains_key("done"));
+        let switched = cache.forks_to("done");
+        assert_eq!(switched[0].active, Some(3));
+        assert_eq!(
+            cache.node_path("done"),
+            [Some(0), Some(1), Some(3), Some(4), Some(5)]
+        );
+        let via_b = cache.simulate(&story, "done", None).after;
+        assert!(via_b["actors"].get("B").is_some());
+        assert!(via_b["actors"].get("A").is_none());
+        assert!(cache.prefer_incoming(&story, "a", "join"));
+        assert_eq!(cache.forks_to("done"), options);
+        assert_states(&mut cache, &story, "done");
+        assert!(cache.choose("", None));
+        assert!(cache.choices().is_empty());
+        assert!(cache.forks_to("missing").is_empty());
+        assert_eq!(cache.forks_to("fork")[0].active, None);
+        assert_eq!(cache.forks_to("done"), options);
+    }
+
+    #[test]
+    fn insertion_keeps_only_checkpoints_with_identical_parent_chains() {
+        // Initially the two arms of the choice have equal length. A paste
+        // changes which arm first reaches the join, including all descendants.
+        let mut story = json!({"id":"story","start":"first","nodes":[
+            {"id":"first","type":"wait","seconds":0.1},
+            {"id":"fork","type":"choice","options":[{"goto":"b"},{"goto":"a"}]},
+            {"id":"a","type":"show","character":"actor_a","goto":"join"},
+            {"id":"b","type":"show","character":"actor_b","goto":"join"},
+            {"id":"join","type":"say","text":"joined"},
+            {"id":"done","type":"end"}]});
+        let mut cache = Cache::default();
+        cache.synchronize(&story, Some(17));
+        for id in ["first", "a", "b", "join", "done"] {
+            assert_states(&mut cache, &story, id);
+        }
+        assert_eq!(
+            cache.path("done").unwrap(),
+            ["first", "fork", "a", "join", "done"]
+        );
+        story["nodes"][2]["goto"] = json!("new");
+        story["nodes"].as_array_mut().unwrap().insert(
+            3,
+            json!({"id":"new","type":"wait","seconds":1,"goto":"join"}),
+        );
+        cache.note_insertion(3, 1, 17);
+        assert!(cache.synchronize(&story, Some(18)));
+        assert!(cache.checkpoints.contains_key("first") && cache.checkpoints.contains_key("b"));
+        assert!(!cache.checkpoints.contains_key("done") && !cache.checkpoints.contains_key("a"));
+        assert_eq!(
+            cache.node_path("done"),
+            [Some(0), Some(1), Some(4), Some(5), Some(6)]
+        );
+        assert_eq!(cache.story.as_ref(), Some(&story));
+        assert!(cache.is_merge(5));
+        assert_states(&mut cache, &story, "done");
+        assert_eq!(cache.last_applied_nodes, 2);
+        assert_states(&mut cache, &story, "new");
+        assert!(cache.choose("fork", Some("a")));
+        cache.note_insertion(4, 1, 18);
+        story["nodes"][3]["goto"] = json!("loop");
+        story["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .insert(4, json!({"id":"loop","type":"wait","seconds":1,"goto":"a"}));
+        assert!(cache.synchronize(&story, Some(19)));
+        let mut rebuilt = Cache::default();
+        rebuilt.synchronize(&story, Some(19));
+        assert!(rebuilt.choose("fork", Some("a")));
+        for id in ["a", "b", "loop", "new", "join", "done"] {
+            assert_eq!(cache.node_path(id), rebuilt.node_path(id));
+            assert_eq!(
+                cache.simulate(&story, id, None).after,
+                rebuilt.simulate(&story, id, None).after
+            );
+        }
+    }
+
+    #[test]
+    fn inserting_an_earlier_origin_claim_changes_a_remote_resume_edge() {
+        let mut story = json!({"id":"test","start":"resume",
+        "vanilla_import":{"schema":2,"origins":[{},{}]},
+        "nodes":[
+            {"id":"pad","type":"wait","seconds":1},
+            {"id":"resume","type":"end","resume_original":true},
+            {"id":"a","type":"show","character":"a","_editor":{"vanilla_origin":0}},
+            {"id":"b","type":"show","character":"b","_editor":{"vanilla_origin":1}},
+            {"id":"last","type":"end","resume_original":true}
+        ]});
+        let mut cache = Cache::default();
+        cache.synchronize(&story, Some(4));
+        assert_eq!(cache.path("last").unwrap(), ["resume", "a", "b", "last"]);
+        assert_states(&mut cache, &story, "last");
+        cache.note_insertion(1, 1, 4);
+        story["nodes"].as_array_mut().unwrap().insert(
+            1,
+            json!({"id":"claim","type":"wait","_editor":{"vanilla_origin":0}}),
+        );
+        cache.synchronize(&story, Some(5));
+        assert_eq!(cache.path("last").unwrap(), ["resume", "b", "last"]);
+        assert!(cache.routes.vertex("resume").unwrap().unchanged);
+        assert!(cache.checkpoints.is_empty());
+        assert_states(&mut cache, &story, "last");
+        assert_states(&mut cache, &story, "a");
+    }
+
+    #[test]
+    fn insertion_rebuilds_for_unknown_targets_new_effects_and_missed_revisions() {
+        for (id, kind, next_revision) in [
+            ("new", "effect", 2),
+            ("n2", "wait", 2),
+            ("new", "wait", 3),
+            ("missing", "wait", 2),
+        ] {
+            let mut story = json!({"start":"n0","nodes":[
+                {"id":"n0","type":"wait","seconds":1},
+                {"id":"n1","type":"wait","seconds":1},
+                {"id":"n2","type":"end"}]});
+            if id == "missing" {
+                story["nodes"][1]["goto"] = json!("missing");
+            }
+            let mut cache = Cache::default();
+            cache.synchronize(&story, Some(1));
+            cache.simulate(&story, "n0", None);
+            cache.note_insertion(2, 1, 1);
+            story["nodes"].as_array_mut().unwrap().insert(
+                2,
+                json!({"id":id,"type":kind,"seconds":0.5,"effect":"test"}),
+            );
+            if next_revision == 3 {
+                story["mood"] = json!(true);
+            }
+            assert!(cache.synchronize(&story, Some(next_revision)));
+            assert!(cache.checkpoints.is_empty());
+            assert_eq!(cache.has_effects, kind == "effect");
+            assert_states(&mut cache, &story, "n2");
+        }
     }
 
     #[test]
@@ -831,6 +1289,7 @@ mod tests {
         story["nodes"][127]["text"] = json!("边界句已修改");
         story["nodes"][1950]["text"] = json!("第二处修改");
         assert!(cache.synchronize(&story, Some(2)));
+        assert!(cache.checkpoints.contains_key("s63"));
         assert!(cache.checkpoints.values().all(|point| point.depth < 128));
         assert_states(&mut cache, &story, "s128");
         assert_states(&mut cache, &story, "s1951");

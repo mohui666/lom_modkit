@@ -7,6 +7,7 @@ use lom_core::{
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, BTreeSet, BinaryHeap},
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
@@ -22,6 +23,8 @@ pub struct View {
     month: i32,
     show_all_links: bool,
     layout: Option<RouteLayout>,
+    layout_source: Weak<RouteGraph>,
+    pending_layout: Option<crate::workers::Task<RouteLayout>>,
     runtime: Option<RuntimeRoutes>,
     runtime_error: Option<String>,
     runtime_checked: Option<Instant>,
@@ -36,6 +39,8 @@ impl Default for View {
             month: 0,
             show_all_links: false,
             layout: None,
+            layout_source: Weak::new(),
+            pending_layout: None,
             runtime: None,
             runtime_error: None,
             runtime_checked: None,
@@ -43,10 +48,57 @@ impl Default for View {
     }
 }
 impl View {
+    fn prepare_layout(&mut self, ctx: &egui::Context, graph: &Arc<RouteGraph>) -> bool {
+        // A graph is immutable between timeline/bookmark reloads. Compare
+        // geometry only after a reload, not every frame or search keystroke.
+        if !self
+            .layout_source
+            .upgrade()
+            .is_some_and(|old| Arc::ptr_eq(&old, graph))
+        {
+            self.pending_layout = None;
+            self.layout_source = Arc::downgrade(graph);
+            if self
+                .layout
+                .as_ref()
+                .is_some_and(|layout| !layout.matches(graph))
+            {
+                self.layout = None;
+            }
+        }
+        if self.layout.is_some() {
+            return true;
+        }
+        if let Some(pending) = self.pending_layout.take() {
+            match pending.try_recv() {
+                Ok(layout) => {
+                    self.layout = Some(layout);
+                    return true;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.pending_layout = Some(pending);
+                    return false;
+                }
+                Err(_) => log::warn!("route worker stopped, computing routes locally"),
+            }
+        } else if graph.stations.len() >= 128 || graph.edges.len() >= 256 {
+            let source = graph.clone();
+            match crate::workers::Lane::Analysis.submit(ctx, move || RouteLayout::build(&source)) {
+                Ok(task) => {
+                    self.pending_layout = task;
+                    return false;
+                }
+                Err(error) => log::warn!("route worker unavailable: {error}"),
+            }
+        }
+        self.layout = Some(RouteLayout::build(graph));
+        true
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        graph: &RouteGraph,
+        graph: &Arc<RouteGraph>,
         marks: &[Bookmark],
         query: &str,
     ) -> Option<Action> {
@@ -142,32 +194,31 @@ impl View {
                 });
             }
         }
+        if !self.prepare_layout(ui.ctx(), graph) {
+            ui.spinner();
+            return action;
+        }
         let focus_this_frame = std::mem::take(&mut self.focus_current);
         let height = ui.available_height().min(720.0).max(300.0);
         let detail_width = (ui.available_width() * 0.27).clamp(210.0, 290.0);
         let canvas_width = (ui.available_width() - detail_width - 12.0).max(200.0);
-        let next: BTreeSet<_> = graph
-            .edges
-            .iter()
-            .filter(|e| !e.by_date && self.selected == Some(e.from))
-            .map(|e| e.to)
-            .collect();
-        let previous: BTreeSet<_> = graph
-            .edges
-            .iter()
-            .filter(|edge| !edge.by_date && self.selected == Some(edge.to))
-            .map(|edge| edge.from)
-            .collect();
-        let shown_edges = visible_edges(&graph.edges, self.selected, self.show_all_links);
-        if self
-            .layout
-            .as_ref()
-            .is_none_or(|layout| !layout.matches(graph))
-        {
-            self.layout = Some(RouteLayout::build(graph));
-        }
         let layout = self.layout.as_ref().unwrap();
-        let failed = layout.paths.iter().filter(|path| path.is_empty()).count();
+        let mut next = BTreeSet::new();
+        let mut previous = BTreeSet::new();
+        if let Some(selected) = self.selected.filter(|&i| i < layout.adjacent.len()) {
+            for &index in &layout.adjacent[selected] {
+                let edge = &graph.edges[index];
+                if !edge.by_date {
+                    if edge.from == selected {
+                        next.insert(edge.to);
+                    }
+                    if edge.to == selected {
+                        previous.insert(edge.from);
+                    }
+                }
+            }
+        }
+        let failed = layout.failed;
         if failed > 0 {
             ui.colored_label(
                 Color32::RED,
@@ -188,18 +239,21 @@ impl View {
                             let (canvas, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                             let painter = ui.painter_at(canvas);
                             painter.rect_filled(canvas, 8.0, ui.visuals().faint_bg_color);
-                            let rects: Vec<_> = layout
-                                .rects
-                                .iter()
-                                .map(|rect| {
-                                    Rect::from_min_max(
-                                        canvas.min + rect.min.to_vec2() * self.zoom,
-                                        canvas.min + rect.max.to_vec2() * self.zoom,
-                                    )
-                                })
-                                .collect();
+                            let transform = |rect: Rect| {
+                                Rect::from_min_max(
+                                    canvas.min + rect.min.to_vec2() * self.zoom,
+                                    canvas.min + rect.max.to_vec2() * self.zoom,
+                                )
+                            };
                             let clip = ui.clip_rect();
-                            let mut edge_order = shown_edges.clone();
+                            let visible = Rect::from_min_max(
+                                ((clip.min - canvas.min) / self.zoom).to_pos2(),
+                                ((clip.max - canvas.min) / self.zoom).to_pos2(),
+                            );
+                            let mut edge_order = layout.path_index.query(visible.expand(30.));
+                            edge_order.retain(|&i| {
+                                visible_edge(&graph.edges[i], self.selected, self.show_all_links)
+                            });
                             edge_order.sort_by_key(|&index| {
                                 let edge = &graph.edges[index];
                                 (
@@ -236,12 +290,6 @@ impl View {
                                     .map(|point| canvas.min + point.to_vec2() * self.zoom)
                                     .collect();
                                 if points.len() < 2 {
-                                    continue;
-                                }
-                                let bounds = points.iter().fold(Rect::NOTHING, |bounds, point| {
-                                    bounds.union(Rect::from_min_max(*point, *point))
-                                });
-                                if !bounds.expand(30.0 * self.zoom).intersects(clip) {
                                     continue;
                                 }
                                 let width = if edge.by_date {
@@ -312,14 +360,16 @@ impl View {
                                 }
                             }
                             let mut series = BTreeSet::new();
-                            for (i, node) in graph.stations.iter().enumerate() {
-                                let rect = rects[i];
-                                if focus_this_frame && self.selected == Some(i) {
-                                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
-                                }
-                                if !rect.intersects(clip.expand(120.0)) {
-                                    continue;
-                                }
+                            if let Some(rect) = self
+                                .selected
+                                .filter(|_| focus_this_frame)
+                                .and_then(|i| layout.rects.get(i))
+                            {
+                                ui.scroll_to_rect(transform(*rect), Some(egui::Align::Center));
+                            }
+                            for i in layout.station_index.query(visible.expand(120. / self.zoom)) {
+                                let node = &graph.stations[i];
+                                let rect = transform(layout.rects[i]);
                                 if !node.entry.main
                                     && series.insert((&node.entry.series, node.lane))
                                 {
@@ -350,13 +400,12 @@ impl View {
                                     ))
                                     .to_lowercase()
                                     .contains(query.as_str())
-                                    || graph.edges.iter().any(|edge| {
-                                        (edge.from == i || edge.to == i)
-                                            && edge.labels.iter().any(|label| {
-                                                localize_route_label(label)
-                                                    .to_lowercase()
-                                                    .contains(query.as_str())
-                                            })
+                                    || layout.adjacent[i].iter().any(|&edge| {
+                                        graph.edges[edge].labels.iter().any(|label| {
+                                            localize_route_label(label)
+                                                .to_lowercase()
+                                                .contains(query.as_str())
+                                        })
                                     }))
                                     && node.entry.matches_date(self.year, self.month, false);
                                 let related = self.selected == Some(i)
@@ -568,10 +617,9 @@ impl View {
                                 }
                                 ui.separator();
                                 ui.strong(i18n::key("routes.incoming"));
-                                for (edge_index, edge) in graph
-                                    .edges
+                                for (edge_index, edge) in layout.adjacent[i]
                                     .iter()
-                                    .enumerate()
+                                    .map(|&index| (index, &graph.edges[index]))
                                     .filter(|(_, edge)| edge.to == i && !edge.by_date)
                                 {
                                     let source = &graph.stations[edge.from];
@@ -594,10 +642,9 @@ impl View {
                                 }
                                 ui.separator();
                                 ui.strong(i18n::key("routes.outgoing"));
-                                for (edge_index, edge) in graph
-                                    .edges
+                                for (edge_index, edge) in layout.adjacent[i]
                                     .iter()
-                                    .enumerate()
+                                    .map(|&index| (index, &graph.edges[index]))
                                     .filter(|(_, e)| e.from == i && !e.by_date)
                                 {
                                     let target = &graph.stations[edge.to];
@@ -633,15 +680,7 @@ impl View {
                                 "routes.summary",
                                 &[
                                     ("stations", graph.stations.len().to_string()),
-                                    (
-                                        "routes",
-                                        graph
-                                            .edges
-                                            .iter()
-                                            .filter(|edge| !edge.by_date)
-                                            .count()
-                                            .to_string(),
-                                    ),
+                                    ("routes", layout.route_count.to_string()),
                                 ],
                             ));
                             if graph.unknown_jumps > 0 {
@@ -678,7 +717,6 @@ fn same_game_root(left: &std::path::Path, right: &std::path::Path) -> bool {
     #[cfg(windows)]
     {
         fn normalized(path: &std::path::Path) -> String {
-            let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
             let text = path.to_string_lossy().replace('\\', "/").to_lowercase();
             let text = if let Some(unc) = text.strip_prefix("//?/unc/") {
                 format!("//{unc}")
@@ -687,7 +725,14 @@ fn same_game_root(left: &std::path::Path, right: &std::path::Path) -> bool {
             };
             text.trim_end_matches('/').to_owned()
         }
+        // Equivalent UNC spellings need no network round trip. Retain
+        // canonical comparison for genuinely different paths (junctions).
         normalized(left) == normalized(right)
+            || left
+                .canonicalize()
+                .ok()
+                .zip(right.canonicalize().ok())
+                .is_some_and(|(a, b)| normalized(&a) == normalized(&b))
     }
     #[cfg(not(windows))]
     {
@@ -695,20 +740,17 @@ fn same_game_root(left: &std::path::Path, right: &std::path::Path) -> bool {
     }
 }
 
+fn visible_edge(edge: &RouteEdge, selected: Option<usize>, all: bool) -> bool {
+    all || !edge.by_date && (selected == Some(edge.from) || selected == Some(edge.to))
+}
+
+#[cfg(test)]
 fn visible_edges(edges: &[RouteEdge], selected: Option<usize>, all: bool) -> Vec<usize> {
-    let mut indices: Vec<_> = edges
+    edges
         .iter()
         .enumerate()
-        .filter(|(_, edge)| {
-            all || !edge.by_date && (selected == Some(edge.from) || selected == Some(edge.to))
-        })
-        .map(|(index, _)| index)
-        .collect();
-    indices.sort_by_key(|&index| {
-        !edges[index].by_date
-            && (selected == Some(edges[index].from) || selected == Some(edges[index].to))
-    });
-    indices
+        .filter_map(|(i, edge)| visible_edge(edge, selected, all).then_some(i))
+        .collect()
 }
 
 fn edge_badge(edge: &RouteEdge, index: usize) -> String {
@@ -769,8 +811,13 @@ impl Side {
 }
 
 struct RouteLayout {
+    station_index: crate::spatial::Index,
+    path_index: crate::spatial::Index,
+    adjacent: Vec<Vec<usize>>,
+    failed: usize,
+    route_count: usize,
     stations: Vec<(usize, i32)>,
-    edges: Vec<(usize, usize)>,
+    edges: Vec<(usize, usize, bool)>,
     rects: Vec<Rect>,
     paths: Vec<Vec<Pos2>>,
     size: Vec2,
@@ -782,11 +829,10 @@ impl RouteLayout {
             .iter()
             .copied()
             .eq(graph.stations.iter().map(|node| (node.column, node.lane)))
-            && self
+            && self.edges.iter().copied().eq(graph
                 .edges
                 .iter()
-                .copied()
-                .eq(graph.edges.iter().map(|edge| (edge.from, edge.to)))
+                .map(|edge| (edge.from, edge.to, edge.by_date)))
     }
 
     fn build(graph: &RouteGraph) -> Self {
@@ -807,6 +853,11 @@ impl RouteLayout {
         let bounds = rects.iter().copied().fold(Rect::NOTHING, Rect::union);
         if rects.is_empty() {
             return Self {
+                station_index: Default::default(),
+                path_index: Default::default(),
+                adjacent: vec![],
+                failed: 0,
+                route_count: 0,
                 stations: vec![],
                 edges: vec![],
                 rects,
@@ -869,7 +920,9 @@ impl RouteLayout {
             }
         }
         let obstacles: Vec<_> = rects.iter().map(|rect| rect.expand(CLEARANCE)).collect();
-        let grid = RouteGrid::new(&obstacles, bounds);
+        let obstacle_index = crate::spatial::Index::new(obstacles.iter().copied());
+        // Most edges are direct and do not need a search grid at all.
+        let mut grid = None;
         let paths: Vec<_> = graph
             .edges
             .iter()
@@ -884,7 +937,7 @@ impl RouteLayout {
                     target_stub,
                     source_side,
                     target_side,
-                    &obstacles,
+                    &obstacle_index,
                 ) {
                     direct.insert(0, source);
                     direct.push(target);
@@ -896,6 +949,7 @@ impl RouteLayout {
                 // Let obstacle routing find a local corridor, including return
                 // edges. A self-loop uses its own top-right corner, rather than
                 // making a round trip around the entire chronology map.
+                let grid = grid.get_or_insert_with(|| RouteGrid::new(&obstacles, bounds));
                 let Some(part) = grid.path(start, end) else {
                     return vec![];
                 };
@@ -910,7 +964,19 @@ impl RouteLayout {
             .fold(bounds.max.to_vec2(), |maximum, point| {
                 maximum.max(point.to_vec2())
             });
+        let mut adjacent = vec![Vec::new(); rects.len()];
+        for (index, edge) in graph.edges.iter().enumerate() {
+            adjacent[edge.from].push(index);
+            if edge.to != edge.from {
+                adjacent[edge.to].push(index);
+            }
+        }
         Self {
+            station_index: crate::spatial::Index::new(rects.iter().copied()),
+            path_index: crate::spatial::Index::new(paths.iter().map(|p| Rect::from_points(p))),
+            adjacent,
+            failed: paths.iter().filter(|p| p.is_empty()).count(),
+            route_count: graph.edges.iter().filter(|e| !e.by_date).count(),
             stations: graph
                 .stations
                 .iter()
@@ -919,7 +985,7 @@ impl RouteLayout {
             edges: graph
                 .edges
                 .iter()
-                .map(|edge| (edge.from, edge.to))
+                .map(|edge| (edge.from, edge.to, edge.by_date))
                 .collect(),
             rects,
             paths,
@@ -933,7 +999,7 @@ fn direct_connection(
     end: Pos2,
     source: Side,
     target: Side,
-    obstacles: &[Rect],
+    obstacles: &crate::spatial::Index,
 ) -> Option<Vec<Pos2>> {
     let path = match (source, target) {
         (Side::Right, Side::Left) if start.x <= end.x => {
@@ -956,21 +1022,9 @@ fn direct_connection(
         }
         _ => return None,
     };
-    let clear = path.windows(2).all(|pair| {
-        obstacles.iter().all(|rect| {
-            if pair[0].x == pair[1].x {
-                pair[0].x <= rect.left()
-                    || pair[0].x >= rect.right()
-                    || pair[0].y.max(pair[1].y) <= rect.top()
-                    || pair[0].y.min(pair[1].y) >= rect.bottom()
-            } else {
-                pair[0].y <= rect.top()
-                    || pair[0].y >= rect.bottom()
-                    || pair[0].x.max(pair[1].x) <= rect.left()
-                    || pair[0].x.min(pair[1].x) >= rect.right()
-            }
-        })
-    });
+    let clear = path
+        .windows(2)
+        .all(|pair| !obstacles.crosses_interior(Rect::from_two_pos(pair[0], pair[1])));
     clear.then_some(path)
 }
 
@@ -981,6 +1035,10 @@ struct RouteGrid {
     ys: Vec<f32>,
     horizontal: Vec<bool>,
     vertical: Vec<bool>,
+    costs: Vec<u32>,
+    previous: Vec<usize>,
+    touched: Vec<usize>,
+    pending: BinaryHeap<Reverse<(u32, u32, usize)>>,
 }
 
 impl RouteGrid {
@@ -1006,6 +1064,10 @@ impl RouteGrid {
         let mut grid = Self {
             horizontal: vec![true; (xs.len() - 1) * ys.len()],
             vertical: vec![true; xs.len() * (ys.len() - 1)],
+            costs: vec![u32::MAX; xs.len() * ys.len() * 3],
+            previous: vec![usize::MAX; xs.len() * ys.len() * 3],
+            touched: Vec::new(),
+            pending: BinaryHeap::new(),
             xs,
             ys,
         };
@@ -1041,7 +1103,7 @@ impl RouteGrid {
         grid
     }
 
-    fn path(&self, start: Pos2, end: Pos2) -> Option<Vec<Pos2>> {
+    fn path(&mut self, start: Pos2, end: Pos2) -> Option<Vec<Pos2>> {
         let width = self.xs.len();
         let height = self.ys.len();
         let index = |point: Pos2| {
@@ -1056,9 +1118,15 @@ impl RouteGrid {
             ((point(index).x - end.x).abs() * 10.0 + (point(index).y - end.y).abs() * 10.0).round()
                 as u32
         };
-        let mut costs = vec![u32::MAX; width * height * 3];
-        let mut previous = vec![usize::MAX; costs.len()];
-        let mut pending = BinaryHeap::new();
+        // Reset only states visited by the last A* query. Each route starts
+        // from its own sentinel, including self-loops and unreachable pairs.
+        let (costs, previous, pending) = (&mut self.costs, &mut self.previous, &mut self.pending);
+        for index in self.touched.drain(..) {
+            costs[index] = u32::MAX;
+        }
+        pending.clear();
+        self.touched.push(start * 3 + 2);
+        previous[start * 3 + 2] = usize::MAX;
         costs[start * 3 + 2] = 0;
         pending.push(Reverse((heuristic(start), 0, start * 3 + 2)));
         while let Some(Reverse((_, cost, state))) = pending.pop() {
@@ -1107,6 +1175,9 @@ impl RouteGrid {
                 let next_cost = cost + (distance * 10.0).round() as u32 + turn;
                 let next = neighbor * 3 + orientation;
                 if next_cost < costs[next] {
+                    if costs[next] == u32::MAX {
+                        self.touched.push(next);
+                    }
                     costs[next] = next_cost;
                     previous[next] = state;
                     pending.push(Reverse((next_cost + heuristic(neighbor), next_cost, next)));
@@ -1431,14 +1502,6 @@ mod tests {
     }
 
     #[test]
-    fn self_loop_stays_beside_its_station_instead_of_wrapping_the_whole_map() {
-        let graph = fixture();
-        let layout = RouteLayout::build(&graph);
-        let own = layout.rects[1].expand(12.0);
-        assert!(layout.paths[4].iter().all(|point| own.contains(*point)));
-    }
-
-    #[test]
     fn adjacent_stations_connect_directly_but_intermediate_cards_still_block_shortcuts() {
         let mut graph = fixture();
         graph.edges.truncate(1);
@@ -1459,6 +1522,87 @@ mod tests {
         }
     }
 
+    fn long_routes(count: usize) -> RouteGraph {
+        let mut graph = fixture();
+        let station = graph.stations[0].clone();
+        graph.stations = (0..count)
+            .map(|i| Station {
+                column: i,
+                ..station.clone()
+            })
+            .collect();
+        graph.edges.clear();
+        for i in 1..count {
+            graph.edges.push(RouteEdge {
+                from: i - 1,
+                to: i,
+                labels: vec![],
+                by_date: false,
+            });
+            if i % 13 == 0 {
+                graph.edges.push(RouteEdge {
+                    from: i,
+                    to: i - 1,
+                    labels: vec![],
+                    by_date: false,
+                });
+            }
+        }
+        graph
+    }
+
+    #[test]
+    #[ignore = "chronology layout with direct and return edges"]
+    fn measure_engine_chronology() {
+        let graph = long_routes(2000);
+        let mut times = vec![];
+        for _ in 0..11 {
+            let start = Instant::now();
+            let layout = RouteLayout::build(&graph);
+            times.push(start.elapsed().as_secs_f64() * 1e3);
+            assert!(layout.matches(&graph));
+            assert_eq!(layout.failed, 0);
+            assert_eq!(layout.paths.len(), graph.edges.len());
+            let area = Rect::from_center_size(layout.rects[1234].center(), Vec2::new(960., 640.));
+            assert_eq!(
+                layout.station_index.query(area),
+                (1232..1237).collect::<Vec<_>>()
+            );
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "CHRONOLOGY stations={} edges={} median_ms={:.3} max_ms={:.3}",
+            graph.stations.len(),
+            graph.edges.len(),
+            times[5],
+            times[10]
+        );
+    }
+
+    #[test]
+    fn timeline_ignores_an_old_worker_and_reuses_geometry_after_a_label_change() {
+        let ctx = egui::Context::default();
+        let mut view = View::default();
+        let first = Arc::new(long_routes(151));
+        let mut next = Arc::new(long_routes(179));
+        assert!(!view.prepare_layout(&ctx, &first));
+        assert!(!view.prepare_layout(&ctx, &next));
+        let end = Instant::now() + Duration::from_secs(5);
+        while !view.prepare_layout(&ctx, &next) {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let layout = view.layout.as_ref().unwrap();
+        assert!(layout.matches(&next));
+        let cards = layout.rects.as_ptr();
+        Arc::make_mut(&mut next).edges[0].labels.push("new".into());
+        assert!(view.prepare_layout(&ctx, &next));
+        assert_eq!(view.layout.as_ref().unwrap().rects.as_ptr(), cards);
+        Arc::make_mut(&mut next).edges[0].by_date = true;
+        assert!(!view.prepare_layout(&ctx, &next));
+        assert!(view.layout.is_none());
+    }
+
     #[test]
     fn orthogonal_routes_avoid_all_cards_and_assign_sorted_ports() {
         let graph = fixture();
@@ -1476,6 +1620,10 @@ mod tests {
                 }
             }
         }
+        // The loop must exist and stay local to its own station.
+        let own = layout.rects[1].expand(12.0);
+        assert!(layout.paths[4].len() >= 4);
+        assert!(layout.paths[4].iter().all(|point| own.contains(*point)));
         assert!(layout.paths[4][0].y < layout.paths[1][0].y);
         assert!(layout.paths[3]
             .iter()
@@ -1487,7 +1635,7 @@ mod tests {
 
     #[test]
     fn route_view_toggles_all_links_selects_unrelated_nodes_and_returns_to_mark() {
-        let graph = fixture();
+        let graph = Arc::new(fixture());
         let marks = [Bookmark {
             schema: 1,
             script: "B".into(),

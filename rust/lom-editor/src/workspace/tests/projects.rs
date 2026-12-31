@@ -96,26 +96,21 @@ fn chapter_groups_support_rename_move_undo_and_project_roundtrip() {
     app.begin_chapter_group(true);
     app.chapter_dialog.as_mut().unwrap().name = "任务".into();
     app.commit_chapter().unwrap();
-    assert!(app
-        .project
-        .stories
-        .values()
-        .all(|story| chapter_group(story) == "任务"));
+    let check_group = |project: &Project, expected: &str| {
+        assert_eq!(project.stories.len(), 2);
+        for id in ["main", "second"] {
+            assert_eq!(chapter_group(&project.stories[id]), expected, "{id}");
+        }
+    };
+    check_group(&app.project, "任务");
     app.undo();
-    assert!(app
-        .project
-        .stories
-        .values()
-        .all(|story| chapter_group(story) == "主线"));
+    check_group(&app.project, "主线");
     app.redo();
+    check_group(&app.project, "任务");
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("project");
     app.project.save_to(&path).unwrap();
-    assert!(Project::open(&path)
-        .unwrap()
-        .stories
-        .values()
-        .all(|story| chapter_group(story) == "任务"));
+    check_group(&Project::open(&path).unwrap(), "任务");
     app.move_chapter_to_group("").unwrap();
     assert_eq!(chapter_group(&app.project.stories["second"]), "");
     assert_eq!(chapter_group(&app.project.stories["main"]), "任务");

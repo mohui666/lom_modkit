@@ -63,7 +63,7 @@ fn action(
 
 fn catalog() -> Catalog {
     let mut catalog = Catalog::new();
-    catalog.data["characters"] = json!([
+    catalog.data.to_mut()["characters"] = json!([
         {"id":"one", "name":"人物甲"},
         {"id":"two", "name":"人物乙"},
         {"id":"user:project.actor", "name":"自定义人物"}

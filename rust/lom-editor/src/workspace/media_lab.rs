@@ -74,10 +74,11 @@ struct Studio {
     checks: checks::Sizes,
     message: String,
     error: String,
-    visited: u64,
+    visited: Option<u64>,
 }
 impl Studio {
     fn suspend(&mut self) {
+        self.visited = None;
         if self.audition.playing() {
             self.audition.stop();
         }
@@ -99,11 +100,19 @@ impl App {
         }
     }
 
+    pub(super) fn suspend_media_lab(&mut self) {
+        if let Some(s) = &mut self.media_lab.session {
+            s.suspend();
+        }
+    }
+
     pub(super) fn media_lab_frame(&mut self, ctx: &egui::Context) {
         let Some(s) = &mut self.media_lab.session else {
             return;
         };
-        if s.visited.saturating_add(1) < ctx.cumulative_frame_nr() {
+        if s.visited
+            .is_some_and(|frame| frame.saturating_add(1) < ctx.cumulative_frame_nr())
+        {
             s.suspend();
         } else if s.audition.playing() {
             if let Err(error) = s.audition.update() {
@@ -131,7 +140,7 @@ impl App {
         let studio = state
             .session
             .get_or_insert_with(|| Box::new(Studio::default()));
-        studio.visited = ui.ctx().cumulative_frame_nr();
+        studio.visited = Some(ui.ctx().cumulative_frame_nr());
         studio.index.sync(&self.project.assets);
         // Leave the available space to the stage, timeline and visual comparisons.
         if matches!(state.page, 1 | 2 | 3 | 6) {
@@ -293,8 +302,6 @@ fn nodes(v: &Value) -> &[Value] {
 
 fn still(app: &App) -> Preview {
     let mut v = app.preview.for_another_project(Path::new("."));
-    v.library = app.preview.library.clone();
-    v.mapping = app.preview.mapping.clone();
     v.resolution = app.preview.resolution;
     v.stage_only = true;
     v.legacy_character_rotation = app.preview.legacy_character_rotation;

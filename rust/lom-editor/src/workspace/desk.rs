@@ -61,6 +61,7 @@ enum Action {
     Bookmark(lom_core::story_bookmarks::Bookmark),
 }
 trait Panel {
+    fn suspend(&mut self) {}
     fn clean(&self) -> bool {
         false
     }
@@ -193,6 +194,11 @@ impl App {
     }
     pub(super) fn desk_pending(&self) -> bool {
         self.desk.as_ref().is_some_and(|w| w.page.pending())
+    }
+    pub(super) fn suspend_desk(&mut self) {
+        if let Some(window) = &mut self.desk {
+            window.page.suspend();
+        }
     }
     pub(super) fn clean_screening(&self) -> bool {
         self.desk.as_ref().is_some_and(|w| {

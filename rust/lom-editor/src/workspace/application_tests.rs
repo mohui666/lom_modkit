@@ -10,6 +10,28 @@ fn app() -> App {
     app
 }
 
+// Timings include the first completed graph, not the pending spinner.
+fn draw_ready(ctx: &egui::Context, app: &mut App, mut draw: impl FnMut(&mut App)) {
+    let marker = egui::Id::new("rendered-flow-graph");
+    ctx.data_mut(|d| d.remove::<(u64, usize)>(marker));
+    draw(app);
+    if app.view == View::Graph {
+        let count = app.story()["nodes"].as_array().map_or(0, Vec::len);
+        assert_ne!(count, 0, "graph test needs a chapter with nodes");
+        let start = Instant::now();
+        while ctx.data_mut(|d| d.get_temp::<(u64, usize)>(marker))
+            != Some((app.graph_layout_revision, count))
+        {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "graph never painted"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+            draw(app);
+        }
+    }
+}
+
 #[test]
 fn theme_settings_persist_the_choice_and_preserve_other_preferences() {
     let mut app = app();

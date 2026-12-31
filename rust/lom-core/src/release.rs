@@ -662,7 +662,7 @@ pub fn preflight_with_chapters(
     if let Err(error) = crate::development::collect(&project.manifest, &project.stories) {
         issues.push(PreflightIssue::new("error","invalid_development_project","","",format!("{error:#}")));
     }
-    let catalog = match crate::validate::catalog_with_assets(&project.assets) {
+    let catalog = match crate::validate::catalog_view(&project.assets) {
         Ok(catalog) => Some(catalog),
         Err(error) => {
             issues.push(PreflightIssue::new(
@@ -728,7 +728,7 @@ pub fn preflight_with_chapters(
         )),
     }
     let catalog = catalog
-        .as_ref()
+        .as_deref()
         .unwrap_or_else(|| crate::validate::editor_data());
     for (sid, story) in &project.stories {
         issues.extend(chapter(sid, story, catalog));

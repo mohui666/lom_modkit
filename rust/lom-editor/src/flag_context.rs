@@ -285,7 +285,7 @@ other.statmodifymanager.SetFlag("M30077", 99)
                 routes_attempted: true,
                 timeline: Some(timeline),
                 routes: Some(routes),
-                graph: Some(graph),
+                graph: Some(graph.into()),
                 ..Panel::with_source(
                     "ch3_10_3",
                     "say(\"前一句\")\nstatmodifymanager.SetFlag(\"M30077\", 1)\nsay(\"后一句\")",
@@ -568,7 +568,7 @@ impl FlagReference {
         ui.small(key("game_flags.context_events_hint"));
         let entries = events(
             self.panel.timeline.as_ref(),
-            self.panel.graph.as_ref(),
+            self.panel.graph.as_deref(),
             &request.script,
         );
         if entries.is_empty() {

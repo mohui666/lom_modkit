@@ -335,30 +335,43 @@ mod tests {
         paths
     }
 
-    fn placeholders(value: &str) -> BTreeSet<String> {
-        regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z_0-9]*\}|\{\}")
-            .unwrap()
-            .find_iter(value)
-            .map(|value| value.as_str().to_owned())
-            .collect()
+    fn placeholders(value: &str) -> Vec<&str> {
+        static PATTERN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"\{[a-zA-Z_][a-zA-Z_0-9]*\}|\{\}").unwrap()
+        });
+        let mut matches: Vec<_> = PATTERN.find_iter(value).map(|m| m.as_str()).collect();
+        // Locales may reorder arguments. Missing a repeated argument still matters.
+        matches.sort_unstable();
+        matches
     }
 
     #[test]
     fn every_locale_has_matching_keys_nonempty_messages_and_placeholders() {
         let dictionaries = super::dictionaries();
         let source = dictionaries[0].as_object().unwrap();
-        let keys: BTreeSet<_> = source.keys().collect();
-        for (index, dictionary) in dictionaries.iter().enumerate() {
-            let messages = dictionary.as_object().unwrap();
-            assert_eq!(messages.keys().collect::<BTreeSet<_>>(), keys);
-            for (key, value) in messages {
+        assert!(!source.is_empty());
+        let expected: Vec<_> = source
+            .iter()
+            .map(|(key, value)| {
                 let value = value.as_str().expect("text message");
-                assert!(!value.trim().is_empty(), "{}/{key}", super::LOCALES[index]);
+                assert!(!value.trim().is_empty(), "{}/{key}", super::LOCALES[0]);
+                (key, placeholders(value))
+            })
+            .collect();
+        for (index, dictionary) in dictionaries.iter().enumerate().skip(1) {
+            let messages = dictionary.as_object().unwrap();
+            let locale = super::LOCALES[index];
+            assert_eq!(messages.len(), expected.len(), "{locale}");
+            for &(key, ref arguments) in &expected {
+                let value = messages
+                    .get(key)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_else(|| panic!("missing text {locale}/{key}"));
+                assert!(!value.trim().is_empty(), "{locale}/{key}");
                 assert_eq!(
-                    placeholders(value),
-                    placeholders(source[key].as_str().unwrap()),
-                    "placeholder mismatch {}/{key}",
-                    super::LOCALES[index]
+                    &placeholders(value),
+                    arguments,
+                    "placeholder mismatch {locale}/{key}"
                 );
             }
         }
@@ -367,10 +380,11 @@ mod tests {
         for (source, values) in native.as_object().unwrap() {
             let values = values.as_array().unwrap();
             assert_eq!(values.len(), 3, "{source}");
+            let arguments = placeholders(source);
             for value in values {
                 let value = value.as_str().unwrap();
                 assert!(!value.trim().is_empty(), "{source}");
-                assert_eq!(placeholders(value), placeholders(source), "{source}");
+                assert_eq!(placeholders(value), arguments, "{source}");
             }
         }
     }

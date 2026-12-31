@@ -1,9 +1,10 @@
-//! Native validation of the v3 package and all 66 story node contracts.
+//! Native validation of the v3 package and story node contracts.
 //! The declarative field table is shared with the native editor. Semantic rules
 //! are implemented here; no Python interpreter or subprocess is involved.
 use anyhow::{ensure, Context, Result};
 use regex::Regex;
 use serde_json::{json, Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{LazyLock, OnceLock};
 
@@ -119,7 +120,12 @@ pub fn editor_data() -> &'static Value {
         data
     })
 }
-pub(crate) fn extend_portrait_catalog(extensions: &BTreeMap<String, (String, Value)>) -> Value {
+pub(crate) fn extend_portrait_catalog(
+    extensions: &BTreeMap<String, (String, Value)>,
+) -> Cow<'static, Value> {
+    if extensions.is_empty() {
+        return Cow::Borrowed(editor_data());
+    }
     let mut catalog = editor_data().clone();
     for (target, (_, meta)) in extensions {
         if let Some(character) = catalog["characters"]
@@ -136,13 +142,22 @@ pub(crate) fn extend_portrait_catalog(extensions: &BTreeMap<String, (String, Val
             }
         }
     }
-    catalog
+    Cow::Owned(catalog)
 }
-pub fn catalog_with_assets(assets: &crate::project::Assets) -> Result<Value> {
+
+/// Validation and compilation only read the catalog. Most projects add no
+/// official-character expressions, so they can share the built-in data.
+pub fn catalog_view(assets: &crate::project::Assets) -> Result<Cow<'static, Value>> {
     Ok(extend_portrait_catalog(
         &crate::content::character_extensions(assets)?,
     ))
 }
+
+/// Mutable catalog for forms that add project-specific lists.
+pub fn catalog_with_assets(assets: &crate::project::Assets) -> Result<Value> {
+    Ok(catalog_view(assets)?.into_owned())
+}
+
 pub fn validate_story_with_content_root(
     story: &Value,
     root: &std::path::Path,
@@ -2246,6 +2261,12 @@ fn successors(nodes: &[Value], index: usize) -> Vec<&str> {
 }
 fn cg_lifecycle(story: &Value) -> Result<()> {
     let nodes = array(&story["nodes"]);
+    // The data-flow check can only report a hide without a preceding show.
+    if !nodes.iter().any(|node| {
+        s(node, "type") == "cg" && s(node, "kind") != "event" && s(node, "action") == "hide"
+    }) {
+        return Ok(());
+    }
     let by_id: BTreeMap<&str, usize> = nodes
         .iter()
         .enumerate()
@@ -2291,25 +2312,29 @@ fn cg_lifecycle(story: &Value) -> Result<()> {
 fn collect_warnings(story: &Value, catalog: &Value) -> Vec<String> {
     let nodes = array(&story["nodes"]);
     let mut warnings = Vec::new();
-    let transition_nodes: Vec<_> = crate::parallel::story_actions(story).collect();
-    for (index, (parent, node)) in transition_nodes.iter().enumerate() {
+    // A later out clears all preceding in warnings. Only outs before the
+    // very first in are unmatched. Preserve the source order and parent IDs.
+    let mut saw_in = false;
+    let mut pending = Vec::new();
+    for (parent, node) in crate::parallel::story_actions(story) {
         if s(node, "type") != "transition" {
             continue;
         }
         let id = s(parent, "id");
         if s(node, "phase") == "in" {
-            if !transition_nodes[index + 1..]
-                .iter()
-                .any(|(_, n)| s(n, "type") == "transition" && s(n, "phase") == "out")
-            {
-                warnings.push(format!("节点 \"{id}\"(transition, phase=in) 之后没有 phase=out 解除：TransitionIn 会隐藏剧情 UI 并盖满黑幕（官方脚本必须成对使用，ch1_1 里相距仅十几行），黑幕将一直覆盖到脚本结尾（含链式脚本）。请在其后补一个 phase=out 节点，或改用 scene 节点做转场。"));
+            saw_in = true;
+            pending.push(id);
+        } else {
+            if !saw_in {
+                warnings.push(format!("节点 \"{id}\"(transition, phase=out) 之前没有 phase=in：无黑幕可撤（官方用法永远是先 in 后 out），该节点不会产生任何视觉效果，可删除。"));
             }
-        } else if !transition_nodes[..index]
-            .iter()
-            .any(|(_, n)| s(n, "type") == "transition" && s(n, "phase") == "in")
-        {
-            warnings.push(format!("节点 \"{id}\"(transition, phase=out) 之前没有 phase=in：无黑幕可撤（官方用法永远是先 in 后 out），该节点不会产生任何视觉效果，可删除。"));
+            if s(node, "phase") == "out" {
+                pending.clear();
+            }
         }
+    }
+    for id in pending {
+        warnings.push(format!("节点 \"{id}\"(transition, phase=in) 之后没有 phase=out 解除：TransitionIn 会隐藏剧情 UI 并盖满黑幕（官方脚本必须成对使用，ch1_1 里相距仅十几行），黑幕将一直覆盖到脚本结尾（含链式脚本）。请在其后补一个 phase=out 节点，或改用 scene 节点做转场。"));
     }
     for node in nodes {
         if s(node, "type") != "dice" || !has(node, "check") {
@@ -2324,11 +2349,13 @@ fn collect_warnings(story: &Value, catalog: &Value) -> Vec<String> {
             warnings.push(format!("节点 \"{}\"(dice): 检查点 \"{check}\" 只有 2 个结果带（无独立大成功档），goto_大成功 会被忽略（最优带按 goto_成功 分支）。",s(node,"id")));
         }
     }
-    let official: BTreeSet<&str> = ["death_ids", "ending_ids"]
-        .iter()
-        .flat_map(|field| array(&catalog[*field]))
-        .map(|v| v.as_str().unwrap_or_else(|| s(v, "id")))
-        .collect();
+    let official = LazyLock::new(|| {
+        ["death_ids", "ending_ids"]
+            .iter()
+            .flat_map(|field| array(&catalog[*field]))
+            .map(|v| v.as_str().unwrap_or_else(|| s(v, "id")))
+            .collect::<BTreeSet<_>>()
+    });
     for node in nodes {
         if s(node, "type") != "goto_scene" {
             continue;
@@ -2369,6 +2396,60 @@ fn collect_warnings(story: &Value, catalog: &Value) -> Vec<String> {
 pub fn validate_story(story: &Value) -> Result<Vec<String>> {
     validate_story_with_catalog(story, editor_data())
 }
+
+/// True for a new, self-contained row on a known linear edge. Restrict
+/// the fields as well as the kind: even a narrative can request portraits
+/// or carry a jump, an imported origin or localized cues.
+pub fn neutral_insertion(node: &Value, following: &Value, catalog: &Value) -> bool {
+    let kind = s(node, "type");
+    let allowed: &[&str] = match kind {
+        "say" if node["mode"] == "narrative" => &["mode", "text", "font_size", "auto_wait_seconds"],
+        "wait" => &["seconds"],
+        _ => return false,
+    };
+    !member("declaration_types", s(following, "type"))
+        && NODE_ID.is_match(s(node, "id"))
+        && node["_editor"].get("vanilla_origin").is_none()
+        && node.as_object().is_some_and(|fields| {
+            fields.keys().all(|key| {
+                matches!(key.as_str(), "type" | "id" | "_editor") || allowed.contains(&key.as_str())
+            })
+        })
+        && fields(node)
+            .and_then(|kind| extra(node, kind, catalog, true))
+            .is_ok()
+}
+
+/// Editor fast path for a non-localized chapter. The caller proves
+/// that the header, order, catalog and all other nodes are unchanged. Only
+/// allow fields absent from control flow, stage data flow and warning rules.
+/// Check BOTH versions: fixing an earlier error may expose a later one.
+pub fn preserves_live_diagnostics(before: &Value, after: &Value, catalog: &Value) -> bool {
+    let local: &[&str] = match s(before, "type") {
+        "say" => &["text", "font_size", "auto_wait_seconds"],
+        "wait" => &["seconds"],
+        "move" | "offset" | "rotate" | "show" | "face" => &[
+            "x", "y", "scale", "duration", "angle", "wait", "position", "facing",
+        ],
+        _ => return false,
+    };
+    let (Some(a), Some(b)) = (before.as_object(), after.as_object()) else {
+        return false;
+    };
+    if a.iter()
+        .any(|(k, v)| !local.contains(&k.as_str()) && b.get(k) != Some(v))
+        || b.keys()
+            .any(|k| !local.contains(&k.as_str()) && !a.contains_key(k))
+    {
+        return false;
+    }
+    [before, after].into_iter().all(|node| {
+        fields(node)
+            .and_then(|kind| extra(node, kind, catalog, true))
+            .is_ok()
+    })
+}
+
 /// Explicit catalog injection supports offline authoring and migration parity tests.
 /// Normal editor and CLI validation always uses the embedded official catalog.
 pub fn validate_story_with_catalog(story: &Value, catalog: &Value) -> Result<Vec<String>> {

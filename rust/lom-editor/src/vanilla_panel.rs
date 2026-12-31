@@ -9,7 +9,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     process::Command,
-    sync::mpsc,
+    sync::{mpsc, Arc},
 };
 #[path = "flag_context.rs"]
 mod flag_context;
@@ -270,7 +270,7 @@ pub struct Panel {
     navigation_filter: String,
     timeline_tab: bool,
     routes: Option<ScriptRoutes>,
-    graph: Option<RouteGraph>,
+    graph: Option<Arc<RouteGraph>>,
     route_view: crate::route_map::View,
     routes_attempted: bool,
     requested_bookmark: Option<Bookmark>,
@@ -406,7 +406,11 @@ impl Panel {
             .as_ref()
             .zip(self.routes.as_ref())
             .map(|(timeline, routes)| {
-                RouteGraph::with_bookmarks(timeline, routes, &self.bookmarks)
+                Arc::new(RouteGraph::with_bookmarks(
+                    timeline,
+                    routes,
+                    &self.bookmarks,
+                ))
             });
     }
     fn navigation(&mut self, ui: &mut egui::Ui) {
@@ -792,11 +796,11 @@ impl Panel {
                     match serde_json::from_value::<ScriptRoutes>(routes.clone()) {
                         Ok(routes) => {
                             if let Some(timeline) = &self.timeline {
-                                self.graph = Some(RouteGraph::with_bookmarks(
+                                self.graph = Some(Arc::new(RouteGraph::with_bookmarks(
                                     timeline,
                                     &routes,
                                     &self.bookmarks,
-                                ));
+                                )));
                             }
                             self.routes = Some(routes);
                         }

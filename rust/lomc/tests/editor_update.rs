@@ -4,7 +4,7 @@ use std::{
     fs,
     os::windows::{fs::OpenOptionsExt, process::CommandExt},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 fn parent() -> std::process::Child {
@@ -20,6 +20,15 @@ fn parent() -> std::process::Child {
 
 #[test]
 fn native_installer_waits_and_preserves_user_data_and_locked_targets() {
+    // All cases have independent workspaces. Keep one editor alive until
+    // every installer has had the same opportunity to exit or touch files.
+    let mut editor = parent();
+    let mut pending = Vec::new();
+    let markers = [
+        "project/story/main.json",
+        "repository/assets/user/my.music/track.ogg",
+        "preferences.json",
+    ];
     for (locked, missing) in [
         (false, vec![]),
         (true, vec![]),
@@ -58,11 +67,6 @@ fn native_installer_waits_and_preserves_user_data_and_locked_targets() {
         {
             fs::remove_dir(root.join("runtime")).unwrap();
         }
-        let markers = [
-            "project/story/main.json",
-            "repository/assets/user/my.music/track.ogg",
-            "preferences.json",
-        ];
         for name in markers {
             fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
             fs::write(root.join(name), b"my data").unwrap();
@@ -74,7 +78,6 @@ fn native_installer_waits_and_preserves_user_data_and_locked_targets() {
                 .open(root.join("lom-editor.exe"))
                 .unwrap()
         });
-        let mut editor = parent();
         let job_path = stage.path().join("install.json");
         let job = InstallJob {
             root: root.clone(),
@@ -89,22 +92,37 @@ fn native_installer_waits_and_preserves_user_data_and_locked_targets() {
             installer_pid: None,
         };
         fs::write(&job_path, serde_json::to_vec(&job).unwrap()).unwrap();
-        let input = editor.stdin.take().unwrap();
-        let closer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
-            drop(input);
-            editor.wait().unwrap();
-        });
-        let started = Instant::now();
-        let output = Command::new(env!("CARGO_BIN_EXE_lomc"))
+        let installer = Command::new(env!("CARGO_BIN_EXE_lomc"))
             .arg("--apply-editor-update")
             .arg(&job_path)
             .env("LOCALAPPDATA", &local)
             .creation_flags(0x08000000)
-            .output()
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .unwrap();
-        closer.join().unwrap();
-        assert!(started.elapsed() >= Duration::from_millis(300));
+        pending.push((installer, locked, missing, root, lock, stage, temp));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(editor.try_wait().unwrap().is_none());
+    for (installer, _, missing, root, _, stage, _) in &mut pending {
+        assert!(
+            installer.try_wait().unwrap().is_none(),
+            "installer returned while the editor was running"
+        );
+        assert!(stage.path().join("install.json").is_file());
+        for (_, name) in PROGRAM_FILES {
+            if missing.contains(&name) {
+                assert!(!root.join(name).exists());
+            } else {
+                assert_eq!(fs::read(root.join(name)).unwrap(), b"old");
+            }
+        }
+    }
+    // Child::wait closes piped stdin, allowing the fake editor to exit.
+    editor.wait().unwrap();
+    for (installer, locked, missing, root, lock, stage, _temp) in pending {
+        let output = installer.wait_with_output().unwrap();
         assert_eq!(
             output.status.success(),
             !locked,
@@ -165,14 +183,7 @@ fn native_cleanup_waits_for_its_installer_before_removing_the_private_cache() {
         installer_pid: Some(helper.id()),
     };
     fs::write(&job_path, serde_json::to_vec(&job).unwrap()).unwrap();
-    let input = helper.stdin.take().unwrap();
-    let closer = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(500));
-        drop(input);
-        helper.wait().unwrap();
-    });
-    let started = Instant::now();
-    let output = Command::new(std::env::current_exe().unwrap())
+    let mut cleanup = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "native_cleanup_waits_for_its_installer_before_removing_the_private_cache",
@@ -180,15 +191,27 @@ fn native_cleanup_waits_for_its_installer_before_removing_the_private_cache() {
         .env("LOCALAPPDATA", &local)
         .env(PROBE, &job_path)
         .creation_flags(0x08000000)
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .unwrap();
-    closer.join().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(helper.try_wait().unwrap().is_none());
+    assert!(
+        cleanup.try_wait().unwrap().is_none(),
+        "cleanup returned before the installer exited"
+    );
+    assert!(
+        job_path.is_file(),
+        "active installer still needs the private cache"
+    );
+    helper.wait().unwrap();
+    let output = cleanup.wait_with_output().unwrap();
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(started.elapsed() >= Duration::from_millis(300));
     assert!(!stage.path().exists());
     assert_eq!(
         fs::read(root.join("lom-editor.exe")).unwrap(),

@@ -27,6 +27,8 @@ cargo build --locked --release -p lomc -p lom-editor
 cargo run --locked -p lom-editor -- samples/showcase3
 ```
 
+编辑器默认使用 Glow。要切换到 wgpu，在启动参数里加 `--renderer wgpu`，例如 `lom-editor.exe --renderer wgpu samples/showcase3`。Windows 使用 DX12，macOS 使用 Metal，Linux 使用 Vulkan。遇到驱动兼容问题，可用 `--renderer glow` 启动。选择仅对本次启动生效。
+
 生成 macOS 独立应用：
 
 ```sh
@@ -112,5 +114,23 @@ cargo run --locked -p lomc -- inspect out/showcase3-check/showcase3.lommod --jso
 ```
 
 生成器读取 `samples/showcase3/source.json`；传入显式输出目录时必须使用尚未存在的新目录。无参数模式按已有工程的文件归属检查刷新受跟踪样例，仍应事先审阅差异并保留用户文件。详见 [样例说明](../../samples/showcase3/README.md)。
+
+### 编辑器性能复测
+
+```sh
+cargo test --locked --workspace --release --lib --bins --tests -- -Z unstable-options --report-time --format json --test-threads=4
+cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --nocapture --test-threads=1 measure_engine_ profile_whole_editor_edits measure_image_browser measure_filter_fade_texture_cost
+cargo test --locked --release -p lom-editor --bin lom-editor -- --ignored --nocapture --test-threads=1 release_editor_stress_profile release_editor_history_memory_pressure measure_chapter_diagnostics measure_catalog_memory
+```
+
+第一条命令使用仓库指定的 nightly，输出每项测试和每个测试程序的执行时间。并行测试的耗时有重叠，比较整套耗时应汇总 `type=suite` 结束记录中的 `exec_time`，编译另计。后两条只运行指定基准，分别测单步编辑和撤销、局部校验、路线图、图片列表、滤镜、保存及历史内存。固定样例、编译选项和并发数，分开记录首次加载、缓存命中、中位数和第 95 百分位。egui 无窗口测试反映 CPU 耗时，显卡帧率需要在实际窗口测量。
+
+Windows 首次构建调试版测试时，多个链接器可能同时占用大量内存。可用 `cargo test --locked --workspace --jobs 4 -- --test-threads=4`，其中 `--jobs` 限制并行构建任务数，`--test-threads` 控制单个测试程序的并发数。
+
+单元测试用临时目录隔离本机偏好与素材库。需要测实际素材时，分别把 `LOM_BENCH_PREVIEW_LIBRARY` 和 `LOM_BENCH_EFFECT_LIBRARY` 指向图片库和特效库根目录，再运行 `measure_installed_preview_cache`。Windows 下的 `measure_catalog_memory` 会比较 12 个表单目录共享和独立持有数据时的进程私有内存。
+
+在 Windows 上测原版章节时，将 `LOM_ORIGINAL_SOAK_SOURCE` 指向本地导入输入 JSON 的绝对路径，包含 `source`、`target` 与 `translations`。沿用上面的 `--ignored` 命令，分别指定 `measure_imported_line_edit`、`measure_imported_insertion` 和 `original_chapter_edit_soak`。前两项对照增量与完整重算结果。最后一项默认运行 610 秒，每隔约 4.75 秒插入一句，检查原来的台词去向、撤销和重做。可用 `LOM_ORIGINAL_SOAK_SECONDS` 调整时长。导入输入仅留在本机。
+
+普通编辑会复用未修改的章节和节点块。涉及分支、翻译、导入来源或资源变更时，会重新检查受影响内容。显式检查和导出保留完整校验。交互预览在后台读取图片，每个预览的纹理与关联像素缓存预算为 256 MiB，切到其他标签时主预览收缩到 16 MiB。已缓存的外部素材路径最多复用 250 毫秒，手动重新载入素材库会立即更新。
 
 历史 Python 对照实现只用于生成已保存的 JSON／Lua fixture，当前测试不启动 Python。Lua 以原始字节比较，包按解压条目和逻辑完整性比较，不要求不同压缩库产生完全相同的 ZIP 压缩字节。当前功能与验证范围见 [当前能力](current_capabilities.md)。

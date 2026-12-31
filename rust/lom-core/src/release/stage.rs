@@ -2,7 +2,7 @@
 use super::{nodes, text, Stories};
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 pub fn required_character(node: &Value) -> Option<&str> {
     let kind = text(node, "type");
@@ -48,130 +48,192 @@ pub(crate) fn reached(story: &Value) -> BTreeSet<String> {
     }
     seen
 }
-pub fn find_stage_issues(story: &Value) -> Vec<(String, String)> {
-    let ns: Vec<_> = nodes(story)
-        .iter()
-        .filter(|n| !text(n, "id").is_empty())
-        .collect();
-    let by_id: BTreeMap<_, _> = ns.iter().map(|n| (text(n, "id"), *n)).collect();
-    let universe: BTreeSet<String> = ns
-        .iter()
-        .flat_map(|n| crate::parallel::actions(n))
-        .flat_map(|n| {
-            [n["character"].as_str(), n["mood_character"].as_str()]
-                .into_iter()
-                .flatten()
-                .chain(
-                    n["highlight_characters"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str),
-                )
-        })
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let mut preds: BTreeMap<&str, BTreeSet<&str>> =
-        by_id.keys().map(|id| (*id, BTreeSet::new())).collect();
-    for (i, n) in nodes(story).iter().enumerate() {
-        for target in crate::analysis::successors(story, i) {
-            if let Some((&id, _)) = by_id.get_key_value(target.as_str()) {
-                preds.get_mut(id).unwrap().insert(text(n, "id"));
+// Each bit describes a character who can be absent on entry. At a join an
+// absence on either path is sufficient for a warning. Work in groups of 64
+// so the scratch space stays linear even with thousands of distinct actors.
+#[derive(Default)]
+struct Presence {
+    absent: u64,
+    shown: u64,
+    hidden: u64,
+    queued: bool,
+}
+enum Action {
+    Clear,
+    Change(usize, bool),
+}
+
+fn propagate_absences(
+    links: &[Vec<usize>],
+    start: usize,
+    actions: &[(usize, Action)],
+    first: usize,
+    state: &mut [Presence],
+) {
+    state.fill_with(Presence::default);
+    state[start].absent = u64::MAX;
+    for &(row, ref action) in actions {
+        let entry = &mut state[row];
+        match *action {
+            Action::Clear => {
+                entry.shown = 0;
+                entry.hidden = u64::MAX;
             }
-        }
-    }
-    let start = text(story, "start");
-    let mut ins: BTreeMap<&str, BTreeSet<String>> = by_id
-        .keys()
-        .map(|id| {
-            (
-                *id,
-                if *id == start {
-                    BTreeSet::new()
+            Action::Change(index, show) if (first..first + 64).contains(&index) => {
+                let bit = 1 << (index - first);
+                if show {
+                    entry.shown |= bit;
+                    entry.hidden &= !bit;
                 } else {
-                    universe.clone()
-                },
-            )
-        })
-        .collect();
-    loop {
-        let mut changed = false;
-        for n in &ns {
-            let id = text(n, "id");
-            if id == start || preds[id].is_empty() {
-                continue;
-            }
-            let mut meet: Option<BTreeSet<String>> = None;
-            for pred in &preds[id] {
-                let Some(previous) = by_id.get(pred) else {
-                    continue;
-                };
-                let mut out = ins[pred].clone();
-                for action in crate::parallel::actions(previous) {
-                    if action["type"] == "hide_all" {
-                        out.clear();
-                    }
-                    let cid = text(action, "character");
-                    if !cid.is_empty() {
-                        match text(action, "type") {
-                            "show" => {
-                                out.insert(cid.into());
-                            }
-                            "hide" => {
-                                out.remove(cid);
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                meet = Some(match meet {
-                    None => out,
-                    Some(old) => old.intersection(&out).cloned().collect(),
-                });
-            }
-            if let Some(meet) = meet {
-                if meet != ins[id] {
-                    ins.insert(id, meet);
-                    changed = true;
+                    entry.hidden |= bit;
+                    entry.shown &= !bit;
                 }
             }
-        }
-        if !changed {
-            break;
+            _ => {}
         }
     }
-    let reachable = reached(story);
-    ns.into_iter()
-        .flat_map(|n| {
-            let id = text(n, "id");
-            crate::parallel::actions(n)
+    // Preserve the editor's conservative treatment of disconnected hide
+    // operations that feed a reachable join. Only report on reachable rows.
+    let mut work = VecDeque::new();
+    for (row, entry) in state.iter_mut().enumerate() {
+        if row == start || entry.hidden != 0 {
+            work.push_back(row);
+            entry.queued = true;
+        }
+    }
+    while let Some(row) = work.pop_front() {
+        let source = &mut state[row];
+        source.queued = false;
+        let outgoing = (source.absent & !source.shown) | source.hidden;
+        for &next in &links[row] {
+            let dest = &mut state[next];
+            if outgoing & !dest.absent != 0 {
+                dest.absent |= outgoing;
+                if !dest.queued {
+                    dest.queued = true;
+                    work.push_back(next);
+                }
+            }
+        }
+    }
+}
+
+fn required_on_stage(action: &Value) -> impl Iterator<Item = &str> {
+    let speaker = required_character(action);
+    let mood = (action["type"] == "say" && !text(action, "mood_icon").is_empty())
+        .then(|| text(action, "mood_character"))
+        .filter(|cid| !cid.is_empty() && Some(*cid) != speaker);
+    [speaker, mood].into_iter().flatten().chain(
+        action["highlight_characters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|_| {
+                action["type"] == "say"
+                    && action["mode"] == "narrative"
+                    && action["inherit_dialog"] != true
+            }),
+    )
+}
+
+pub fn find_stage_issues(story: &Value) -> Vec<(String, String)> {
+    let ns = nodes(story);
+    let mut requests = Vec::new();
+    for n in ns {
+        let id = text(n, "id");
+        if !id.is_empty() {
+            for cid in crate::parallel::actions(n)
                 .iter()
-                .flat_map(|action| {
-                    let speaker = required_character(action);
-                    let mood = (action["type"] == "say" && !text(action, "mood_icon").is_empty())
-                        .then(|| text(action, "mood_character"))
-                        .filter(|cid| !cid.is_empty() && Some(*cid) != speaker);
-                    [speaker, mood]
-                        .into_iter()
-                        .flatten()
-                        .chain(
-                            action["highlight_characters"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(Value::as_str)
-                                .filter(|_| {
-                                    action["type"] == "say"
-                                        && action["mode"] == "narrative"
-                                        && action["inherit_dialog"] != true
-                                }),
-                        )
-                        .filter(|cid| reachable.contains(id) && !ins[id].contains(*cid))
-                        .map(|cid| (id.into(), cid.into()))
-                })
-                .collect::<Vec<_>>()
+                .flat_map(required_on_stage)
+            {
+                requests.push((id, cid));
+            }
+        }
+    }
+    if requests.is_empty() {
+        return Vec::new();
+    }
+    let index: HashMap<_, _> = ns
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (text(n, "id"), i))
+        .collect();
+    let Some(&start) = index.get(text(story, "start")) else {
+        return Vec::new();
+    };
+    let mut links: Vec<Vec<_>> = (0..ns.len())
+        .map(|i| {
+            crate::analysis::successor_ids(story, i)
+                .into_iter()
+                .filter_map(|id| index.get(id).copied())
+                .collect()
         })
+        .collect();
+    let mut reachable = vec![false; ns.len()];
+    let mut todo = vec![start];
+    while let Some(row) = todo.pop() {
+        if !std::mem::replace(&mut reachable[row], true) {
+            todo.extend_from_slice(&links[row]);
+        }
+    }
+    // Keep diagnostic ordering and repetitions from the original actions.
+    let mut actors = HashMap::new();
+    let mut checks = Vec::new();
+    for (id, cid) in requests {
+        let row = index[id];
+        if reachable[row] {
+            let next = actors.len();
+            let actor = *actors.entry(cid).or_insert(next);
+            checks.push((row, cid, actor, cid.is_empty()));
+        }
+    }
+    if checks.is_empty() {
+        return Vec::new();
+    }
+    let mut changes = Vec::new();
+    for (row, n) in ns.iter().enumerate() {
+        let id = text(n, "id");
+        if id.is_empty() {
+            links[row].clear();
+            continue;
+        }
+        // In an unfinished draft duplicate IDs share their final definition.
+        // Incoming checks include edges declared on earlier copies as well.
+        let owner = index[id];
+        if owner != row {
+            let extra = std::mem::take(&mut links[row]);
+            links[owner].extend(extra);
+            continue;
+        }
+        for action in crate::parallel::actions(n) {
+            match text(action, "type") {
+                "hide_all" => changes.push((row, Action::Clear)),
+                kind @ ("show" | "hide") => {
+                    let cid = text(action, "character");
+                    if let Some(&actor) = actors.get(cid).filter(|_| !cid.is_empty()) {
+                        changes.push((row, Action::Change(actor, kind == "show")));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut state: Vec<_> = std::iter::repeat_with(Presence::default)
+        .take(ns.len())
+        .collect();
+    for first in (0..actors.len()).step_by(64) {
+        propagate_absences(&links, start, &changes, first, &mut state);
+        for &mut (row, _, actor, ref mut missing) in &mut checks {
+            if (first..first + 64).contains(&actor) {
+                *missing |= state[row].absent & (1 << (actor - first)) != 0;
+            }
+        }
+    }
+    checks
+        .into_iter()
+        .filter(|(_, _, _, missing)| *missing)
+        .map(|(row, cid, _, _)| (text(&ns[row], "id").to_owned(), cid.to_owned()))
         .collect()
 }
 pub fn ensure_stage(story: &mut Value, node_id: &str) -> Option<Value> {

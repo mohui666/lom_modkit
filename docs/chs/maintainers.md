@@ -2,7 +2,7 @@
 
 当前工具端由 Rust 编译器、核心库与 egui 编辑器组成；C# `MortalModHost` 保留游戏接入。日常编辑见 [软件使用](software_usage.md)，构建和 CLI 见 [Rust 工具端](rust.md)，验证层次见 [测试矩阵](test_matrix.md)。旧 Python／Qt／PyInstaller 入口已经退役，不作为本手册操作入口。
 
-当前版本为 1.9.6。各版更新说明保存在 GitHub Release。 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.6) · [测试矩阵](test_matrix.md)
+当前版本为 1.9.7。各版更新说明保存在 GitHub Release。 [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.7) · [测试矩阵](test_matrix.md)
 
 ## 编辑器入口与设置
 
@@ -109,7 +109,7 @@ Windows 工作文件位于 `%LOCALAPPDATA%\lom_modkit\cache\work`，每次操作
 
 ## 原生离线验证入口
 
-仓库通过 `rust-toolchain.toml` 固定为 `nightly-2026-11-14`，常规 Cargo 命令自动使用该工具链。沿用 nightly 默认的编译元数据拆分以减少中间产物；构建脚本从 Cargo 最终产物目录取文件，不依赖内部构建目录布局。有关默认优化见 [Rust 官方说明](https://blog.rust-lang.org/inside-rust/2026/08/18/reducing-target-dir-size-on-nightly/)。发布配置使用体积优化级别 `s`、ThinLTO、单个代码生成单元及符号剥离，保留 panic 展开行为。
+仓库通过 `rust-toolchain.toml` 固定为 `nightly-2026-11-14`，常规 Cargo 命令自动使用该工具链。沿用 nightly 默认的编译元数据拆分以减少中间产物；构建脚本从 Cargo 最终产物目录取文件，不依赖内部构建目录布局。有关默认优化见 [Rust 官方说明](https://blog.rust-lang.org/inside-rust/2026/08/18/reducing-target-dir-size-on-nightly/)。发布配置默认使用体积优化级别 `s`，`lom-editor` 和 `lom-host-native` 使用优化级别 `3`。工作区启用 ThinLTO，每个包使用单个代码生成单元，剥离符号并保留 panic 展开行为。
 
 以下均在仓库根目录执行；本次执行结果见 [测试矩阵](test_matrix.md)：
 
@@ -120,6 +120,10 @@ dotnet run --project runtime/MortalModHost/test/SmokeTest/SmokeTest.csproj --con
 ```
 
 日常只运行 `cargo smoke`，等同于不带参数的 `sh scripts/test-native.sh`。发布前直接运行带 `--full` 的命令，依次执行工作区回归、样例预览、生成、验包和格式检查。最后一条是独立的 C# 离线测试，游戏内交互需另行验证。
+
+## 提交合并请求
+
+在 PR 正文保留一行 `使用模型：`，填写实际参与编写或修改的模型全名和版本。使用多个模型时写在同一行，全程人工完成时填写 `使用模型：未使用 AI`。请在「验证情况」写明已运行的检查。修改正文会重新触发 `Runtime tests` 检查。
 
 ## 发布编辑器版本
 

@@ -63,11 +63,17 @@ pub struct ContentPanel {
     animation_started: f64,
     alignment_mood: bool,
     alignment_dragging: bool,
-    alignment_textures: BTreeMap<String, (egui::TextureHandle, [u32; 2])>,
+    alignment_textures: alignment::Cache,
+    aligning: Option<alignment::Batch>,
 }
 impl ContentPanel {
     pub(crate) fn thumbnail_pending(&mut self, ctx: &egui::Context) -> bool {
-        self.preview.pending(ctx)
+        self.preview.pending(ctx) || self.alignment_textures.pending(ctx) || self.aligning.is_some()
+    }
+    pub(crate) fn suspend_images(&mut self) {
+        self.preview.clear();
+        self.alignment_textures.clear();
+        self.alignment_dragging = false;
     }
 
     fn is_extension(&self) -> bool {
@@ -213,13 +219,12 @@ impl ContentPanel {
         !self.key.is_empty() && (self.draft != self.baseline || !self.files.is_empty())
     }
     pub fn reset(&mut self) {
-        self.alignment_textures.clear();
+        self.suspend_images();
+        self.aligning = None;
         self.alignment_mood = false;
-        self.alignment_dragging = false;
         self.key.clear();
         self.source = None;
         self.files.clear();
-        self.preview.clear();
         self.animation_frame = None;
         self.animation_playing = false;
         self.message.clear();
@@ -298,8 +303,8 @@ impl ContentPanel {
                 .unwrap_or_default();
             self.baseline = self.draft.clone();
             self.files.clear();
-            self.preview.clear();
-            self.alignment_textures.clear();
+            self.suspend_images();
+            self.aligning = None;
             self.animation_frame = None;
             self.animation_playing = false;
             self.message.clear();
@@ -315,6 +320,7 @@ impl ContentPanel {
         revision: u64,
     ) -> bool {
         let mut changed = self.select(project, selection);
+        self.poll_alignment(ui.ctx(), project);
         self.alignment_dragging = false;
         let key = self.key.clone();
         let key = key.as_str();

@@ -413,6 +413,11 @@ impl Workspace {
         old.gallery.stop();
         old.node_paste_requested = false;
         old.preview.cancel_layout_drag();
+        old.preview.suspend_images();
+        old.content_panel.suspend_images();
+        old.suspend_media_lab();
+        old.suspend_desk();
+        old.movie.suspend();
         let theme = old.theme;
         let shell = old.shell.clone();
         let usability = old.usability.clone();
@@ -426,6 +431,7 @@ impl Workspace {
         let preview_resolution = old.preview.resolution;
         let startup = old.check_updates_on_startup;
         let library = old.preview.library.clone();
+        let mapping = old.preview.mapping.clone();
         let recent = old.recent.clone();
         let templates = old.templates.clone();
         let updater = std::mem::take(&mut old.updater);
@@ -454,11 +460,7 @@ impl Workspace {
         next.recent = recent;
         next.templates = templates;
         next.updater = updater;
-        if next.preview.library != library {
-            if let Err(error) = next.preview.set_library(&library) {
-                next.error = Some(crate::error_ui::capture(error));
-            }
-        }
+        next.preview.use_library(library, mapping);
         if let Err(error) = next
             .catalog
             .configure_parameter_defaults(user_root().join("rust/node-defaults.json"))

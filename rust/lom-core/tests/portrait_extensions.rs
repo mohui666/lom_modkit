@@ -59,7 +59,10 @@ fn added_expressions_compile_travel_with_the_package_and_preserve_official_ones(
     let project = project();
     // A preview mapping alone must never authorize a missing game resource.
     assert!(validate::validate_story(&project.stories["main"]).is_err());
-    let catalog = validate::catalog_with_assets(&project.assets).unwrap();
+    let empty = validate::catalog_view(&Default::default()).unwrap();
+    assert!(std::ptr::eq(&*empty, validate::editor_data()));
+    let catalog = validate::catalog_view(&project.assets).unwrap();
+    assert!(matches!(catalog, std::borrow::Cow::Owned(_)));
     validate::validate_story_with_catalog(&project.stories["main"], &catalog).unwrap();
     let issues = release::run_preflight(&project, release::Profile::Release, "1.4.3");
     assert!(

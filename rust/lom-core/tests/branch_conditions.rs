@@ -25,14 +25,12 @@ fn mixed_conditions_short_circuit_and_use_both_branch_targets() {
     let result =
         analysis::run_story_tests(&BTreeMap::from([("main".into(), story.clone())]), &cases)
             .unwrap();
-    assert!(
-        result
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["status"] == "pass"),
-        "{result}"
-    );
+    let rows = result.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{result}");
+    for (row, target) in rows.iter().zip(["yes", "no"]) {
+        assert_eq!(row["status"], "pass", "{row}");
+        assert_eq!(row["visited"], json!([["main", "gate"], ["main", target]]));
+    }
     story["nodes"][0]["match"] = json!("all");
     let lua = codegen::compile_story(&story, None, None, None).unwrap();
     assert!(lua.contains(

@@ -467,27 +467,36 @@ mod tests {
     fn windows_wav_completion_and_explicit_stop_are_not_failures() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("有效 音频.wav");
-        // Two seconds of silent, mono, 16-bit PCM at 8000 Hz.
-        let mut bytes = Vec::from(*b"RIFF");
-        bytes.extend(32_036_u32.to_le_bytes());
-        bytes.extend(b"WAVEfmt ");
-        bytes.extend(16_u32.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.extend(1_u16.to_le_bytes());
-        bytes.extend(8_000_u32.to_le_bytes());
-        bytes.extend(16_000_u32.to_le_bytes());
-        bytes.extend(2_u16.to_le_bytes());
-        bytes.extend(16_u16.to_le_bytes());
-        bytes.extend(b"data");
-        bytes.extend(32_000_u32.to_le_bytes());
-        bytes.resize(32_044, 0);
-        std::fs::write(&path, bytes).unwrap();
+        // Use a short track for natural completion. Keep the long one for
+        // the stop case so it cannot pass simply by reaching its end.
+        let write_silence = |samples: usize| {
+            let mut writer = hound::WavWriter::create(
+                &path,
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: 8_000,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+            .unwrap();
+            for _ in 0..samples {
+                writer.write_sample(0i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        };
+        write_silence(1_000);
         let mut player = Player::default();
         player.play(&path).unwrap();
+        assert!(player.playing());
         wait_for_completion(&mut player).unwrap();
         assert!(!player.playing());
+        write_silence(16_000);
         player.play(&path).unwrap();
-        assert!(player.playing());
+        assert!(player
+            .playback
+            .as_ref()
+            .is_some_and(|(sink, _)| !sink.empty()));
         player.stop();
         assert!(!player.playing());
         player.update().unwrap();

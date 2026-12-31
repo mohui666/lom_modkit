@@ -71,7 +71,7 @@ fn stage_export_samples_mood_animation_at_the_requested_time() {
     let mut preview = Preview::new(root.path());
     preview.library = root.path().to_path_buf();
     preview.stage_only = true;
-    preview.mapping["moods"] = json!({"shock":{"left":{"duration":1.0,"frames":[
+    std::sync::Arc::make_mut(&mut preview.mapping)["moods"] = json!({"shock":{"left":{"duration":1.0,"frames":[
         {"time":0,"file":"a.png"},{"time":0.5,"file":"b.png"}]}}});
     let ctx = egui::Context::default();
     let project = Project::new();

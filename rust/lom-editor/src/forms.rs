@@ -1,6 +1,7 @@
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, RichText, Ui};
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 mod branch_conditions;
 // Mortal.Core.GameStatType.心理衛生, shared with the authoring dock.
@@ -41,14 +42,17 @@ pub(crate) fn unavailable_game_flag_warning(ui: &mut Ui, id: &str) {
     }
 }
 
+type ResourceOptions = std::sync::Arc<[(String, String)]>;
+
 pub struct Catalog {
     custom_flags: Option<std::collections::BTreeMap<String, (usize, usize)>>,
-    pub schema: Value,
-    pub data: Value,
+    pub schema: Cow<'static, Value>,
+    pub data: Cow<'static, Value>,
+    pub(crate) project_flags: Value,
     pub(crate) development_library: Value,
     story_titles: std::collections::BTreeMap<String, String>,
     cached_options:
-        std::cell::RefCell<std::collections::BTreeMap<(String, String), Vec<(String, String)>>>,
+        std::cell::RefCell<std::collections::BTreeMap<(&'static str, String), ResourceOptions>>,
     pub(crate) stage_characters: Option<std::collections::BTreeSet<String>>,
     staged_characters_only: std::cell::Cell<bool>,
     parameter_defaults: parameter_defaults::ParameterDefaults,
@@ -241,10 +245,14 @@ fn set_effect_space(node: &mut Value, space: &str) {
 
 impl Catalog {
     pub fn new() -> Self {
+        static SCHEMA: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+            serde_json::from_str(include_str!("../data/authoring.json"))
+                .expect("embedded authoring schema")
+        });
         Self {
-            schema: serde_json::from_str(include_str!("../data/authoring.json"))
-                .expect("embedded authoring schema"),
-            data: lom_core::validate::editor_data().clone(),
+            schema: Cow::Borrowed(&SCHEMA),
+            data: Cow::Borrowed(lom_core::validate::editor_data()),
+            project_flags: Value::Null,
             development_library: Value::Null,
             custom_flags: None,
             story_titles: Default::default(),
@@ -257,6 +265,9 @@ impl Catalog {
     pub fn configure_parameter_defaults(&mut self, path: std::path::PathBuf) -> anyhow::Result<()> {
         self.parameter_defaults.load(path)
     }
+    pub(crate) fn invalidate_step_index(&mut self) {
+        self.custom_flags = None;
+    }
     pub fn sync_story_titles(&mut self, stories: &std::collections::BTreeMap<String, Value>) {
         self.custom_flags = None;
         self.story_titles = stories
@@ -266,15 +277,25 @@ impl Catalog {
     }
     pub fn sync_assets(&mut self, assets: &lom_core::project::Assets) {
         self.cached_options.get_mut().clear();
-        self.data = lom_core::validate::catalog_with_assets(assets)
-            .unwrap_or_else(|_| lom_core::validate::editor_data().clone());
-        self.data["user_images"] = json!([]);
-        self.data["user_pictures"] = json!([]);
-        self.data["user_voices"] = json!([]);
-        self.data["user_supports"] = json!([]);
-        self.data["user_skills"] = json!([]);
-        self.data["user_consumables"] = json!([]);
-        self.data["story_profiles"] = json!([]);
+        self.project_flags = Value::Null;
+        // Schema and stock lists are immutable across tabs. A project with
+        // just recordings, screenshots or external media needs no private copy.
+        if !assets.keys().any(|path| path.ends_with("/content.json")) {
+            self.data = Cow::Borrowed(lom_core::validate::editor_data());
+            return;
+        }
+        self.data = Cow::Owned(
+            lom_core::validate::catalog_with_assets(assets)
+                .unwrap_or_else(|_| lom_core::validate::editor_data().clone()),
+        );
+        let data = self.data.to_mut();
+        data["user_images"] = json!([]);
+        data["user_pictures"] = json!([]);
+        data["user_voices"] = json!([]);
+        data["user_supports"] = json!([]);
+        data["user_skills"] = json!([]);
+        data["user_consumables"] = json!([]);
+        data["story_profiles"] = json!([]);
         for (path, bytes) in assets {
             if !path.ends_with("/content.json") {
                 continue;
@@ -289,7 +310,7 @@ impl Catalog {
             if lom_core::content::PICTURE_CONTENT_TYPES
                 .contains(&meta["type"].as_str().unwrap_or(""))
             {
-                self.data["user_pictures"]
+                data["user_pictures"]
                     .as_array_mut()
                     .unwrap()
                     .push(entry.clone());
@@ -301,13 +322,15 @@ impl Catalog {
                             if let Some(reference) = lom_core::character_profile::affinity_reference(&meta)
                                 .filter(|id| id.starts_with(lom_core::content::STORY_AFFINITY_PREFIX))
                             {
-                                self.data["story_profiles"].as_array_mut().unwrap()
+                                data["story_profiles"]
+                                    .as_array_mut()
+                                    .unwrap()
                                     .push(json!({"id":reference,"name":meta["name"]}));
                             }
                         }
                         if meta["extends"] == "player" {
                             if let Some(portraits) = meta["portraits"].as_object() {
-                                let beauty = self.data["player_appearance_portraits"]["beautified"]
+                                let beauty = data["player_appearance_portraits"]["beautified"]
                                     .as_array_mut()
                                     .unwrap();
                                 for key in portraits.keys() {
@@ -320,7 +343,7 @@ impl Catalog {
                         continue;
                     }
                     if let Ok(Some(number)) = lom_core::character_profile::lover_id(&meta) {
-                        if let Some(values) = self.data["lover_values"].as_array_mut() {
+                        if let Some(values) = data["lover_values"].as_array_mut() {
                             values.push(json!({"id": number.to_string(), "name": meta["name"], "character": id}));
                         }
                     }
@@ -330,7 +353,7 @@ impl Catalog {
                             .map(|o| o.keys().map(|s| json!(s)).collect())
                             .unwrap_or_default(),
                     );
-                    self.data["affinity_characters"]
+                    data["affinity_characters"]
                         .as_array_mut()
                         .unwrap()
                         .push(entry.clone());
@@ -355,7 +378,7 @@ impl Catalog {
                     if meta["character"].is_string() {
                         entry["character"] = meta["character"].clone();
                     }
-                    self.data["user_voices"]
+                    data["user_voices"]
                         .as_array_mut()
                         .unwrap()
                         .push(entry.clone());
@@ -367,7 +390,7 @@ impl Catalog {
                 }
                 _ => continue,
             };
-            if let Some(a) = self.data[key].as_array_mut() {
+            if let Some(a) = data[key].as_array_mut() {
                 a.push(entry);
             }
         }
@@ -426,20 +449,47 @@ impl Catalog {
         nodes: &[String],
         stories: &[String],
     ) -> Vec<(String, String)> {
-        let cache_key = (is_character_selector(kind) || kind == "combat_effect")
-            .then(|| (crate::i18n::locale().to_owned(), kind.to_owned()));
-        if let Some(options) = cache_key
-            .as_ref()
-            .and_then(|key| self.cached_options.borrow().get(key).cloned())
+        if is_character_selector(kind)
+            || matches!(
+                kind,
+                "combat_effect"
+                    | "view"
+                    | "user_image"
+                    | "combat_background"
+                    | "story_picture"
+                    | "event_picture"
+                    | "big_picture"
+                    | "official_picture"
+            )
         {
-            return options;
+            return self.shared_options(kind, node).to_vec();
         }
-        let options = self.build_options(kind, node, nodes, stories);
-        if let Some(key) = cache_key {
-            self.cached_options
-                .borrow_mut()
-                .insert(key, options.clone());
+        self.build_options(kind, node, nodes, stories)
+    }
+
+    // Options independent of node IDs and chapter names. Only the preferred
+    // picture category affects ordering. sync_assets invalidates all entries.
+    pub(crate) fn shared_options(&self, kind: &str, node: &Value) -> ResourceOptions {
+        let category = if matches!(
+            kind,
+            "story_picture" | "event_picture" | "big_picture" | "official_picture"
+        ) {
+            match node["kind"].as_str() {
+                Some("item") => ":item",
+                Some("big") => ":big",
+                _ => ":picture",
+            }
+        } else {
+            ""
+        };
+        let key = (crate::i18n::locale(), format!("{kind}{category}"));
+        if let Some(options) = self.cached_options.borrow().get(&key) {
+            return options.clone();
         }
+        let options: ResourceOptions = self.build_options(kind, node, &[], &[]).into();
+        self.cached_options
+            .borrow_mut()
+            .insert(key, options.clone());
         options
     }
     fn build_options(
@@ -634,7 +684,7 @@ impl Catalog {
                     ))
                 })
                 .collect();
-            result.sort_by_key(|(key, category, _)| (category != preferred, key.clone()));
+            result.sort_by(|a, b| (a.1 != preferred, &a.0).cmp(&(b.1 != preferred, &b.0)));
             return result
                 .into_iter()
                 .map(|(key, category, name)| {
@@ -670,7 +720,7 @@ impl Catalog {
         }
         if kind == "flag_ref" {
             return std::iter::once((String::new(), tr("不限")))
-                .chain(rows(&self.data["project_flags"]))
+                .chain(rows(&self.project_flags))
                 .collect();
         }
         if kind == "battle_character" || kind == "battle_faction" {
@@ -3784,6 +3834,9 @@ mod tests {
     #[test]
     fn big_picture_selects_project_images_and_blank_mode_hides_the_image_field() {
         let mut catalog = Catalog::new();
+        let other = Catalog::new();
+        assert!(std::ptr::eq(&*other.data, &*catalog.data));
+        assert!(std::ptr::eq(&*other.schema, &*catalog.schema));
         let mut assets = std::collections::BTreeMap::new();
         assets.insert("assets/user/image/demo.big/content.json".into(), serde_json::to_vec(&json!({"content_schema":1,"id":"demo.big","type":"image","name":"自定义大图","files":{"main":"image.png"}})).unwrap());
         catalog.sync_assets(&assets.into_iter().collect());
@@ -3792,6 +3845,21 @@ mod tests {
             .options("big_picture", &node, &[], &[])
             .iter()
             .any(|(key, _)| key == "user:demo.big"));
+        assert!(!other
+            .options("big_picture", &node, &[], &[])
+            .iter()
+            .any(|(id, _)| id == "user:demo.big"));
+        catalog.sync_assets(&Default::default());
+        assert!(std::ptr::eq(&*other.data, &*catalog.data));
+        assert_eq!(
+            catalog.options("big_picture", &node, &[], &[]),
+            other.options("big_picture", &node, &[], &[])
+        );
+        catalog.project_flags = json!(["seen"]);
+        let flags = |c: &Catalog| c.options("flag_ref", &Value::Null, &[], &[]);
+        assert!(flags(&catalog).iter().any(|(id, _)| id == "seen"));
+        assert!(!flags(&other).iter().any(|(id, _)| id == "seen"));
+        assert!(std::ptr::eq(&*other.data, &*catalog.data));
         let blank = json!({"type":"cg","kind":"big","action":"show","background_only":true});
         assert!(!field_visible("cg", &blank, "key"));
         assert!(field_visible("cg", &blank, "color"));
@@ -3808,7 +3876,7 @@ mod tests {
     #[test]
     fn browse_checkbox_keeps_character_results_open_and_favorites_do_not_edit_the_story() {
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one","name":"人物甲"}, {"id":"two","name":"人物乙"}
         ]);
         let context = egui::Context::default();
@@ -3971,7 +4039,7 @@ mod tests {
     fn scene_gallery_needs_explicit_preview_and_a_missing_thumbnail_does_not_reset_scroll() {
         use egui::accesskit::Role;
         let mut catalog = Catalog::new();
-        catalog.data["views"] = (0..60)
+        catalog.data.to_mut()["views"] = (0..60)
             .map(|i| json!({"id":format!("missing_{i:02}"),"name":format!("Room {i:02}")}))
             .collect();
         let ctx = egui::Context::default();
@@ -4056,7 +4124,7 @@ mod tests {
                 .unwrap()
         }
         let mut catalog = Catalog::new();
-        catalog.data["views"] = (0..80).map(|index|
+        catalog.data.to_mut()["views"] = (0..80).map(|index|
             json!({"id":format!("fixture_{index:02}"),"name":format!("Background {index:02}")}))
             .collect();
         let context = egui::Context::default();
@@ -4170,7 +4238,7 @@ mod tests {
     #[test]
     fn resource_browse_escape_restores_original_character_and_parallel_expression() {
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one","name":"人物甲","portraits":["normal"]},
             {"id":"two","name":"人物乙","portraits":["normal","happy"]}
         ]);
@@ -4404,7 +4472,7 @@ mod tests {
     #[test]
     fn character_arrows_follow_filtered_results_and_keep_search_open() {
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one","name":"人物甲"}, {"id":"two","name":"人物乙"},
             {"id":"three","name":"人物丙"}
         ]);
@@ -4915,7 +4983,7 @@ mod tests {
     fn numbered_selector_writes_original_id_and_keeps_number_after_selection() {
         use egui::accesskit::Role;
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one", "name":"同名人物"},
             {"id":"two", "name":"同名人物"}
         ]);
@@ -5177,7 +5245,7 @@ mod tests {
             egui::AreaState::load(context, layer.id).unwrap().rect()
         }
         let mut catalog = Catalog::new();
-        catalog.data["views"] = (0..80)
+        catalog.data.to_mut()["views"] = (0..80)
             .map(|index| json!({"id":format!("fixture_{index:02}"),"name":format!("Background {index:02}")}))
             .collect();
         let context = egui::Context::default();
@@ -5282,10 +5350,13 @@ mod tests {
     #[test]
     fn simplified_resource_options_keep_titles_and_raw_values() {
         let mut catalog = Catalog::new();
-        catalog.data["characters"].as_array_mut().unwrap().extend([
-            json!({"id":"fixture_prop","name":"測試_鐵鎚","portraits":["normal"]}),
-            json!({"id":"fixture_simple","name":"测试_铁锤","portraits":["normal"]}),
-        ]);
+        catalog.data.to_mut()["characters"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"id":"fixture_prop","name":"測試_鐵鎚","portraits":["normal"]}),
+                json!({"id":"fixture_simple","name":"测试_铁锤","portraits":["normal"]}),
+            ]);
         let before = catalog.data.clone();
         let characters = catalog.options("character", &json!({}), &[], &[]);
         assert_eq!(
@@ -5305,8 +5376,10 @@ mod tests {
             "测试_铁锤 2"
         );
         let music = catalog.options("music", &json!({}), &[], &[]);
-        let (id, title) = music.iter().find(|(id, _)| id == "嚴肅_001").unwrap();
-        assert_eq!(id, "嚴肅_001");
+        let mut matches = music.iter().filter(|(id, _)| id == "嚴肅_001");
+        let (_, title) = matches.next().expect("original music resource ID");
+        assert!(matches.next().is_none(), "duplicate music resource ID");
+        assert!(!title.trim().is_empty());
         assert!(!title.contains("嚴肅_001"));
         assert_eq!(*title, crate::i18n::simplified_label(title));
         assert_eq!(catalog.data, before);
@@ -5495,7 +5568,7 @@ mod tests {
             ]
         }
         let mut catalog = Catalog::new();
-        catalog.data["views"] = json!([
+        catalog.data.to_mut()["views"] = json!([
             {"id":"fixture_day","name":"Daytime background"},
             {"id":"fixture_night","name":"Night background"}
         ]);
@@ -5609,11 +5682,11 @@ mod tests {
     #[test]
     fn character_queries_cancel_without_modifying_any_character_field() {
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one", "name":"人物甲"}, {"id":"two", "name":"人物乙"}
         ]);
-        catalog.data["affinity_characters"] = catalog.data["characters"].clone();
-        catalog.schema["VERIFIED_BATTLE_CHARACTER_IDS"] = json!(["one", "two"]);
+        catalog.data.to_mut()["affinity_characters"] = catalog.data["characters"].clone();
+        catalog.schema.to_mut()["VERIFIED_BATTLE_CHARACTER_IDS"] = json!(["one", "two"]);
         for kind in [
             "character",
             "affinity_character",
@@ -5680,7 +5753,7 @@ mod tests {
     fn staged_character_checkbox_filters_the_list_without_rewriting_the_selection() {
         use egui::accesskit::{Role, Toggled};
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"onstage", "name":"场上甲"},
             {"id":"offstage", "name":"场下乙"},
             {"id":"user:hero", "name":"自创人物"}
@@ -5767,7 +5840,7 @@ mod tests {
     #[test]
     fn staged_character_filter_keeps_actual_appearances_and_exempts_entrances() {
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"root", "name":"人物", "appearance_group":"root", "appearance_name":"普通"},
             {"id":"variant", "name":"人物异装", "appearance_group":"root", "appearance_name":"异装"},
             {"id":"other", "name":"另一人"}
@@ -5882,7 +5955,7 @@ mod tests {
     fn character_search_selects_user_content_and_optional_clear() {
         use egui::accesskit::Role;
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one", "name":"初始人物"},
             {"id":"user:demo.actor", "name":"用户林灯"}
         ]);
@@ -6228,7 +6301,7 @@ mod tests {
     fn narrative_highlight_selector_uses_only_stage_characters_and_keeps_hidden_values() {
         use egui::accesskit::Role;
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"one","name":"场上人物"}, {"id":"two","name":"场外人物"},
             {"id":"user:hero","name":"自定义人物"}
         ]);
@@ -6422,7 +6495,7 @@ mod tests {
     fn changing_show_character_clears_only_inapplicable_player_appearance() {
         use egui::accesskit::Role;
         let mut catalog = Catalog::new();
-        catalog.data["characters"] = json!([
+        catalog.data.to_mut()["characters"] = json!([
             {"id":"player", "name":"赵活"},
             {"id":"sister1", "name":"小师妹"}
         ]);
@@ -7087,8 +7160,9 @@ mod catalog_parity_tests {
         number_duplicate_labels(&mut options);
         assert_eq!(options, before);
         let mut aliases = vec![("a".into(), "同名".into()), ("a".into(), "同名".into())];
+        let original = aliases.clone();
         number_duplicate_labels(&mut aliases);
-        assert!(aliases.iter().all(|(_, name)| name == "同名"));
+        assert_eq!(aliases, original);
     }
     #[test]
     fn duel_effects_and_feitian_disciple_are_searchable() {
@@ -7149,11 +7223,17 @@ mod catalog_parity_tests {
             "affinity_optional",
             "battle_character",
         ] {
+            let mut common = 0;
             for (id, name) in catalog.options(kind, &Value::Null, &[], &[]) {
                 if let Some((_, full_name)) = full.iter().find(|(key, _)| key == &id) {
                     assert_eq!(&name, full_name, "{kind}/{id}");
+                    common += 1;
                 }
             }
+            assert!(
+                common > 0,
+                "{kind} must share characters with the full selector"
+            );
         }
         assert_eq!(
             full.iter()

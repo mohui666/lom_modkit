@@ -80,8 +80,6 @@ fn pair(s: &Value, at: usize) -> Result<(Value, usize, usize)> {
 
 pub(super) fn clean_view(a: &App) -> Preview {
     let mut v = a.preview.for_another_project(Path::new("."));
-    v.library = a.preview.library.clone();
-    v.mapping = a.preview.mapping.clone();
     v.resolution = a.preview.resolution;
     v.stage_only = true;
     v
@@ -281,6 +279,14 @@ impl Cinema {
     }
 }
 impl Panel for Cinema {
+    fn suspend(&mut self) {
+        self.playing = false;
+        for player in std::iter::once(&mut self.current).chain(&mut self.original) {
+            player.viewer.reset_images();
+            player.audio.stop();
+            player.started = false;
+        }
+    }
     fn clean(&self) -> bool {
         self.clean
     }

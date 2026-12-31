@@ -71,6 +71,7 @@ use crate::{
 };
 use anyhow::Context;
 use eframe::egui::{self, Color32, RichText, Vec2};
+pub(crate) use history::StorySnapshot;
 use lom_core::project::Project;
 use project_io::{compile_with_assets, open_project, template_project};
 use recovery::recovery_owner_active;
@@ -244,19 +245,20 @@ struct App {
     log_panel: crate::editor_log::Panel,
     feedback_dialog: Option<crate::feedback::Dialog>,
     text_mod: text_mod::Dialog,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
+    undo: Vec<history::Entry>,
+    redo: Vec<history::Entry>,
     last: Snapshot,
     saved: Snapshot,
     document_dirty: bool,
     document_revision: u64,
     graph_layout_revision: u64,
+    live_branch_labels: Option<(String, u64)>,
     chapter_view: Option<(u64, std::sync::Arc<history::ChapterView>)>,
     step_search: Option<history::StepSearch>,
     reading: screenplay::Reading,
     statistics: Option<(u64, Value)>,
     background_save: background_save::State,
-    pending_history: Option<Snapshot>,
+    pending_history: Option<history::Entry>,
     last_edit: Instant,
     clipboard: Vec<Value>,
     transfer: Option<clipboard_assets::Transfer>,
@@ -360,6 +362,12 @@ struct App {
     preview_buffering: Option<f64>,
     updater: crate::editor_update::Updater,
 }
+#[cfg(test)]
+fn user_root() -> PathBuf {
+    crate::test_profile()
+}
+
+#[cfg(not(test))]
 fn user_root() -> PathBuf {
     if let Some(appdata) = std::env::var_os("APPDATA") {
         return PathBuf::from(appdata).join("lom_modkit");
@@ -374,11 +382,10 @@ fn user_root() -> PathBuf {
     }
 }
 
-fn restore_saved_preview_library(
-    preview: &mut Preview,
+fn saved_preview_path(
     preferences: &Value,
     legacy_settings: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<PathBuf>> {
     let path = if let Some(value) = preferences.get("preview_library_dir") {
         value.as_str().map(PathBuf::from)
     } else if legacy_settings.try_exists().with_context(|| {
@@ -399,7 +406,15 @@ fn restore_saved_preview_library(
     } else {
         None
     };
-    if let Some(path) = path {
+    Ok(path)
+}
+
+fn restore_saved_preview_library(
+    preview: &mut Preview,
+    preferences: &Value,
+    legacy_settings: &Path,
+) -> anyhow::Result<()> {
+    if let Some(path) = saved_preview_path(preferences, legacy_settings)? {
         preview
             .set_library(&path)
             .with_context(|| format!("无法载入上次选择的预览素材库：{}", path.display()))?;
@@ -481,6 +496,7 @@ pub fn run() -> eframe::Result {
             }
         }
     }
+    let mut renderer = eframe::Renderer::Glow;
     let mut open = None;
     let mut screenshot = None;
     let mut screenshot_panel = None;
@@ -492,6 +508,15 @@ pub fn run() -> eframe::Result {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--renderer" => {
+                i += 1;
+                let Some(value) = args.get(i).and_then(|v| v.parse::<eframe::Renderer>().ok())
+                else {
+                    eprintln!("--renderer 需要 glow 或 wgpu");
+                    crate::editor_log::exit(2);
+                };
+                renderer = value;
+            }
             "--screenshot" => {
                 i += 1;
                 screenshot = args.get(i).map(PathBuf::from);
@@ -528,7 +553,10 @@ pub fn run() -> eframe::Result {
                     && !matches!(
                         panel,
                         "preview-route"
-                            | "settings" | "appearance" | "stickers"
+                            | "graph"
+                            | "settings"
+                            | "appearance"
+                            | "stickers"
                             | "defaults"
                             | "content"
                             | "commands"
@@ -580,7 +608,7 @@ pub fn run() -> eframe::Result {
                     )
                 {
                     eprintln!(
-                        "--screenshot-panel 需要 preview-route/settings/appearance/stickers/defaults/content/item/dev-authoring/dev-debug/dev-media/dev-tests/dev-plan/dev-repro/dev-project/dev-tools/dev-tasks/dev-session/commands/problems/tabs/video/development/development-levels/development-requirements/development-csharp/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
+                        "--screenshot-panel 需要 preview-route/graph/settings/appearance/stickers/defaults/content/item/dev-authoring/dev-debug/dev-media/dev-tests/dev-plan/dev-repro/dev-project/dev-tools/dev-tasks/dev-session/commands/problems/tabs/video/development/development-levels/development-requirements/development-csharp/support/audio/game/mod-library/native-library/native-entry/compression/scene-picker/text-mod/text-mod-novel"
                     );
                     crate::editor_log::exit(2);
                 }
@@ -628,10 +656,22 @@ pub fn run() -> eframe::Result {
     eframe::run_native(
         "活侠传剧情编辑器 · Rust",
         eframe::NativeOptions {
+            renderer,
             viewport,
             ..Default::default()
         },
         Box::new(move |cc| {
+            let backend = match &cc.wgpu_render_state {
+                Some(state) => match state.adapter.get_info().backend {
+                    wgpu::Backend::Dx12 => "wgpu-dx12",
+                    wgpu::Backend::Metal => "wgpu-metal",
+                    wgpu::Backend::Vulkan => "wgpu-vulkan",
+                    _ => "wgpu",
+                },
+                None if cc.gl.is_some() => "glow",
+                None => "unknown",
+            };
+            crate::editor_log::operation!("renderer.ready", backend = backend);
             let mut app = App::new(cc, open, screenshot);
             if wide_capture {
                 app.usability.widths = [shell::NAVIGATION_WIDTH, 672.];
@@ -668,6 +708,7 @@ pub fn run() -> eframe::Result {
                 match screenshot_panel.as_deref() {
                     Some(page) if desk::known(page) => app.open_desk(page),
                     Some("preview-route") => app.route_picker_open = true,
+                    Some("graph") => app.view = View::Graph,
                     Some("compression") => app.compression = Some(compression::Dialog::default()),
                     Some("settings") => app.settings_open = true,
                     Some("text-mod") => app.text_mod.example(),
@@ -735,21 +776,18 @@ fn smoke(path: &Path) -> anyhow::Result<Value> {
     let catalog = Catalog::new();
     let mut nodes = 0;
     let mut previews = 0;
+    let resources = lom_core::validate::catalog_view(&p.assets)?;
     for (id, story) in &p.stories {
-        lom_core::validate::validate_story_with_catalog(
-            story,
-            &lom_core::validate::catalog_with_assets(&p.assets)?,
-        )?;
+        lom_core::validate::validate_story_with_catalog(story, &resources)?;
         let lua = compile_with_assets(&p, story)?;
         anyhow::ensure!(!lua.is_empty(), "空 Lua: {id}");
-        for node in story["nodes"].as_array().into_iter().flatten() {
+        for (node, state) in preview::simulated_steps(story) {
             nodes += 1;
             anyhow::ensure!(
                 catalog.schema["NODE_SCHEMAS"][node["type"].as_str().unwrap_or("")].is_object(),
                 "节点表单缺失"
             );
-            let s = preview::simulate(story, node["id"].as_str().unwrap_or(""));
-            anyhow::ensure!(s["actors"].is_object(), "预览状态失败");
+            anyhow::ensure!(state["actors"].is_object(), "预览状态失败");
             previews += 1;
         }
     }
@@ -849,32 +887,48 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        let mut preview = preview.unwrap_or_else(|| Preview::new(&repository()));
         let prefs = lom_core::load_json(user_root().join("rust/preferences.json"))
             .or_else(|_| lom_core::load_json(user_root().join("settings.json")))
             .unwrap_or(json!({}));
         let theme = shell::Theme::from_id(prefs["ui_theme"].as_str().unwrap_or("mist"));
-        preview.resolution = preview::resolution::from_preferences(&prefs);
-        preview.read_size = preview::resolution::read_size(&prefs);
         shell::apply_theme(ctx, theme);
-        preview.legacy_character_rotation = prefs["legacy_character_rotation"]
-            .as_bool()
-            .unwrap_or(false);
         if let Some(locale) = prefs["ui_locale"]
             .as_str()
             .or_else(|| prefs["language"].as_str())
         {
             crate::i18n::set_locale(locale);
         }
-        if let Err(preview_error) =
-            restore_saved_preview_library(&mut preview, &prefs, &user_root().join("settings.json"))
-        {
+        let legacy_settings = user_root().join("settings.json");
+        let mut library_error = None;
+        let mut preview = match preview {
+            // Restored tabs share the completed index or the same pending read.
+            Some(preview) => preview,
+            None if screenshot.is_none() => {
+                let path = saved_preview_path(&prefs, &legacy_settings).unwrap_or_else(|e| {
+                    library_error = Some(e);
+                    None
+                });
+                Preview::interactive(ctx, path)
+            }
+            None => {
+                let mut preview = Preview::new(&repository());
+                library_error =
+                    restore_saved_preview_library(&mut preview, &prefs, &legacy_settings).err();
+                preview
+            }
+        };
+        if let Some(preview_error) = library_error {
             let message = crate::error_ui::capture(preview_error);
             error = Some(match error {
                 Some(previous) => format!("{previous}\n\n{message}"),
                 None => message,
             });
         }
+        preview.resolution = preview::resolution::from_preferences(&prefs);
+        preview.read_size = preview::resolution::read_size(&prefs);
+        preview.legacy_character_rotation = prefs["legacy_character_rotation"]
+            .as_bool()
+            .unwrap_or(false);
         let templates =
             lom_core::load_json(user_root().join("rust/node-templates.json")).unwrap_or(json!({}));
         quick_tools::configure_shortcuts(
@@ -915,6 +969,7 @@ impl App {
             document_dirty: false,
             document_revision: 0,
             graph_layout_revision: 0,
+            live_branch_labels: None,
             chapter_view: None,
             step_search: None,
             reading: Default::default(),
@@ -1102,6 +1157,12 @@ impl eframe::App for App {
         self.theme.clear_color()
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Err(message) = self.preview.poll_libraries(ctx) {
+            self.error = Some(match self.error.take() {
+                Some(previous) => format!("{previous}\n\n{message}"),
+                None => message,
+            });
+        }
         self.log_panel.observe(
             &self.current,
             self.selected,

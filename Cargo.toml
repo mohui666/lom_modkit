@@ -4,7 +4,7 @@ exclude = ["vendor/egui-winit"]
 resolver = "2"
 
 [workspace.package]
-version = "1.9.6"
+version = "1.9.7"
 edition = "2021"
 license = "MIT"
 
@@ -29,4 +29,9 @@ codegen-units = 1
 strip = "symbols"
 
 [profile.release.package.lom-host-native]
+opt-level = 3
+
+# Allow the editor's pixel blending and graph loops to vectorize. Keep the
+# size-oriented profile for bundled utilities and third-party dependencies.
+[profile.release.package.lom-editor]
 opt-level = 3

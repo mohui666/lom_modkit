@@ -2,13 +2,15 @@
 
 用可视化步骤制作《活侠传》MOD，支持多章节、人物演出、分支、事件任务和自定义素材，也支持 Python 批量制作。
 
-**Windows x64 · [下载 1.9.6](https://github.com/mohui666/lom_modkit/releases/download/v1.9.6/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.6)**
+**Windows x64 · [下载 1.9.7](https://github.com/mohui666/lom_modkit/releases/download/v1.9.7/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.7)**
+
+**编辑长章节。** 连续改对白、撤销或切换预览路线时，编辑器会复用未改动的步骤。右侧「流程图」可在分支概览与完整流程之间切换，图片在后台载入。默认使用 Glow，Windows 也可[切换到 wgpu](docs/chs/windows_quick_start.md#选择渲染后端)。
 
 **连续旋转时，让人物转完再做下一个动作。** 新建旋转步骤默认启用「等待动作完成」。旧工程如果出现预览能转、进游戏只动一下的情况，逐个选中原版人物的旋转步骤，点「等旋转完成再继续」，再从第一段旋转前按 F5 试玩。[旋转设置](docs/chs/software_usage.md#人物旋转预览)
 
 **在大地图上排路线。** 在「图片/标题显示 → 大地图行军」里点「在地图上点选路线」，依次选唐门、江陵、襄阳。开启自动寻路后，可在途中经过的六道峡插入骰子检定，让成功和失败接到不同剧情。[行军与途中检定](docs/chs/author_tools.md#在大地图上排路线和插入掷骰事件)
 
-**战役和决斗后可继续判断自定义旗标。** 战斗结束后直接回到同一作品预定的章节，战前设置的旗标仍然有效，包括作品覆盖的原版章节。请退出游戏，在「游戏与 MOD → 游戏配置」更新 Host 至 1.9.6，再启动游戏。已有 v3 作品无需重新导出。[跨章试玩方法](docs/chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](docs/chs/events_and_tasks.md#原版剧情续接与整章覆盖)
+**战役和决斗后可继续判断自定义旗标。** 战斗结束后直接回到同一作品预定的章节，战前设置的旗标仍然有效，包括作品覆盖的原版章节。请退出游戏，在「游戏与 MOD → 游戏配置」更新 Host 至 1.9.7，再启动游戏。已有 v3 作品无需重新导出。[跨章试玩方法](docs/chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](docs/chs/events_and_tasks.md#原版剧情续接与整章覆盖)
 
 **让原版剧情接上作品章节。** 在「设置下一章节」或「结束剧情」中打开[章节跳转设置](docs/chs/software_usage.md#原版剧情编辑与路线图)，选择作品章节和「立即跳转」。遇到卡住或菜单无响应时，从「帮助」[导出最近两小时的脱敏日志](docs/chs/software_usage.md#导出最近的编辑器日志)。
 
@@ -22,7 +24,7 @@
 
 在「素材管理 → 开发项目」[新建锻造和炼丹项目](docs/chs/software_usage.md#自定义开发与音效淡出)，设置等级、解锁提示与游戏列表可见性。需要额外逻辑时可接入 [C# 扩展](samples/development-csharp/README.md)。
 
-使用 1.9.6 进行实机调试前，退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认 Host 为 1.9.6 后重启。旧工程和 v3 作品可继续打开。
+使用 1.9.7 进行实机调试前，退出游戏，在「游戏与 MOD → 游戏配置」点击「更新游戏 Host」，确认 Host 为 1.9.7 后重启。旧工程和 v3 作品可继续打开。
 
 在「导出作品」中打开[智能压缩导出](docs/chs/software_usage.md#智能压缩导出)，可选无损、均衡或极限，先查看压缩前后的实际大小，再另存为新的 `.lommod`。原工程和素材保持不变。共享重复素材时，玩家需要 Host 1.8.5 或更高版本。
 
@@ -42,7 +44,7 @@
 
 [练习包源码](samples/custom-flags/README.md) · [用旗标做开门分支](docs/chs/software_usage.md#自定义旗标) · [检查舞台效果](docs/chs/software_usage.md#检查遮罩和短时演出) · [选择背景](docs/chs/author_tools.md#人物背景图片和声音) · [切换居中字体](docs/chs/author_tools.md#居中旁白换字体) · [用表单做共舞](docs/chs/user_content.md#脚本援助host-172) · [更新游戏 Host](docs/chs/windows_quick_start.md#升级到本版)
 
-[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.6/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.9.6/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.6) · [全部文档](docs/README.md)
+[国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.7/lom-editor.exe) · [GitHub 下载](https://github.com/mohui666/lom_modkit/releases/download/v1.9.7/lom-editor.exe) · [更新内容](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.7) · [全部文档](docs/README.md)
 
 [繁體中文](README.cht.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
