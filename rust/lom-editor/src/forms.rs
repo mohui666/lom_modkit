@@ -6066,6 +6066,26 @@ mod tests {
         assert_eq!(node["mode"], "character");
     }
     #[test]
+    fn new_rotation_waits_once_and_legacy_rotation_stays_nonblocking() {
+        let catalog = Catalog::new();
+        let mut turn = catalog.new_node("rotate", "turn".into());
+        assert_eq!(turn["wait_for_completion"], true);
+        turn["duration"] = json!(1.25);
+        for (setting, expected) in [(Some(true), 1), (Some(false), 0), (None, 0)] {
+            if let Some(value) = setting {
+                turn["wait_for_completion"] = json!(value);
+            } else {
+                turn.as_object_mut().unwrap().remove("wait_for_completion");
+            }
+            let story =
+                json!({"id":"main","start":"turn","nodes":[turn,{"id":"end","type":"end"}]});
+            let lua = lom_core::codegen::compile_story(&story, None, None, None).unwrap();
+            let after = lua.split_once("characters.Rotate(").unwrap().1;
+            assert_eq!(after.matches("wait(1.25)").count(), expected);
+        }
+    }
+
+    #[test]
     fn optional_boolean_can_be_explicitly_disabled_and_restored_to_default() {
         use egui::accesskit::Role;
         let catalog = Catalog::new();
