@@ -160,11 +160,14 @@ mod tests {
         assert_eq!(call.request, json!({"method":"selection"}));
         call.reply.send(json!({"ok":true,"node":"first"})).unwrap();
         assert_eq!(client.join().unwrap()["node"], "first");
-        drop(server);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
-            assert!(Instant::now() < deadline);
-            std::thread::sleep(Duration::from_millis(15));
-        }
+        // A blocking connect to a *closed* loopback port takes seconds on
+        // Windows. Observe worker shutdown first, then probe the listener.
+        drop(server._lifetime);
+        assert!(matches!(
+            server.incoming.recv_timeout(Duration::from_secs(3)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let addr = (Ipv4Addr::LOCALHOST, port).into();
+        assert!(TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_err());
     }
 }

@@ -386,8 +386,6 @@ impl Dialog {
         };
         let mut viewer = a.preview.for_another_project(Path::new("."));
         viewer.stage_only = true;
-        viewer.library = a.preview.library.clone();
-        viewer.mapping = a.preview.mapping.clone();
         viewer.resolution = a.preview.resolution;
         let ports = ports(s, at);
         let exit = usize::from(!ports.is_empty());

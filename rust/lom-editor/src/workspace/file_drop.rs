@@ -244,7 +244,7 @@ impl App {
             "{}",
             key("review.changed")
         );
-        let data = lom_core::validate::catalog_with_assets(&assets)?;
+        let data = lom_core::validate::catalog_view(&assets)?;
         lom_core::validate::validate_story_with_catalog(&story, &data)?;
         self.track();
         self.flush();

@@ -12,6 +12,43 @@ fn workspace(ctx: &egui::Context, path: &Path) -> Workspace {
 }
 
 #[test]
+fn tabs_share_checked_image_indices_and_propagate_refresh_at_the_same_path() {
+    let ctx = egui::Context::default();
+    let root = tempfile::tempdir().unwrap();
+    let mut work = workspace(&ctx, &root.path().join("workspace.json"));
+    let library = root.path().join("art");
+    std::fs::create_dir_all(library.join("assets")).unwrap();
+    let write = |name: &str| {
+        std::fs::write(library.join("assets").join(name), [1]).unwrap();
+        std::fs::write(
+            library.join("preview_map.json"),
+            json!({"characters": {}, "views": {"room":format!("assets/{name}")}}).to_string(),
+        )
+        .unwrap();
+    };
+    write("original.png");
+    work.tabs[0].app.preview.set_library(&library).unwrap();
+    let first = work.tabs[0].app.preview.mapping.clone();
+    work.open(Pending::NewAddon, &ctx);
+    assert_eq!(work.active, 1);
+    assert!(std::sync::Arc::ptr_eq(
+        &first,
+        &work.tabs[1].app.preview.mapping
+    ));
+    write("updated.png");
+    work.tabs[1].app.preview.set_library(&library).unwrap();
+    assert_eq!(first["views"]["room"], "assets/original.png");
+    work.switch(&ctx, 0);
+    let updated = &work.tabs[0].app.preview.mapping;
+    assert!(std::sync::Arc::ptr_eq(
+        updated,
+        &work.tabs[1].app.preview.mapping
+    ));
+    assert_eq!(updated["views"]["room"], "assets/updated.png");
+    assert_eq!(work.tabs[0].app.preview.library, library);
+}
+
+#[test]
 fn tab_controls_select_and_close_only_the_requested_project() {
     let ctx = egui::Context::default();
     let root = tempfile::tempdir().unwrap();

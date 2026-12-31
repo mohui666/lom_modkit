@@ -406,7 +406,14 @@ fn structured_elseif_paths_rejoin_without_falling_through_the_other_dialogue() {
             }
         }
     }
-    lom_core::native_flow::refresh_branch_labels(&mut story);
+    let mut chapters = lom_core::project::Stories::default();
+    chapters.insert("main".into(), story);
+    let _ = chapters.take_changes();
+    lom_core::native_flow::refresh_chapter_labels(&mut chapters, "main");
+    assert_eq!(chapters.take_changes().unwrap(), ["main".to_owned()].into());
+    lom_core::native_flow::refresh_chapter_labels(&mut chapters, "main");
+    assert!(chapters.take_changes().unwrap().is_empty());
+    let mut story = chapters.remove("main").unwrap();
     let branch = story["nodes"]
         .as_array_mut()
         .unwrap()
@@ -426,7 +433,7 @@ fn structured_elseif_paths_rejoin_without_falling_through_the_other_dialogue() {
         .iter()
         .find(|node| node["type"] == "native_branch")
         .unwrap();
-    assert!(branch["_editor"]["native_condition"].is_null());
+    assert!(branch["_editor"].get("native_condition").is_none());
     assert_eq!(branch["_editor"]["note"], "作者备注");
 }
 
@@ -446,6 +453,22 @@ fn structured_locals_keep_nested_shadowing_and_empty_chapters_are_valid() {
 }
 
 #[test]
+fn normalizing_one_link_never_reassigns_an_earlier_origin() {
+    let story = json!({"vanilla_import":{"schema":2,"origins":[{"node":{"goto":"c"}}]},"nodes":[
+        {"type":"say","id":"a","_editor":{"vanilla_origin":0}},
+        {"type":"say","id":"b","goto":"c","_editor":{"vanilla_origin":0}},
+        {"type":"end","id":"c"}
+    ]});
+    let mut single = story.clone();
+    lom_core::native_flow::normalize_linear_link(&mut single, 1);
+    assert!(single["nodes"][1].get("goto").is_none());
+    assert_eq!(single["vanilla_import"], story["vanilla_import"]);
+    let mut full = story;
+    assert_eq!(lom_core::native_flow::normalize_linear_links(&mut full), 1);
+    assert_eq!(single, full);
+}
+
+#[test]
 fn copied_option_declarations_get_new_cells_without_rebinding_outer_variables() {
     let source="local amount=1\nlocal options={}\noptions[1]=\"A\"\noptions[2]=\"B\"\nlocal selected=choose(options)\nmark(amount+selected)\n";
     let story = vanilla_import::import(source, "main", "test", "DEMO", &BTreeMap::new()).unwrap();
@@ -455,7 +478,8 @@ fn copied_option_declarations_get_new_cells_without_rebinding_outer_variables() 
     lom_core::native_flow::rebind_copied_locals(&mut copied, &story);
     let ops = copied[0]["operations"].as_array().unwrap();
     let table = ops[0]["target"]["symbol"].clone();
-    assert_ne!(table, "v1");
+    assert_eq!(table, "copied_v1");
+    assert_eq!(ops[3]["target"]["symbol"], "copied_v2");
     assert_eq!(ops[1]["target"]["object"]["symbol"], table);
     assert_eq!(ops[3]["value"]["args"][0]["symbol"], table);
     assert_eq!(ops[4]["expression"]["args"][0]["left"]["symbol"], "v0");

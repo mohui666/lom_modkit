@@ -181,7 +181,7 @@ fn project_plan(
             links.insert(format!("{} → {chapter}", id(e)));
         }
     }
-    let check = lom_core::validate::catalog_with_assets(&p.assets)
+    let check = lom_core::validate::catalog_view(&p.assets)
         .and_then(|catalog| lom_core::validate::validate_story_with_catalog(&next, &catalog))
         .and_then(|_| compile_with_assets(p, &next));
     if let Err(e) = check {

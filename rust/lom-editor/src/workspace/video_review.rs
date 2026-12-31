@@ -175,9 +175,14 @@ impl Review {
     }
     pub(super) fn dismiss(&mut self) {
         self.open = false;
-        self.pause_movie();
+        self.suspend();
         self.loading = None;
         self.loading_previous = None;
+    }
+    pub(super) fn suspend(&mut self) {
+        self.playback = None;
+        self.now = Pane::default();
+        self.then = Pane::default();
     }
     fn pause_movie(&mut self) {
         self.playback = None;

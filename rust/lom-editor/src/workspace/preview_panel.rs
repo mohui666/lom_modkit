@@ -964,6 +964,10 @@ impl App {
                         self.selected,
                         self.graph_layout_revision,
                         coverage,
+                        self.last
+                            .stories
+                            .get(&self.current)
+                            .filter(|_| self.screenshot.is_none()),
                     ) {
                         self.selected = i;
                         self.multiselect.clear();

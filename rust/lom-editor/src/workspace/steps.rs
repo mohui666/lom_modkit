@@ -1,9 +1,19 @@
 //! Step selection, insertion, clipboard and reordering.
 use super::*;
 
+fn fresh_id(prefix: &str, taken: impl Fn(&str) -> bool) -> String {
+    (1..)
+        .map(|n| format!("{prefix}{n}"))
+        .find(|id| !taken(id))
+        .unwrap()
+}
+
 impl App {
     pub(super) fn new_story_node(&self, kind: &str) -> Value {
-        let mut node = self.catalog.new_node(kind, self.next_id(kind));
+        self.story_node_with_id(kind, self.next_id(kind))
+    }
+    fn story_node_with_id(&self, kind: &str, id: String) -> Value {
+        let mut node = self.catalog.new_node(kind, id);
         if kind == "say" {
             self.authoring_lab
                 .inherit_line(self.story(), self.selected, &mut node);
@@ -39,17 +49,14 @@ impl App {
 
     pub(super) fn next_id(&self, kind: &str) -> String {
         let s = self.story();
-        let ids: BTreeSet<_> = s["nodes"]
+        let ids: std::collections::HashSet<_> = s["nodes"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|n| n["id"].as_str())
             .chain(lom_core::authoring_lab::parked_ids(s))
             .collect();
-        (1..)
-            .map(|n| format!("{kind}{n}"))
-            .find(|s| !ids.contains(s.as_str()))
-            .unwrap()
+        fresh_id(kind, |s| ids.contains(s))
     }
     pub(super) fn add_node(&mut self, kind: &str) {
         crate::editor_log::operation!("steps.add_node");
@@ -73,8 +80,15 @@ impl App {
             self.error = Some(crate::error_ui::capture(error));
             return;
         }
+        self.track();
         self.flush();
-        let mut node = self.new_story_node(kind);
+        let id = {
+            let view = self.chapter_view();
+            let parked = lom_core::authoring_lab::parked_ids(self.story())
+                .collect::<std::collections::HashSet<_>>();
+            fresh_id(kind, |s| view.contains_id(s) || parked.contains(s))
+        };
+        let mut node = self.story_node_with_id(kind, id);
         if let Some(Value::Object(preset)) = preset {
             let fields = node.as_object_mut().unwrap();
             if kind == "develop" && preset.get("library") == Some(&Value::Bool(true)) {
@@ -96,6 +110,7 @@ impl App {
         if kind == "say" && self.route_new_dialogue(&node) {
             return;
         }
+        let split = lom_core::native_instructions::needs_split(&node);
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             self.error = Some("章节缺少步骤".into());
             return;
@@ -115,10 +130,15 @@ impl App {
             node["goto"] = anchor["goto"].clone();
             story["nodes"][self.selected]["goto"] = node["id"].clone();
         }
+        let previous_len = story["nodes"].as_array().map_or(0, Vec::len);
         match insert_nodes_after(story, self.selected, vec![node]) {
             Ok(at) => {
                 self.authoring_lab
                     .remember_add(&self.current, &story["nodes"][at]);
+                let count = story["nodes"].as_array().unwrap().len() - previous_len;
+                if !split {
+                    self.track_insertion(at, count);
+                }
                 self.selected = at;
                 self.multiselect.clear();
                 self.selection_anchor = Some((self.current.clone(), at));
@@ -158,7 +178,9 @@ impl App {
         if self.clipboard.is_empty() {
             return;
         }
+        self.track();
         self.flush();
+        let view = self.chapter_view();
         let mut clones = self.clipboard.clone();
         echo::rekey(&mut clones);
         if clones.iter().any(|n| n["type"] == "death") {
@@ -190,21 +212,17 @@ impl App {
             self.error = Some(crate::error_ui::capture(error));
             return;
         }
-        let mut used: BTreeSet<String> = story["nodes"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|n| n["id"].as_str().map(str::to_owned))
-            .chain(lom_core::authoring_lab::parked_ids(story).map(str::to_owned))
-            .collect();
+        let mut reserved: std::collections::HashSet<std::borrow::Cow<'_, str>> =
+            lom_core::authoring_lab::parked_ids(story)
+                .map(std::borrow::Cow::Borrowed)
+                .collect();
         let mut map = BTreeMap::new();
         for n in &mut clones {
             let old = n["id"].as_str().unwrap_or("node").to_owned();
-            let id = (1..)
-                .map(|i| format!("{old}_copy{i}"))
-                .find(|v| !used.contains(v))
-                .unwrap();
-            used.insert(id.clone());
+            let id = fresh_id(&format!("{old}_copy"), |s| {
+                view.contains_id(s) || reserved.contains(s)
+            });
+            reserved.insert(std::borrow::Cow::Owned(id.clone()));
             map.insert(old, id.clone());
             n["id"] = id.into();
             if let Some(editor) = n.get_mut("_editor").and_then(Value::as_object_mut) {
@@ -216,6 +234,7 @@ impl App {
                 n.as_object_mut().unwrap().remove("resume_original");
             }
         }
+        drop(view);
         let mut batches = BTreeMap::<String, String>::new();
         for n in &mut clones {
             retarget(n, &map);
@@ -232,6 +251,9 @@ impl App {
             }
         }
         lom_core::native_flow::rebind_copied_locals(&mut clones, story);
+        let split = clones
+            .iter()
+            .any(lom_core::native_instructions::needs_split);
         let previous_len = story["nodes"].as_array().map_or(0, Vec::len);
         let Some(story) = self.project.stories.get_mut(&self.current) else {
             self.error = Some("章节缺少步骤".into());
@@ -243,6 +265,9 @@ impl App {
                 self.selection_anchor = Some((self.current.clone(), at));
                 let count = story["nodes"].as_array().unwrap().len() - previous_len;
                 self.multiselect = (at..at + count).collect();
+                if !split {
+                    self.track_insertion(at, count);
+                }
             }
             Err(error) => self.error = Some(crate::error_ui::capture(error)),
         }

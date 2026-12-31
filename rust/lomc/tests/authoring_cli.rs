@@ -121,7 +121,10 @@ fn summaries_require_an_output_and_unmatched_catalog_entries_stay_empty() {
     assert_eq!(code, 0, "{summary}");
     assert_eq!(summary["counts"]["chapters"], 1);
     assert_eq!(summary["counts"]["nodes"], 2);
-    assert!(lom_core::load_json(output).unwrap()["project"]["stories"]["main"]["nodes"].is_array());
+    let read = lom_core::load_json(output).unwrap();
+    let stories = read["project"]["stories"].as_object().unwrap();
+    assert_eq!(stories.len(), 1);
+    assert_eq!(stories["main"]["nodes"].as_array().unwrap().len(), 2);
     let (code, error) = cli(&["schema", "nodes", "--filter", "show"]);
     assert_eq!(code, 1);
     assert_eq!(error["ok"], false);
@@ -131,13 +134,19 @@ fn summaries_require_an_output_and_unmatched_catalog_entries_stay_empty() {
         "--filter",
         "__no_catalog_entry_7f6382__",
     ]);
-    assert_eq!(code, 0);
-    for (key, value) in catalog.as_object().unwrap() {
-        match value {
-            Value::Array(rows) => assert!(rows.is_empty(), "{key}"),
-            Value::Object(rows) => assert!(rows.is_empty(), "{key}"),
-            _ => assert_eq!(key, "schema"),
-        }
+    assert_eq!(code, 0, "{catalog}");
+    // Missing sections and an empty object must not pass as "no matches".
+    let original = lom_core::validate::editor_data().as_object().unwrap();
+    let filtered = catalog.as_object().unwrap();
+    assert_eq!(filtered.len(), original.len());
+    assert_eq!(catalog["schema"], 3);
+    for (key, value) in original {
+        let expected = match value {
+            Value::Array(_) => json!([]),
+            Value::Object(_) => json!({}),
+            metadata => metadata.clone(),
+        };
+        assert_eq!(filtered.get(key), Some(&expected), "{key}");
     }
 }
 #[test]

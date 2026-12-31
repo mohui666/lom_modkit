@@ -153,6 +153,7 @@ pub(crate) fn render(command: &str, request: &Value, base: &Path) -> Result<Valu
     eframe::run_native(
         "舞台图片导出",
         eframe::NativeOptions {
+            renderer: eframe::Renderer::Glow,
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([width as f32, height as f32])
                 .with_visible(false)

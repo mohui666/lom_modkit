@@ -65,6 +65,20 @@ pub fn follows_next(node: &Value) -> bool {
 }
 
 pub fn successors(story: &Value, index: usize) -> Vec<String> {
+    collect_successors(story, index, str::to_owned)
+}
+
+/// Borrow identifiers while building a graph. All callers share the same
+/// ordering, fallthrough, duplicate and original-resume rules.
+pub fn successor_ids(story: &Value, index: usize) -> Vec<&str> {
+    collect_successors(story, index, |id| id)
+}
+
+fn collect_successors<'a, T: Ord>(
+    story: &'a Value,
+    index: usize,
+    convert: impl Fn(&'a str) -> T,
+) -> Vec<T> {
     let ns = nodes(story);
     let Some(node) = ns.get(index) else {
         return vec![];
@@ -73,9 +87,9 @@ pub fn successors(story: &Value, index: usize) -> Vec<String> {
     // Linear lines have at most one successor. Keep the same lexicographic
     // order and de-duplication for choices without allocating a tree per step.
     let mut out = Vec::new();
-    let mut add = |v: &Value| {
+    let mut add = |v: &'a Value| {
         if let Some(target) = v.as_str().filter(|s| !s.is_empty()) {
-            out.push(target.to_string());
+            out.push(convert(target));
         }
     };
     add(&node["goto"]);

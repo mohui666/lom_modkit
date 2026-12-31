@@ -20,8 +20,8 @@ impl Request {
 #[derive(Clone)]
 struct DetailImage {
     source: String,
-    thumbnail: egui::TextureId,
-    texture: TextureHandle,
+    limit: usize,
+    texture: egui::TextureId,
     source_pixels: Vec2,
     limited: bool,
 }
@@ -94,29 +94,96 @@ fn viewer_text(name: &str) -> String {
     crate::i18n::key(&format!("preview.viewer.{name}"))
 }
 
+fn decode_detail(source: AssetSource<'_>, limit: usize) -> anyhow::Result<assets::Pixels> {
+    const MAX_FILE: u64 = 32 * 1024 * 1024;
+    let bytes = match &source {
+        AssetSource::Project(asset) => asset.len(),
+        AssetSource::Library(file) => std::fs::metadata(file)?.len(),
+    };
+    anyhow::ensure!(bytes <= MAX_FILE, "{}", viewer_text("too_large"));
+    let bytes = source.bytes()?;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_FILE,
+        "{}",
+        viewer_text("too_large")
+    );
+    let image = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()?
+        .decode()?;
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    let source_size = [width, height];
+    // Keep at least half the preview budget available for the live stage.
+    // Retain native resolution for wide or tall images when their area fits.
+    let max_pixels = TEXTURE_CACHE_BYTES / 8;
+    let area_scale = (max_pixels as f64 / (width as f64 * height as f64)).sqrt();
+    let image =
+        if width.max(height) > limit && limit as f64 <= width.max(height) as f64 * area_scale {
+            // Use the integer limit directly. Re-multiplying a rounded ratio
+            // can lose a pixel along the longest axis of a thin image.
+            image.thumbnail(limit as u32, limit as u32)
+        } else if area_scale < 1.0 {
+            image.thumbnail(
+                ((width as f64 * area_scale) as u32).max(1),
+                ((height as f64 * area_scale) as u32).max(1),
+            )
+        } else {
+            image
+        }
+        .into_rgba8();
+    let size = [image.width() as usize, image.height() as usize];
+    Ok(assets::Pixels {
+        image: Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+            size,
+            image.as_raw(),
+        )),
+        filter: None,
+        source_size,
+        opaque: uv(),
+        gif: None,
+    })
+}
+
 impl Preview {
     pub(super) fn open_image_viewer(&self, ctx: &egui::Context, request: Request) {
         ctx.data_mut(|data| data.insert_temp(egui::Id::new(VIEWER_REQUEST), request));
         ctx.request_repaint();
     }
 
-    /// The ordinary preview texture is deliberately capped at 1600 pixels.
-    /// A detail view keeps just its current full-resolution image, invalidated
-    /// by that existing texture cache's content identity.
+    /// Keep only texture IDs in widget memory. All handles (including large
+    /// details) must be owned and evicted by the same preview cache.
     fn detail_image(
-        &self,
+        &mut self,
         ctx: &egui::Context,
         project: &Project,
         request: &Request,
         thumbnail: &TextureHandle,
         slot: egui::Id,
-    ) -> anyhow::Result<DetailImage> {
+    ) -> anyhow::Result<Option<DetailImage>> {
         let source = request.identity();
-        let cached = ctx.data_mut(|data| data.get_temp::<DetailImage>(slot));
-        if let Some(cached) =
-            cached.filter(|image| image.source == source && image.thumbnail == thumbnail.id())
+        let limit = ctx.input(|input| input.max_texture_side);
+        let key = format!("detail:{:?}:{limit}", thumbnail.id());
+        self.tick += 1;
+        if let Some(entry) = self.cache.get_mut(&key) {
+            entry.touched = self.tick;
+            let [width, height] = entry.source_size;
+            let loaded = DetailImage {
+                source,
+                limit,
+                texture: entry.texture.id(),
+                source_pixels: Vec2::new(width as f32, height as f32),
+                limited: entry.texture.size() != entry.source_size,
+            };
+            ctx.data_mut(|data| data.insert_temp(slot, loaded.clone()));
+            return Ok(Some(loaded));
+        }
+        if let Some(hit) = ctx
+            .data_mut(|data| data.get_temp::<DetailImage>(slot))
+            .filter(|item| {
+                item.source == source && item.limit == limit && item.texture == thumbnail.id()
+            })
         {
-            return Ok(cached);
+            return Ok(Some(hit));
         }
         if self.camera_filter == filters::Settings::default()
             && self.cache.values().any(|cached| {
@@ -126,15 +193,15 @@ impl Preview {
             let [width, height] = thumbnail.size();
             let loaded = DetailImage {
                 source,
-                thumbnail: thumbnail.id(),
-                texture: thumbnail.clone(),
+                limit,
+                texture: thumbnail.id(),
                 source_pixels: Vec2::new(width as f32, height as f32),
                 limited: false,
             };
             ctx.data_mut(|data| data.insert_temp(slot, loaded.clone()));
-            return Ok(loaded);
+            return Ok(Some(loaded));
         }
-        let (_, bytes, _) = self
+        let (_, asset, _) = self
             .asset(
                 project,
                 &request.lookup,
@@ -142,51 +209,55 @@ impl Preview {
                 &request.portrait,
             )
             .ok_or_else(|| anyhow::anyhow!(viewer_text("unavailable")))?;
-        let bytes = bytes.bytes()?;
-        anyhow::ensure!(
-            bytes.len() <= 32 * 1024 * 1024,
-            "{}",
-            viewer_text("too_large")
-        );
-        let image = image::ImageReader::new(std::io::Cursor::new(bytes))
-            .with_guessed_format()?
-            .decode()?;
-        let source_pixels = Vec2::new(image.width() as f32, image.height() as f32);
-        let limit = ctx.input(|input| input.max_texture_side) as u32;
-        let limited = image.width() > limit || image.height() > limit;
-        let image = if limited {
-            image.thumbnail(limit, limit)
+        let pixels = if let Some(loader) = &mut self.image_loader {
+            let source = assets::LoadSource::from(asset);
+            match loader.load(ctx, &key, move || {
+                decode_detail(source.source(), limit).map_err(crate::error_ui::capture)
+            }) {
+                assets::Load::Pending => return Ok(None),
+                assets::Load::Missing(error) => anyhow::bail!(error),
+                assets::Load::Ready(pixels) => pixels,
+            }
         } else {
-            image
-        }
-        .into_rgba8();
-        let size = [image.width() as usize, image.height() as usize];
-        let texture =
-            if thumbnail.size() == size && self.camera_filter == filters::Settings::default() {
-                // Images already cached at source resolution need no duplicate
-                // upload. Keep their shared texture identity when switching actors.
-                thumbnail.clone()
-            } else {
-                let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-                ctx.load_texture(
-                    format!("detail:{source}"),
-                    pixels,
-                    egui::TextureOptions::LINEAR,
-                )
-            };
+            decode_detail(asset, limit)?
+        };
+        let [width, height] = pixels.source_size;
+        let limited = pixels.source_size != pixels.image.size;
+        let id = if thumbnail.size() == pixels.image.size
+            && self.camera_filter == filters::Settings::default()
+        {
+            thumbnail.id()
+        } else {
+            let bytes = pixels.image.pixels.len() * 4;
+            let texture = ctx.load_texture(&key, pixels.image, egui::TextureOptions::LINEAR);
+            let id = texture.id();
+            self.store_texture(
+                key,
+                Cached {
+                    texture,
+                    gif: None,
+                    filter_image: None,
+                    opaque: uv(),
+                    source_size: pixels.source_size,
+                    bytes,
+                    touched: self.tick,
+                },
+            );
+            id
+        };
         let loaded = DetailImage {
             source,
-            thumbnail: thumbnail.id(),
-            texture,
-            source_pixels,
+            limit,
+            texture: id,
+            source_pixels: Vec2::new(width as f32, height as f32),
             limited,
         };
         ctx.data_mut(|data| data.insert_temp(slot, loaded.clone()));
-        Ok(loaded)
+        Ok(Some(loaded))
     }
 
     pub(super) fn portrait_image_viewer(
-        &self,
+        &mut self,
         ui: &mut egui::Ui,
         project: &Project,
         request: Request,
@@ -194,7 +265,10 @@ impl Preview {
     ) {
         let slot = ui.id().with("portrait-detail-texture");
         match self.detail_image(ui.ctx(), project, &request, &thumbnail, slot) {
-            Ok(image) => {
+            Ok(None) => {
+                ui.spinner();
+            }
+            Ok(Some(image)) => {
                 let expand = image_view(ui, &image, "portrait-detail-canvas", true);
                 if expand {
                     self.open_image_viewer(ui.ctx(), request);
@@ -238,7 +312,10 @@ impl Preview {
                 ) {
                     let slot = request_id.with("detail-texture");
                     match self.detail_image(ctx, project, &request, &thumbnail, slot) {
-                        Ok(image) => {
+                        Ok(None) => {
+                            ui.spinner();
+                        }
+                        Ok(Some(image)) => {
                             image_view(ui, &image, "detail-window-canvas", false);
                         }
                         Err(error) => {
@@ -363,7 +440,7 @@ fn image_view(ui: &mut egui::Ui, image: &DetailImage, name: &str, allow_expand: 
     }
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, Color32::from_rgb(18, 21, 31));
-    painter.image(image.texture.id(), image_rect, uv(), Color32::WHITE);
+    painter.image(image.texture, image_rect, uv(), Color32::WHITE);
     ui.data_mut(|data| data.insert_temp(state_id, state));
     expand
 }
@@ -468,8 +545,14 @@ mod tests {
                         &thumbnail,
                         egui::Id::new("detail-test"),
                     )
+                    .unwrap()
                     .unwrap();
-                assert_eq!(detail.texture.size(), [2100, 1200]);
+                let entry = preview
+                    .cache
+                    .values()
+                    .find(|e| e.texture.id() == detail.texture)
+                    .unwrap();
+                assert_eq!(entry.texture.size(), [2100, 1200]);
                 assert_eq!(detail.source_pixels, Vec2::new(2100.0, 1200.0));
                 assert!(!detail.limited);
             },
@@ -484,6 +567,110 @@ mod tests {
         );
         assert!(preview.layout_edit.is_none());
         assert!(preview.mood_edit.is_none());
+    }
+
+    #[test]
+    fn interactive_details_use_the_pool_and_release_handles_on_reset() {
+        let ctx = egui::Context::default();
+        let project = synthetic_project([1700, 4]);
+        let snapshot = Arc::new(project.assets.clone());
+        let mut view = Preview::new(Path::new("."));
+        let request = Request {
+            lookup: "user:view".into(),
+            character: false,
+            portrait: String::new(),
+            label: "test".into(),
+        };
+        let thumbnail = ctx.load_texture(
+            "small",
+            egui::ColorImage::filled([16, 1], Color32::WHITE),
+            egui::TextureOptions::LINEAR,
+        );
+        let slot = egui::Id::new("detail");
+        let load = |view: &mut Preview| {
+            view.prepare_images(&snapshot, true);
+            view.detail_image(&ctx, &project, &request, &thumbnail, slot)
+                .unwrap()
+        };
+        assert!(load(&mut view).is_none());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let detail = loop {
+            if let Some(detail) = load(&mut view) {
+                break detail;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_ne!(detail.texture, thumbnail.id());
+        assert_eq!(detail.source_pixels, Vec2::new(1700.0, 4.0));
+        assert_eq!(load(&mut view).unwrap().texture, detail.texture);
+        assert_eq!(view.cache_bytes, 1700 * 4 * 4);
+        view.reset_images();
+        assert_eq!(view.cache_bytes, 0);
+        assert!(load(&mut view).is_none());
+
+        let (_, source, _) = view.asset(&project, &request.lookup, false, "").unwrap();
+        let limited = decode_detail(source, 128).unwrap();
+        assert_eq!(limited.source_size, [1700, 4]);
+        assert_eq!(limited.image.size, [128, 1]);
+    }
+
+    #[test]
+    #[ignore = "same-input image browser CPU timing"]
+    fn measure_image_browser() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let mut preview = Preview::new(Path::new("."));
+        let project = Project::new();
+        let catalog = crate::forms::Catalog::new();
+        let node = serde_json::json!({"type":"picture","kind":"item"});
+        let mut events = Vec::new();
+        let mut times = Vec::new();
+        for i in 0..34 {
+            let started = std::time::Instant::now();
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 800.))),
+                    events: std::mem::take(&mut events),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let options = catalog.shared_options("story_picture", &node);
+                        assert!(options.len() > 200);
+                        preview.image_browser(ui, &project, &options, "", true);
+                    });
+                },
+            );
+            let elapsed = started.elapsed().as_secs_f64() * 1e3;
+            let tree = output.platform_output.accesskit_update.unwrap();
+            if i == 0 {
+                let label = crate::i18n::key("editor.preview.browse_images");
+                let target = tree
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.label() == Some(label.as_str()))
+                    .unwrap()
+                    .0;
+                events.push(egui::Event::AccessKitActionRequest(
+                    egui::accesskit::ActionRequest {
+                        action: egui::accesskit::Action::Click,
+                        target,
+                        data: None,
+                    },
+                ));
+            }
+            if i >= 4 {
+                assert!(tree
+                    .nodes
+                    .iter()
+                    .any(|(_, n)| n.label() == Some(viewer_text("open").as_str())));
+                times.push(elapsed);
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        println!("BROWSER median_ms={:.3} p95_ms={:.3}", times[15], times[28]);
     }
 
     #[test]
@@ -565,7 +752,7 @@ mod tests {
             })
             .unwrap();
         assert!(opened.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Mesh(mesh) if mesh.texture_id == image.texture.id())));
+            egui::Shape::Mesh(mesh) if mesh.texture_id == image.texture)));
         assert_eq!(
             ctx.data_mut(|data| data.get_temp::<Request>(egui::Id::new(VIEWER_REQUEST)))
                 .unwrap()
@@ -589,8 +776,8 @@ mod tests {
         let texture = ctx.load_texture("synthetic-view", pixels, egui::TextureOptions::LINEAR);
         let image = DetailImage {
             source: "synthetic".into(),
-            thumbnail: texture.id(),
-            texture,
+            limit: 4096,
+            texture: texture.id(),
             source_pixels: Vec2::new(800.0, 600.0),
             limited: false,
         };

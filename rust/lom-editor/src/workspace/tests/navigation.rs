@@ -162,7 +162,7 @@ fn manual_editor_performance_check() {
         std::hint::black_box(app.dirty());
     });
     measure("change_tracking", 30, || app.track());
-    let node = app.story().clone()["nodes"][0].clone();
+    let node = app.story()["nodes"][0].clone();
     measure("character_options", 30, || {
         std::hint::black_box(app.catalog.options("character_group", &node, &[], &[]));
     });
@@ -192,6 +192,7 @@ fn manual_editor_performance_check() {
         std::hint::black_box(app.dirty());
     });
     app.view = View::Graph;
+    draw_ready(&ctx, &mut app, draw);
     for _ in 0..3 {
         draw(&mut app);
     }
@@ -200,6 +201,8 @@ fn manual_editor_performance_check() {
         app.track();
         std::hint::black_box(app.dirty());
     });
+    assert!(!app.dirty() && app.undo.is_empty());
+    assert_eq!(app.story()["nodes"][0], node);
 }
 #[test]
 fn game_bookmarks_locate_dialogue_preserve_edits_and_use_the_unsaved_project_guard() {

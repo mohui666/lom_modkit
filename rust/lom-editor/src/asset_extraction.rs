@@ -251,12 +251,17 @@ fn mapping_files(mapping: &Value) -> Result<Vec<&Value>> {
 }
 
 pub(crate) fn validate_mapping(root: &Path, mapping: &Value) -> Result<()> {
-    for value in mapping_files(mapping)? {
+    let files = mapping_files(mapping)?;
+    let base = lom_core::package::ConfinedRoot::new(root)?;
+    let mut seen = std::collections::HashSet::with_capacity(files.len());
+    for value in files {
         let name = value.as_str().context("图片路径格式不正确")?;
+        if !seen.insert(name) {
+            continue;
+        }
         lom_core::package::canonical_archive_name(name)?;
         ensure!(name.starts_with("assets/"), "图片路径超出素材目录");
-        lom_core::package::resolve_confined_file(root, &root.join(name))?;
-        ensure!(root.join(name).is_file(), "提取结果缺少图片：{name}");
+        base.resolve(&root.join(name))?;
     }
     Ok(())
 }

@@ -23,8 +23,6 @@ mod forms;
 mod game_flags;
 mod game_setup;
 mod gif_preview;
-mod march_event;
-mod march_map;
 mod graph_edges;
 mod help;
 mod http_download;
@@ -32,6 +30,8 @@ mod i18n;
 mod initial_setup;
 mod json;
 mod macos_window;
+mod march_event;
+mod march_map;
 mod native_forms;
 mod persistence;
 mod play_bundle;
@@ -42,6 +42,7 @@ mod preview_layout;
 mod preview_report;
 mod route_map;
 mod shell;
+mod spatial;
 mod stage_export;
 mod standalone_smoke;
 mod tool_report;
@@ -49,12 +50,35 @@ mod tools_panel;
 mod vanilla_panel;
 mod video_render;
 mod video_worker;
+mod workers;
 mod workspace;
+
+// Unit tests must not load a developer's installed libraries, preferences,
+// recoveries or recent projects. Tests of real data pass explicit paths.
+#[cfg(test)]
+fn test_profile() -> std::path::PathBuf {
+    thread_local! {
+        static ROOT: tempfile::TempDir = tempfile::tempdir().expect("test profile");
+    }
+    ROOT.with(|dir| dir.path().to_owned())
+}
+
+#[test]
+fn wgpu_renderer_has_a_native_device_backend() {
+    // eframe default-features=false otherwise builds only the wgpu API.
+    let enabled = wgpu::Instance::enabled_backend_features();
+    #[cfg(windows)]
+    assert!(enabled.contains(wgpu::Backends::DX12));
+    #[cfg(target_os = "macos")]
+    assert!(enabled.contains(wgpu::Backends::METAL));
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    assert!(enabled.contains(wgpu::Backends::VULKAN));
+}
 
 fn main() -> eframe::Result {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
-        println!("活侠传剧情编辑器 {}\n用法：lom-editor [工程目录/JSON/lommod/ZIP/7z]\n  --cli <命令>               执行 CLI，不打开编辑器\n  --cli automation-schema    查询素材、舞台出图、试玩和开发扩展接口\n  --cli appearance [schema|list|targets|请求.json] --json   编辑器配色、贴图与主题管理\n  --cli csharp-export/csharp-build/csharp-install <请求.json> --json\n  --cli dev-project <请求.json> --json   工程差异、合并、增量编辑与复现\n  --cli sdk -o <新目录>      导出 Python SDK 和 VS Code 扩展\n  --export-recent-logs       导出最近 2 小时的脱敏编辑器日志 ZIP\n  --smoke-preview <工程>     编译、表单与离线模拟检查（不渲染画面）\n  --help / --version         显示帮助／版本", env!("CARGO_PKG_VERSION"));
+        println!("活侠传剧情编辑器 {}\n用法：lom-editor [工程目录/JSON/lommod/ZIP/7z]\n  --renderer glow|wgpu    选择编辑器渲染后端，默认 glow\n  --cli <命令>               执行 CLI，不打开编辑器\n  --cli automation-schema    查询素材、舞台出图、试玩和开发扩展接口\n  --cli appearance [schema|list|targets|请求.json] --json   编辑器配色、贴图与主题管理\n  --cli csharp-export/csharp-build/csharp-install <请求.json> --json\n  --cli dev-project <请求.json> --json   工程差异、合并、增量编辑与复现\n  --cli sdk -o <新目录>      导出 Python SDK 和 VS Code 扩展\n  --export-recent-logs       导出最近 2 小时的脱敏编辑器日志 ZIP\n  --smoke-preview <工程>     编译、表单与离线模拟检查（不渲染画面）\n  --help / --version         显示帮助／版本", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     if matches!(args.first().map(String::as_str), Some("--version" | "-V")) {

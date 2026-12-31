@@ -879,6 +879,7 @@ mod tests {
         assert_eq!(t.voices.len(), 2);
         t.last_tick = Some(Instant::now() - Duration::from_millis(500));
         update(&mut t, &p, true);
+        assert_eq!(t.voices.len(), 2, "both tracks must survive the half-fade");
         assert!(t.voices.iter().all(|v| (v.gain - 0.5).abs() < 0.05));
         let output = render(&mut samples, 400);
         assert!((output - 0.09375).abs() < 0.015, "{output}");
@@ -954,6 +955,8 @@ mod tests {
                     .map(Path::to_path_buf)
             })
             .collect();
+        assert_eq!(cache.len(), 3, "music, environment, and the reused effect");
+        assert!(cache.iter().all(|path| path.is_file()));
         timeline.enter("main", &json!({"id":"stop","type":"music","op":"stop"}));
         update(&mut timeline, &project, true);
         assert!(render(&mut source, 160).abs() < 0.0001);

@@ -1,6 +1,7 @@
 //! Document snapshots, dirty state and undo/redo.
 use super::*;
 use crate::json::same as same_json;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 // Share small node blocks between edits. Contiguous values keep large-chapter
@@ -10,6 +11,7 @@ pub(super) struct ChapterView {
     chapter: String,
     sections: Value,
     pub(super) ids: Vec<String>,
+    id_set: std::sync::OnceLock<HashSet<String>>,
     pub(super) rows: Vec<authoring::Row>,
     pub(super) sections_error: Option<String>,
 }
@@ -21,7 +23,7 @@ pub(super) struct StepSearch {
 type SnapshotBlocks = Arc<Vec<Arc<Vec<Value>>>>;
 
 #[derive(Clone, Debug)]
-pub(super) struct StorySnapshot {
+pub(crate) struct StorySnapshot {
     fields: Arc<Value>,
     nodes: Option<SnapshotBlocks>,
     origins: Option<SnapshotBlocks>,
@@ -128,6 +130,44 @@ fn common_prefix(a: &SnapshotBlocks, b: &SnapshotBlocks) -> usize {
             .count()
 }
 
+fn same_suffix(a: &SnapshotBlocks, b: &SnapshotBlocks, rows: usize) -> bool {
+    let shared = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(left, right)| Arc::ptr_eq(left, right))
+        .count();
+    let remaining =
+        rows.saturating_sub(a[a.len() - shared..].iter().map(|block| block.len()).sum());
+    a[..a.len() - shared]
+        .iter()
+        .rev()
+        .flat_map(|block| block.iter().rev())
+        .zip(
+            b[..b.len() - shared]
+                .iter()
+                .rev()
+                .flat_map(|block| block.iter().rev()),
+        )
+        .take(remaining)
+        .take_while(|(left, right)| same_json(left, right))
+        .count()
+        == remaining
+}
+
+// Older structured imports keep explicit jumps even on adjacent rows.
+// Inserting there removes the jump from the row and sometimes its origin.
+fn removed_link(before: &Value, after: &Value, target: &Value) -> bool {
+    before.get("goto") == Some(target)
+        && after.get("goto").is_none()
+        && before
+            .as_object()
+            .zip(after.as_object())
+            .is_some_and(|(a, b)| {
+                a.len() == b.len() + 1 && b.iter().all(|(k, v)| a.get(k) == Some(v))
+            })
+}
+
 fn share_blocks(values: &[Value], old: Option<&SnapshotBlocks>) -> SnapshotBlocks {
     let Some(old) = old else {
         return Arc::new(capture_blocks(values, &[]));
@@ -171,6 +211,38 @@ fn equal_fields_except(a: &Value, b: &Value, excluded: &str) -> bool {
 impl Eq for StorySnapshot {}
 
 impl ChapterView {
+    pub(super) fn contains_id(&self, id: &str) -> bool {
+        self.id_set
+            .get_or_init(|| self.ids.iter().cloned().collect())
+            .contains(id)
+    }
+
+    // Without section headers the rows contain only consecutive indices.
+    // Extend their tail and splice just the new names into the directory.
+    fn insert_rows(&mut self, at: usize, nodes: &[Value]) -> bool {
+        if self.sections.as_array().is_some_and(|s| !s.is_empty())
+            || self.rows.len() != self.ids.len()
+            || at > self.ids.len()
+        {
+            return false;
+        }
+        let Some(ids) = nodes
+            .iter()
+            .map(|n| n["id"].as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        if let Some(index) = self.id_set.get_mut() {
+            index.extend(ids.iter().cloned());
+        }
+        self.ids.splice(at..at, ids);
+        self.rows.extend(
+            (self.rows.len()..self.ids.len()).map(|index| authoring::Row::Node { index, depth: 0 }),
+        );
+        true
+    }
+
     fn still_valid(&self, previous: &StorySnapshot, next: &StorySnapshot) -> bool {
         if !Arc::ptr_eq(&previous.fields, &next.fields)
             && self.sections != next.fields["_editor"]["sections"]
@@ -202,9 +274,18 @@ fn step_reuse(story: &Value, previous: &Value, node: &Value) -> StepReuse {
             node["type"].as_str(),
             Some("say" | "parallel" | "show" | "move" | "offset" | "face" | "wait")
         )
-        && previous["goto"] == node["goto"]
-        && previous["operations"] == node["operations"]
-        && story.get("vanilla_import").is_none();
+        // The raw editor can temporarily add off-schema fields. Edge labels
+        // still read them even when the node normally has one successor.
+        && ["goto", "operations", "options", "cases", "bands", "win", "lose",
+            "draw", "success", "failure", "source"]
+            .iter().all(|&field| previous.get(field) == node.get(field))
+        // Imported resume edges depend on which step first owns each
+        // origin. Editing dialogue leaves ownership intact.
+        && (story.get("vanilla_import").is_none()
+            || node["type"] == "say"
+                && lom_core::vanilla_import::origin_index(previous)
+                    == lom_core::vanilla_import::origin_index(node))
+        && story.get("vanilla_patch").is_none();
     // Effects can change the simulation mode for the whole chapter.
     let update_step = same_route
         && ![previous, node].into_iter().any(|n| {
@@ -219,21 +300,83 @@ fn step_reuse(story: &Value, previous: &Value, node: &Value) -> StepReuse {
     }
 }
 
+// A form edit retains exactly the displaced node. A batch that also touches
+// another row, project metadata or assets needs the full pre-batch snapshot.
+pub(super) enum Entry {
+    Step {
+        chapter: String,
+        index: usize,
+        node: Value,
+    },
+    Document(Box<Snapshot>),
+}
+
 impl StorySnapshot {
-    fn replacing(&self, mut index: usize, node: &Value) -> Option<Self> {
-        // Inserting nodes can leave a partial block in the middle, so the
-        // index cannot be obtained by simple division by SNAPSHOT_BLOCK.
-        let mut next = self.clone();
-        for block in Arc::make_mut(next.nodes.as_mut()?) {
+    fn replace(&mut self, mut index: usize, node: &Value) -> Option<()> {
+        // Insertions leave partial blocks in the middle. Copy the index and
+        // affected block only when a save, check or checkpoint still owns it.
+        for block in Arc::make_mut(self.nodes.as_mut()?) {
             if index < block.len() {
                 Arc::make_mut(block)[index] = node.clone();
-                return Some(next);
+                return Some(());
             }
             index -= block.len();
         }
         None
     }
-    pub(super) fn capture(story: &Value, previous: Option<&Self>) -> Self {
+    /// insert_nodes_after changes the inserted range, its predecessor and,
+    /// for a structured import, that predecessor's origin. Other blocks keep
+    /// their old identities even when their logical indices have shifted.
+    fn with_insertion(&self, live: &Value, at: usize, count: usize) -> Option<Self> {
+        let nodes = live["nodes"].as_array()?;
+        let blocks = self.nodes.as_deref()?;
+        if count == 0
+            || at == 0
+            || nodes.len() != count + blocks.iter().map(|b| b.len()).sum::<usize>()
+        {
+            return None;
+        }
+        let mut start = 0;
+        let index = blocks.iter().position(|block| {
+            if start + block.len() >= at {
+                true
+            } else {
+                start += block.len();
+                false
+            }
+        })?;
+        let end = start + blocks[index].len() + count;
+        let anchor = &blocks[index][at - 1 - start];
+        let mut next = self.clone();
+        let replacement = nodes
+            .get(start..end)?
+            .chunks(SNAPSHOT_BLOCK)
+            .map(|b| Arc::new(b.to_vec()));
+        Arc::make_mut(next.nodes.as_mut()?).splice(index..=index, replacement);
+
+        if let Some(origin) = lom_core::vanilla_import::origin_index(anchor)
+            .filter(|_| live["vanilla_import"]["schema"] == 2)
+        {
+            let updated = live["vanilla_import"]["origins"].get(origin)?;
+            let origins = next.origins.as_mut()?;
+            // Origin blocks can also have partial boundaries after a merge.
+            let mut offset = origin;
+            let index = origins.iter().position(|block| {
+                if offset < block.len() {
+                    true
+                } else {
+                    offset -= block.len();
+                    false
+                }
+            })?;
+            if !same_json(&origins[index][offset], updated) {
+                Arc::make_mut(&mut Arc::make_mut(origins)[index])[offset] = updated.clone();
+            }
+        }
+        Some(next)
+    }
+
+    pub(crate) fn capture(story: &Value, previous: Option<&Self>) -> Self {
         let Some(nodes) = story.get("nodes").and_then(Value::as_array) else {
             if let Some(old) =
                 previous.filter(|old| old.nodes.is_none() && same_json(&old.fields, story))
@@ -338,6 +481,122 @@ impl StorySnapshot {
             .then_some((a, b))
     }
 
+    /// Only valid input can use this shortcut: a new ID could repair an
+    /// existing dangling target. Preserve both sides of the insertion and
+    /// prove the only old edit was an optional adjacent-link normalization.
+    fn neutral_insertion(
+        &self,
+        next: &Self,
+        catalog: &Value,
+        ids: &mut Option<HashSet<String>>,
+    ) -> bool {
+        let (Some(a), Some(b)) = (&self.nodes, &next.nodes) else {
+            return false;
+        };
+        let old_len = a.iter().map(|block| block.len()).sum::<usize>();
+        let new_len = b.iter().map(|block| block.len()).sum::<usize>();
+        if old_len >= new_len {
+            return false;
+        }
+        let count = new_len - old_len;
+        let first = common_prefix(a, b);
+        let normalized = self
+            .step(first)
+            .zip(next.step(first))
+            .is_some_and(|(old, new)| old["id"] == new["id"]);
+        let at = first + usize::from(normalized);
+        let Some(following) = self.step(at).filter(|_| at > 0) else {
+            return false;
+        };
+        let Some(anchor) = next.step(at - 1) else {
+            return false;
+        };
+        let target = &following["id"];
+        if !lom_core::analysis::follows_next(anchor)
+            || normalized
+                && !self
+                    .step(first)
+                    .is_some_and(|old| removed_link(old, anchor, target))
+            || !same_suffix(a, b, old_len - at)
+        {
+            return false;
+        }
+        if let (Some(old), Some(new)) = (&self.origins, &next.origins) {
+            if !Arc::ptr_eq(old, new)
+                && !(normalized
+                    && old.len() == new.len()
+                    && old.iter().zip(new.iter()).all(|(l, r)| {
+                        Arc::ptr_eq(l, r)
+                            || l.len() == r.len()
+                                && l.iter().zip(r.iter()).all(|(l, r)| {
+                                    same_json(l, r)
+                                        || equal_fields_except(l, r, "node")
+                                            && removed_link(&l["node"], &r["node"], target)
+                                })
+                    }))
+            {
+                return false;
+            }
+        }
+        let mut inserted = HashSet::new();
+        for node in next.steps().skip(at).take(count) {
+            if !lom_core::validate::neutral_insertion(node, following, catalog)
+                || !inserted.insert(node["id"].as_str().unwrap_or_default())
+            {
+                return false;
+            }
+        }
+        // Build the chapter index only on the first successful insertion.
+        // A failed reuse drops the entry, including this index.
+        let ids = ids.get_or_insert_with(|| {
+            self.steps()
+                .filter_map(|n| n["id"].as_str().map(str::to_owned))
+                .collect()
+        });
+        inserted.into_iter().all(|id| ids.insert(id.to_owned()))
+    }
+
+    pub(super) fn preserves_diagnostics(
+        &self,
+        next: &Self,
+        catalog: &Value,
+        valid: bool,
+        ids: &mut Option<HashSet<String>>,
+    ) -> bool {
+        if !Arc::ptr_eq(&self.fields, &next.fields)
+            || self.fields.get("vanilla_patch").is_some()
+            || self.fields.get("localization").is_some()
+        {
+            return false;
+        }
+        // Structured imports validate the original instruction list separately.
+        // A dialogue edit can reuse it only when all origins still share identity.
+        let imported = self.fields.get("vanilla_import").is_some();
+        if imported
+            && (self.fields["vanilla_import"]["schema"] != 2
+                || self.origins.is_none()
+                || next.origins.is_none())
+        {
+            return false;
+        }
+        let Some((a, b)) = self.aligned_nodes(next) else {
+            return valid && self.neutral_insertion(next, catalog, ids);
+        };
+        if imported
+            && !matches!((&self.origins, &next.origins), (Some(old), Some(new)) if Arc::ptr_eq(old, new))
+        {
+            return false;
+        }
+        a.iter().zip(b.iter()).all(|(before, after)| {
+            Arc::ptr_eq(before, after)
+                || before.iter().zip(after.iter()).all(|(old, new)| {
+                    same_json(old, new)
+                        || (!imported || old["type"] == "say")
+                            && lom_core::validate::preserves_live_diagnostics(old, new, catalog)
+                })
+        })
+    }
+
     fn only_preview_edit<'a>(&self, next: &'a Self) -> Option<(usize, &'a Value)> {
         if !Arc::ptr_eq(&self.fields, &next.fields)
             || self.fields.get("vanilla_import").is_some()
@@ -367,33 +626,76 @@ impl StorySnapshot {
         edit
     }
 
+    // Undoing a paste moves the suffix in the live Vec, but should never
+    // rebuild thousands of nested JSON values or the original Lua source.
     fn restore_blocks(&self, previous: &Self, story: &mut Value) -> bool {
-        let same_origins = match (&self.origins, &previous.origins) {
-            (None, None) => true,
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        };
-        if !Arc::ptr_eq(&self.fields, &previous.fields) || !same_origins {
-            return false;
+        fn rows(blocks: &[Arc<Vec<Value>>]) -> usize {
+            blocks.iter().map(|b| b.len()).sum()
         }
-        let Some((before, after)) = previous.aligned_nodes(self) else {
-            return false;
-        };
-        let Some(nodes) = story.get_mut("nodes").and_then(Value::as_array_mut) else {
-            return false;
-        };
-        if nodes.len() != after.iter().map(|b| b.len()).sum::<usize>() {
-            return false;
-        }
-        let mut offset = 0;
-        for (old, new) in before.iter().zip(after.iter()) {
-            let end = offset + new.len();
-            if !Arc::ptr_eq(old, new) {
-                nodes[offset..end].clone_from_slice(new);
+        fn restore(values: &mut Vec<Value>, from: &SnapshotBlocks, to: &SnapshotBlocks) {
+            if Arc::ptr_eq(from, to) {
+                return;
             }
-            offset = end;
+            let same = |(a, b): &(&Arc<Vec<Value>>, &Arc<Vec<Value>>)| Arc::ptr_eq(a, b);
+            if from.len() == to.len() && from.iter().zip(to.iter()).all(|(a, b)| a.len() == b.len())
+            {
+                let mut offset = 0;
+                for (old, new) in from.iter().zip(to.iter()) {
+                    let end = offset + new.len();
+                    if !Arc::ptr_eq(old, new) {
+                        values[offset..end].clone_from_slice(new);
+                    }
+                    offset = end;
+                }
+            } else {
+                let head = from.iter().zip(to.iter()).take_while(same).count();
+                let old = &from[head..];
+                let new = &to[head..];
+                let tail = old
+                    .iter()
+                    .rev()
+                    .zip(new.iter().rev())
+                    .take_while(same)
+                    .count();
+                let start = rows(&from[..head]);
+                let end = values.len() - rows(&old[old.len() - tail..]);
+                let replacement = new[..new.len() - tail]
+                    .iter()
+                    .flat_map(|b| b.iter().cloned());
+                values.splice(start..end, replacement);
+            }
         }
-        true
+        let (Some(before), Some(after)) = (&previous.nodes, &self.nodes) else {
+            return false;
+        };
+        if !Arc::ptr_eq(&self.fields, &previous.fields)
+            || story["nodes"].as_array().map(Vec::len) != Some(rows(before))
+        {
+            return false;
+        }
+        // Validate both lengths before writing either array.
+        match (&previous.origins, &self.origins) {
+            (None, None) => {}
+            (Some(old), Some(new)) => {
+                let Some(origins) = story
+                    .get_mut("vanilla_import")
+                    .and_then(|v| v.get_mut("origins"))
+                    .and_then(Value::as_array_mut)
+                else {
+                    return false;
+                };
+                if origins.len() != rows(old) {
+                    return false;
+                }
+                restore(origins, old, new);
+            }
+            _ => return false,
+        }
+        if let Some(nodes) = story["nodes"].as_array_mut() {
+            restore(nodes, before, after);
+            return true;
+        }
+        false
     }
 
     pub(super) fn snapshot_rows(&self) -> usize {
@@ -405,6 +707,15 @@ impl StorySnapshot {
             .sum()
     }
 
+    fn step(&self, mut index: usize) -> Option<&Value> {
+        for block in self.nodes.as_ref()?.iter() {
+            if index < block.len() {
+                return block.get(index);
+            }
+            index -= block.len();
+        }
+        None
+    }
     pub(super) fn steps(&self) -> impl Iterator<Item = &Value> {
         self.nodes
             .iter()
@@ -420,7 +731,7 @@ impl StorySnapshot {
     pub(super) fn entry_node(&self) -> Option<&str> {
         self.fields["start"].as_str()
     }
-    pub(super) fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         let mut story = (*self.fields).clone();
         if let Some(nodes) = &self.nodes {
             story["nodes"] = materialize_blocks(nodes);
@@ -481,7 +792,20 @@ fn history_snapshot_fast_paths_check_every_change_and_partial_block_boundary() {
         let candidate = StorySnapshot::capture(&multiple, Some(&before));
         assert!(before.only_preview_edit(&candidate).is_none());
     }
-    for field in ["goto", "operations", "id"] {
+    for field in [
+        "goto",
+        "operations",
+        "id",
+        "options",
+        "cases",
+        "bands",
+        "win",
+        "lose",
+        "draw",
+        "success",
+        "failure",
+        "source",
+    ] {
         let mut route = next.clone();
         route["nodes"][91][field] = json!("changed");
         assert!(before
@@ -503,8 +827,14 @@ fn history_snapshot_fast_paths_check_every_change_and_partial_block_boundary() {
     story["vanilla_import"]["origins"][0]["source"] = json!("new");
     let new_origin = StorySnapshot::capture(&story, Some(&edited));
     let mut live = edited.to_value();
-    assert!(!new_origin.restore_blocks(&edited, &mut live));
+    assert!(new_origin.restore_blocks(&edited, &mut live));
+    assert_eq!(live, story);
+    assert!(edited.restore_blocks(&new_origin, &mut live));
     assert_eq!(live, edited.to_value());
+    live["nodes"].as_array_mut().unwrap().pop();
+    let truncated = live.clone();
+    assert!(!new_origin.restore_blocks(&edited, &mut live));
+    assert_eq!(live, truncated);
 }
 
 #[test]
@@ -515,6 +845,7 @@ fn insert_snapshots_share_source_and_unchanged_blocks_across_shifted_indices() {
         },
         "nodes": (0..96).map(|n| json!({"id":format!("n{n}"), "type":"say"})).collect::<Vec<_>>()
     });
+    story["nodes"][34]["_editor"]["vanilla_origin"] = json!(34);
     let original = StorySnapshot::capture(&story, None);
     story["nodes"]
         .as_array_mut()
@@ -522,6 +853,16 @@ fn insert_snapshots_share_source_and_unchanged_blocks_across_shifted_indices() {
         .insert(35, json!({"id":"inserted","type":"say"}));
     story["vanilla_import"]["origins"][34]["node"]["goto"] = json!("inserted");
     let inserted = StorySnapshot::capture(&story, Some(&original));
+    let local = original.with_insertion(&story, 35, 1).unwrap();
+    assert_eq!(local, inserted);
+    assert_eq!(local.to_value(), story);
+    let mut live = story.clone();
+    let tail_id = live["nodes"][96]["id"].as_str().unwrap().as_ptr();
+    assert!(original.restore_blocks(&local, &mut live));
+    assert_eq!(live, original.to_value());
+    assert_eq!(live["nodes"][95]["id"].as_str().unwrap().as_ptr(), tail_id);
+    assert!(local.restore_blocks(&original, &mut live));
+    assert_eq!(live, story);
     assert!(Arc::ptr_eq(&original.fields, &inserted.fields));
     assert!(Arc::ptr_eq(
         original.nodes.as_ref().unwrap().last().unwrap(),
@@ -537,11 +878,90 @@ fn insert_snapshots_share_source_and_unchanged_blocks_across_shifted_indices() {
     assert_eq!(StorySnapshot::capture(&story, Some(&inserted)), original);
 }
 
+#[test]
+fn local_inserts_span_partial_blocks_without_rewriting_unaffected_siblings() {
+    let mut live = json!({
+        "id":"main","start":"s0",
+        "nodes": (0..129).map(|n| json!({"id":format!("s{n}"), "type":"say"})).collect::<Vec<_>>()
+    });
+    let mut old = StorySnapshot::capture(&live, None);
+    for (at, size) in [(32, 1), (33, 4), (66, 76), (1, 2), (212, 1)] {
+        let before = old.to_value();
+        live["nodes"][at - 1]["goto"] = json!(format!("batch{at}_0"));
+        live["nodes"].as_array_mut().unwrap().splice(
+            at..at,
+            (0..size).map(|i| json!({"id":format!("batch{at}_{i}"),"type":"wait","seconds":1})),
+        );
+        let new = old.with_insertion(&live, at, size).unwrap();
+        assert_eq!(old.to_value(), before);
+        assert_eq!(new.to_value(), live);
+        assert_eq!(new, StorySnapshot::capture(&live, None));
+        let mut history = live.clone();
+        assert!(old.restore_blocks(&new, &mut history));
+        assert_eq!(history, before);
+        assert!(new.restore_blocks(&old, &mut history));
+        assert_eq!(history, live);
+        let old_blocks = old.nodes.as_ref().unwrap();
+        let shared = old_blocks
+            .iter()
+            .filter(|old| {
+                new.nodes
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|current| Arc::ptr_eq(old, current))
+            })
+            .count();
+        assert_eq!(shared, old_blocks.len() - 1);
+        old = new;
+    }
+}
+
+// Fast path for a raw editor that only knows the changed chapter. Inspect
+// every block once; a single presentation change needs no ID index or split.
+fn capture_local_edit(before: &StorySnapshot, live: &mut Value) -> Option<StorySnapshot> {
+    if before.nodes.is_none()
+        || before.fields.get("vanilla_import").is_some()
+        || before.fields.get("vanilla_patch").is_some()
+        || live["nodes"].as_array()?.len() != before.snapshot_rows()
+        || !before.same_fields(live)
+    {
+        return None;
+    }
+    let mut after = StorySnapshot::capture(live, Some(before));
+    if *before == after {
+        return Some(after);
+    }
+    let (index, node) = before.only_preview_edit(&after)?;
+    if recordings::voiced(node) {
+        let edited = &mut live["nodes"][index];
+        recordings::reconcile(before.step(index)?, edited);
+        after.replace(index, edited)?;
+    }
+    Some(after)
+}
+
 fn changed_stories(
     left: &BTreeMap<String, Arc<StorySnapshot>>,
     right: &mut lom_core::project::Stories,
 ) -> Option<BTreeMap<String, Arc<StorySnapshot>>> {
     let changes = right.take_changes();
+    if let Some(ids) = changes.as_ref().filter(|_| left.len() == right.len()) {
+        let id = ids.first()?;
+        if ids.len() == 1 {
+            if let Some((before, live)) = left.get(id).zip(right.get_mut(id)) {
+                if let Some(after) = capture_local_edit(before, live) {
+                    let _ = right.take_changes();
+                    if **before == after {
+                        return None;
+                    }
+                    let mut updated = left.clone();
+                    updated.insert(id.clone(), Arc::new(after));
+                    return Some(updated);
+                }
+            }
+        }
+    }
     // Existing projects without a recording snapshot acquire it on the
     // first edit of that recorded line, never simply by opening the document.
     let edited = changes
@@ -684,12 +1104,21 @@ impl App {
         self.graph_layout_revision = self.document_revision;
     }
 
-    pub(super) fn replace_authored_step(&mut self, mut node: Value, edit: Option<crate::forms::RowEdit>) {
+    pub(super) fn replace_authored_step(
+        &mut self,
+        mut node: Value,
+        edit: Option<crate::forms::RowEdit>,
+    ) {
         // Account for other writes first. Only the assignment below can be
         // pending when we consume the change record for this chapter.
         self.track();
         let index = self.selected;
-        let Some(previous) = self.story()["nodes"].get(index) else {
+        let Some(previous) = self
+            .project
+            .stories
+            .get(&self.current)
+            .and_then(|s| s["nodes"].get(index))
+        else {
             return;
         };
         if previous["type"] == "choice" {
@@ -718,50 +1147,93 @@ impl App {
         if same_json(previous, &node) {
             return;
         }
-        let StepReuse {
-            same_id,
-            same_route,
-            update_step,
-        } = step_reuse(self.story(), previous, &node);
-        let snapshot = self
-            .last
-            .stories
-            .get(&self.current)
-            .and_then(|old| old.replacing(index, &node));
-        let Some(story) = self.project.stories.get_mut(&self.current) else {
+        let chapter = self.current.clone();
+        self.authoring_lab.remember_edit(&chapter, previous, &node);
+        self.prepare_step_change(&chapter, index);
+        let Some(previous) = self.swap_step(&chapter, index, node) else {
             return;
         };
-        self.authoring_lab
-            .remember_edit(&self.current, &story["nodes"][index], &node);
-        story["nodes"][index] = node;
-        let Some(snapshot) = snapshot else {
-            self.track();
-            return;
-        };
+        self.begin_step_change(chapter, index, previous);
+        self.finish_step_change();
+    }
+
+    fn prepare_step_change(&mut self, chapter: &str, index: usize) {
+        if matches!(&self.pending_history, Some(Entry::Step { chapter: id, index: i, .. }) if id != chapter || *i != index)
+        {
+            self.expand_pending_step();
+        }
+    }
+
+    fn begin_step_change(&mut self, chapter: String, index: usize, node: Value) {
+        if self.pending_history.is_none() {
+            self.pending_history = Some(Entry::Step {
+                chapter,
+                index,
+                node,
+            });
+            self.redo.clear();
+        }
+    }
+
+    fn finish_step_change(&mut self) {
+        self.auto = false;
+        self.preview_elapsed = None;
+        self.document_dirty = self.last != self.saved;
+        self.last_edit = Instant::now();
+        self.needs_compile = true;
+    }
+
+    fn expand_pending_step(&mut self) {
+        if let Some(Entry::Step {
+            chapter,
+            index,
+            node,
+        }) = &self.pending_history
+        {
+            let mut original = self.last.clone();
+            if original
+                .stories
+                .get_mut(chapter)
+                .and_then(|story| Arc::make_mut(story).replace(*index, node))
+                .is_some()
+            {
+                self.pending_history = Some(Entry::Document(Box::new(original)));
+            }
+        }
+    }
+
+    // Used in both directions. History already contains reconciled recordings,
+    // so restoring a displaced node must not re-run the authoring transforms.
+    fn swap_step(&mut self, chapter: &str, index: usize, node: Value) -> Option<Value> {
+        let story = self.project.stories.get_mut(chapter)?;
+        let reuse = step_reuse(story, story["nodes"].get(index)?, &node);
+        let snapshot = self.last.stories.get_mut(chapter)?;
+        Arc::make_mut(snapshot).replace(index, &node)?;
+        let previous = std::mem::replace(&mut story["nodes"][index], node);
         let revision = self.document_revision;
-        if update_step {
+        if reuse.update_step
+            && chapter == self.current
+            && self.trial_line.is_none()
+            && (self.preview_location.0.is_empty() || self.preview_location.0 == chapter)
+        {
             self.preview
                 .update_line(index, &story["nodes"][index], revision);
         }
         let _ = self.project.stories.take_changes();
-        let mut current = self.last.clone();
-        current
-            .stories
-            .insert(self.current.clone(), Arc::new(snapshot));
-        if same_route {
+        if reuse.same_route {
             self.document_revision = revision.wrapping_add(1);
         } else {
             self.invalidate_document();
         }
-        if same_id {
-            if let Some((saved, view)) = &mut self.chapter_view {
-                if view.chapter == self.current && *saved == revision {
-                    *saved = self.document_revision;
-                }
+        if let Some((saved, view)) = &mut self.chapter_view {
+            if *saved == revision && (reuse.same_id || view.chapter != chapter) {
+                *saved = self.document_revision;
             }
         }
-        self.record_change(current);
+        self.catalog.invalidate_step_index();
+        Some(previous)
     }
+
     pub(super) fn step_search(&mut self, query: &str) -> Arc<Vec<(String, usize)>> {
         if let Some(search) = &self.step_search {
             if search.query == query && search.revision == self.document_revision {
@@ -852,6 +1324,7 @@ impl App {
             chapter: self.current.clone(),
             sections: story["_editor"]["sections"].clone(),
             ids,
+            id_set: Default::default(),
             rows: authoring::section_rows(story),
             sections_error: authoring::validate_sections(story)
                 .err()
@@ -891,6 +1364,11 @@ impl App {
             if self.undo.len() > 100 {
                 self.undo.remove(0);
             }
+            // A step delta retains no asset map or media. Only a document
+            // transition can change which resident bytes are still pinned.
+            if matches!(self.undo.last(), Some(Entry::Step { .. })) {
+                return;
+            }
             // Count resident payloads retained by undo, not disk references or
             // asset bytes already shared with the live or saved snapshot.
             const MAX_UNDO_ASSET_BYTES: usize = 256 * 1024 * 1024;
@@ -899,7 +1377,10 @@ impl App {
                 .filter_map(|asset| asset.resident().map(|(key, _)| key)).collect();
             let mut bytes = 0;
             let keep = self.undo.iter().rev()
-                .take_while(|snapshot| {
+                .take_while(|entry| {
+                    let Entry::Document(snapshot) = entry else {
+                        return true;
+                    };
                     if maps.insert(Arc::as_ptr(&snapshot.assets)) {
                         bytes += snapshot.assets.values().filter_map(|asset| asset.resident())
                             .filter_map(|(key, bytes)| seen.insert(key).then_some(bytes)).sum::<usize>();
@@ -910,15 +1391,12 @@ impl App {
             self.undo.drain(..self.undo.len() - keep);
         }
     }
-    fn advance_chapter_caches(&mut self, current: &Snapshot, allow_preview: bool) {
-        let Some((before, after)) = self
+    fn advance_chapter_caches(&mut self, current: &Snapshot, allow_preview: bool) -> Option<Entry> {
+        let (before, after) = self
             .last
             .stories
             .get(&self.current)
-            .zip(current.stories.get(&self.current))
-        else {
-            return;
-        };
+            .zip(current.stories.get(&self.current))?;
         if let Some((revision, view)) = &mut self.chapter_view {
             if *revision == self.document_revision
                 && view.chapter == self.current
@@ -930,8 +1408,6 @@ impl App {
         // The preview cache is revisioned by the whole project. A chapter
         // switch or another simultaneous write must use normal synchronization.
         if !allow_preview
-            || self.preview_location.0 != self.current
-            || self.trial_line.is_some()
             || before.fields["id"] != self.current
             || Arc::ptr_eq(before, after)
             || self.last.stories.len() != current.stories.len()
@@ -943,12 +1419,18 @@ impl App {
                         .is_none_or(|s| !Arc::ptr_eq(story, s))
             })
         {
-            return;
+            return None;
         }
-        if let Some((index, node)) = before.only_preview_edit(after) {
+        let (index, node) = before.only_preview_edit(after)?;
+        if self.preview_location.0 == self.current && self.trial_line.is_none() {
             self.preview
                 .update_line(index, node, self.document_revision);
         }
+        Some(Entry::Step {
+            chapter: self.current.clone(),
+            index,
+            node: before.step(index)?.clone(),
+        })
     }
     pub(super) fn track(&mut self) {
         // Asset editors report actual mutations. Comparing every image/audio byte
@@ -973,14 +1455,79 @@ impl App {
                     self.last.assets.clone()
                 },
             };
-            self.advance_chapter_caches(&current, !other_changes);
-            self.invalidate_document();
-            self.record_change(current);
+            if let Some(Entry::Step {
+                chapter,
+                index,
+                node,
+            }) = self.advance_chapter_caches(&current, !other_changes)
+            {
+                self.prepare_step_change(&chapter, index);
+                self.begin_step_change(chapter, index, node);
+                self.document_revision = self.document_revision.wrapping_add(1);
+                self.last = current;
+                self.catalog.invalidate_step_index();
+                self.finish_step_change();
+            } else {
+                self.invalidate_document();
+                self.record_change(current);
+            }
         }
         if self.last_edit.elapsed() > Duration::from_millis(650) {
             self.flush();
         }
     }
+    /// Called immediately after a known insertion, with earlier writes tracked.
+    /// Compound legacy instructions can change multiple rows and use track().
+    pub(super) fn track_insertion(&mut self, at: usize, count: usize) {
+        let Some(chapter) = self
+            .last
+            .stories
+            .get(&self.current)
+            .and_then(|old| old.with_insertion(self.story(), at, count))
+        else {
+            self.track();
+            return;
+        };
+        let mut current = self.last.clone();
+        current
+            .stories
+            .insert(self.current.clone(), Arc::new(chapter));
+        let _ = self.project.stories.take_changes();
+        if self.trial_line.is_none() && self.preview_location.0 == self.current {
+            self.preview
+                .note_insertion(at, count, self.document_revision);
+        }
+        let previous_revision = self.document_revision;
+        let previous_layout = self.graph_layout_revision;
+        self.invalidate_document();
+        if let Some(inserted) = self.project.stories[&self.current]["nodes"]
+            .as_array()
+            .and_then(|nodes| nodes.get(at..at + count))
+        {
+            if let Some((revision, view)) = &mut self.chapter_view {
+                if *revision == previous_revision
+                    && view.chapter == self.current
+                    && Arc::get_mut(view).is_some_and(|v| v.insert_rows(at, inserted))
+                {
+                    *revision = self.document_revision;
+                }
+            }
+            // The predecessor is only relinked. Ordinary inserted rows cannot
+            // change bindings or expressions used by native branch captions.
+            if let Some((chapter, revision)) = &mut self.live_branch_labels {
+                if chapter == &self.current
+                    && *revision == previous_layout
+                    && inserted
+                        .iter()
+                        .all(|n| n["type"] != "native_branch" && n.get("operations").is_none())
+                {
+                    *revision = self.graph_layout_revision;
+                }
+            }
+        }
+        self.record_change(current);
+    }
+
     fn record_change(&mut self, current: Snapshot) {
         self.auto = false;
         self.preview_elapsed = None;
@@ -989,17 +1536,18 @@ impl App {
         }
         self.catalog.development_library = self.project.manifest["development_library"].clone();
         self.catalog.sync_story_titles(&self.project.stories);
+        self.expand_pending_step();
+        let previous = std::mem::replace(&mut self.last, current);
         if self.pending_history.is_none() {
-            self.pending_history = Some(self.last.clone());
+            self.pending_history = Some(Entry::Document(Box::new(previous)));
             self.redo.clear();
         }
-        self.last = current;
         self.document_dirty = self.last != self.saved;
         self.last_edit = Instant::now();
         self.needs_compile = true;
     }
     pub(super) fn restore(&mut self, s: Snapshot) {
-        self.advance_chapter_caches(&s, false);
+        let _ = self.advance_chapter_caches(&s, false);
         self.invalidate_document();
         self.preview.cancel_layout_drag();
         self.content_panel.reset();
@@ -1058,19 +1606,75 @@ impl App {
         self.multiselect.clear();
         self.selection_anchor = Some((self.current.clone(), self.selected));
     }
+    fn step_label(&self, index: usize, previous: &Value, n: &Value) -> String {
+        use crate::i18n::{key, message};
+        let actor = || {
+            n["character"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|id| preview::character_display_name(&self.project, id))
+                .unwrap_or_default()
+        };
+        let reordered = previous["id"] != n["id"];
+        if !reordered && matches!(n["type"].as_str(), Some("offset" | "move")) {
+            let verb = if n["type"] == "offset" && previous["scale"] != n["scale"] {
+                "history.scale"
+            } else {
+                "history.move"
+            };
+            message(verb, &[("actor", actor())])
+        } else {
+            let detail = if n["type"] == "say" {
+                short(n["text"].as_str().unwrap_or(""), 12)
+            } else {
+                actor()
+            };
+            let verb = if reordered {
+                "history.reorder"
+            } else {
+                "history.edit"
+            };
+            format!(
+                "{} {} · {} {}",
+                key(verb),
+                index + 1,
+                self.catalog.label(n["type"].as_str().unwrap_or("")),
+                detail
+            )
+        }
+    }
     pub(super) fn history_label(&self, redo: bool) -> String {
         use crate::i18n::{key, message};
         let action = tr(if redo { "重做" } else { "撤销" });
-        let (before, after) = if redo {
-            let Some(next) = self.redo.last() else {
-                return action;
-            };
-            (&self.last, next)
+        let entry = if redo {
+            self.redo.last()
         } else {
-            let Some(prev) = self.pending_history.as_ref().or_else(|| self.undo.last()) else {
-                return action;
-            };
-            (prev, &self.last)
+            self.pending_history.as_ref().or_else(|| self.undo.last())
+        };
+        let (before, after) = match entry {
+            None => return action,
+            Some(Entry::Step {
+                chapter,
+                index,
+                node,
+            }) => {
+                let Some(current) = self
+                    .project
+                    .stories
+                    .get(chapter)
+                    .and_then(|s| s["nodes"].get(*index))
+                else {
+                    return action;
+                };
+                let (old, new) = if redo {
+                    (current, node)
+                } else {
+                    (node, current)
+                };
+                return format!("{action} · {}", self.step_label(*index, old, new));
+            }
+            Some(Entry::Document(snapshot)) if redo => (&self.last, snapshot.as_ref()),
+            Some(Entry::Document(snapshot)) => (snapshot.as_ref(), &self.last),
         };
         let subject = if !before.assets.same_index(&after.assets) && before.assets != after.assets {
             key("history.media")
@@ -1128,29 +1732,7 @@ impl App {
                         message(kind, &[("n", count.to_string())])
                     }
                 } else if let Some((previous, n)) = old_iter().nth(first).zip(iter().nth(first)) {
-                    let reordered = previous["id"] != n["id"];
-                    if !reordered && matches!(n["type"].as_str(), Some("offset" | "move")) {
-                        let verb = if n["type"] == "offset" && previous["scale"] != n["scale"] {
-                            "history.scale"
-                        } else {
-                            "history.move"
-                        };
-                        message(verb, &[("actor", actor(n))])
-                    } else {
-                        let detail = if n["type"] == "say" {
-                            short(n["text"].as_str().unwrap_or(""), 12)
-                        } else {
-                            actor(n)
-                        };
-                        let verb = if reordered { "history.reorder" } else { "history.edit" };
-                        format!(
-                            "{} {} · {} {}",
-                            key(verb),
-                            first + 1,
-                            self.catalog.label(n["type"].as_str().unwrap_or("")),
-                            detail
-                        )
-                    }
+                    self.step_label(first, previous, n)
                 } else {
                     format!("{} {id}", key("history.chapter"))
                 }
@@ -1162,6 +1744,34 @@ impl App {
         };
         format!("{action} · {subject}")
     }
+    fn exchange(&mut self, entry: Entry) -> Option<Entry> {
+        match entry {
+            Entry::Document(snapshot) => {
+                let current = self.last.clone();
+                self.restore(*snapshot);
+                Some(Entry::Document(Box::new(current)))
+            }
+            Entry::Step {
+                chapter,
+                index,
+                node,
+            } => {
+                let previous = self.swap_step(&chapter, index, node)?;
+                self.preview.cancel_layout_drag();
+                self.content_panel.reset();
+                self.advanced.reset();
+                self.document_dirty = self.last != self.saved;
+                self.needs_compile = true;
+                self.multiselect.clear();
+                self.selection_anchor = Some((self.current.clone(), self.selected));
+                Some(Entry::Step {
+                    chapter,
+                    index,
+                    node: previous,
+                })
+            }
+        }
+    }
     pub(super) fn undo(&mut self) {
         crate::editor_log::operation!("steps.undo");
         if !self.apply_pending_drafts() {
@@ -1169,9 +1779,8 @@ impl App {
         }
         self.track();
         self.flush();
-        if let Some(s) = self.undo.pop() {
-            self.redo.push(self.last.clone());
-            self.restore(s);
+        if let Some(inverse) = self.undo.pop().and_then(|entry| self.exchange(entry)) {
+            self.redo.push(inverse);
             self.status = "已撤销".into();
         }
     }
@@ -1182,9 +1791,8 @@ impl App {
         }
         self.track();
         self.flush();
-        if let Some(s) = self.redo.pop() {
-            self.undo.push(self.last.clone());
-            self.restore(s);
+        if let Some(inverse) = self.redo.pop().and_then(|entry| self.exchange(entry)) {
+            self.undo.push(inverse);
             self.status = "已重做".into();
         }
     }

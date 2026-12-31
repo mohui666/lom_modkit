@@ -1008,15 +1008,13 @@ mod tests {
         for story in loaded.stories.values_mut() {
             story["title"] = json!("修改");
         }
+        let expected = loaded.stories.clone();
         loaded.save_to(dir.path()).unwrap();
         assert!(!dir.path().join("story").exists());
         assert!(dir.path().join("manifest.json").exists());
         assert!(dir.path().join("original.json").exists());
-        assert!(Project::open(dir.path())
-            .unwrap()
-            .stories
-            .values()
-            .all(|s| s["title"] == "修改"));
+        let reopened = Project::open(dir.path()).unwrap();
+        assert_eq!(reopened.stories, expected);
     }
     #[test]
     fn draft_manifest_is_preserved_without_export_validation() {

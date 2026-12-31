@@ -46,16 +46,29 @@ pub fn canonical_archive_name(name: &str) -> Result<String> {
     Ok(name.into())
 }
 pub fn resolve_confined_file(root: &Path, path: &Path) -> Result<PathBuf> {
-    let root = root.canonicalize()?;
-    let real = path
-        .canonicalize()
-        .with_context(|| format!("无法读取 {}", path.display()))?;
-    ensure!(
-        real.starts_with(root) && real.is_file(),
-        "文件指向项目目录外或不是普通文件: {}",
-        path.display()
-    );
-    Ok(real)
+    ConfinedRoot::new(root)?.resolve(path)
+}
+
+/// Reuse the canonical root within a single asset validation pass. The leaf
+/// must still be resolved for every distinct path, including directory links.
+pub struct ConfinedRoot(PathBuf);
+
+impl ConfinedRoot {
+    pub fn new(root: &Path) -> Result<Self> {
+        Ok(Self(root.canonicalize()?))
+    }
+
+    pub fn resolve(&self, path: &Path) -> Result<PathBuf> {
+        let real = path
+            .canonicalize()
+            .with_context(|| format!("无法读取 {}", path.display()))?;
+        ensure!(
+            real.starts_with(&self.0) && real.is_file(),
+            "文件指向项目目录外或不是普通文件: {}",
+            path.display()
+        );
+        Ok(real)
+    }
 }
 pub(crate) fn folded(name: &str) -> String {
     name.case_fold().collect()

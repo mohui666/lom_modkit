@@ -144,6 +144,9 @@ impl Sizes {
     pub(super) fn suspend(&mut self) {
         self.view = None;
         self.rendered = None;
+        if let Some(checks) = self.scan.as_mut().and_then(|scan| scan.checks.as_mut()) {
+            checks.suspend_images();
+        }
     }
     fn sizes(&self) -> Vec<Size> {
         let mut out: Vec<_> = PRESETS

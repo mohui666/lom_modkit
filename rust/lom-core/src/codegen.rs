@@ -2679,10 +2679,10 @@ fn compile_story_impl(
     };
     use std::borrow::Cow;
     let catalog = match content_root {
-        Some(CompileContent::Directory(root)) => Cow::Owned(crate::validate::extend_portrait_catalog(
+        Some(CompileContent::Directory(root)) => crate::validate::extend_portrait_catalog(
             &crate::content::character_extensions_at(root)?,
-        )),
-        Some(CompileContent::Project(assets)) => Cow::Owned(crate::validate::catalog_with_assets(assets)?),
+        ),
+        Some(CompileContent::Project(assets)) => crate::validate::catalog_view(assets)?,
         Some(CompileContent::Archive(_, catalog, _)) => Cow::Borrowed(catalog),
         None => Cow::Borrowed(crate::validate::editor_data()),
     };

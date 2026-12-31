@@ -75,14 +75,24 @@ fn normalize_links(story: &mut Value, only: Option<usize>) -> usize {
         .unwrap();
     let mut seen_origins = BTreeSet::new();
     let mut changes = Vec::new();
-    let limit = only.map_or(nodes.len(), |index| index.saturating_add(1));
-    for (index, pair) in nodes.windows(2).take(limit).enumerate() {
+    let first = only.unwrap_or(0);
+    let count = if only.is_some() { 1 } else { nodes.len() };
+    for (index, pair) in nodes.windows(2).enumerate().skip(first).take(count) {
         let node = &pair[0];
         let origin = crate::vanilla_import::origin_index(node)
-            .filter(|&origin| origin < origins.len() && seen_origins.insert(origin));
+            .filter(|&origin| origin < origins.len())
+            .filter(|&origin| {
+                if only.is_some() {
+                    // Only the first row for an origin owns its baseline.
+                    !nodes[..index]
+                        .iter()
+                        .any(|n| crate::vanilla_import::origin_index(n) == Some(origin))
+                } else {
+                    seen_origins.insert(origin)
+                }
+            });
         let next = text(&pair[1], "id");
-        if only.is_some_and(|only| only != index)
-            || next.is_empty()
+        if next.is_empty()
             || text(node, "goto") != next
             || no_goto.contains(&node["type"])
             || node["type"] == "raw"
@@ -781,7 +791,47 @@ pub fn refresh_branch_labels(story: &mut Value) {
     }
 }
 
+/// A mutable chapter access marks it for history reconciliation, including
+/// every imported source row. Avoid that scan when derived labels are current.
+pub fn refresh_chapter_labels(stories: &mut crate::project::Stories, chapter: &str) {
+    let Some(nodes) = stories
+        .get(chapter)
+        .filter(|s| s["vanilla_import"]["schema"] == 2)
+        .and_then(|s| s["nodes"].as_array())
+    else {
+        return;
+    };
+    let changes = branch_label_changes(nodes, &BTreeMap::new());
+    if !changes.is_empty() {
+        if let Some(nodes) = stories
+            .get_mut(chapter)
+            .and_then(|s| s["nodes"].as_array_mut())
+        {
+            apply_branch_labels(nodes, changes);
+        }
+    }
+}
+
 fn annotate_branches(nodes: &mut [Value], translations: &BTreeMap<String, String>) {
+    let changes = branch_label_changes(nodes, translations);
+    apply_branch_labels(nodes, changes);
+}
+
+fn apply_branch_labels(nodes: &mut [Value], changes: Vec<(usize, Option<Value>)>) {
+    for (index, label) in changes {
+        let node = &mut nodes[index];
+        if let Some(label) = label {
+            node["_editor"]["native_condition"] = label;
+        } else if let Some(editor) = node.get_mut("_editor").and_then(Value::as_object_mut) {
+            editor.remove("native_condition");
+        }
+    }
+}
+
+fn branch_label_changes(
+    nodes: &[Value],
+    translations: &BTreeMap<String, String>,
+) -> Vec<(usize, Option<Value>)> {
     let mut bindings = BTreeMap::new();
     let mut choices: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
     for node in nodes.iter() {
@@ -791,7 +841,7 @@ fn annotate_branches(nodes: &mut [Value], translations: &BTreeMap<String, String
             }
             let target = &op["target"];
             if target["kind"] == "local" {
-                bindings.insert(text(target, "symbol").to_owned(), op["value"].clone());
+                bindings.insert(text(target, "symbol"), &op["value"]);
             }
             if target["kind"] == "index" && target["object"]["kind"] == "local" {
                 if let Some(label) = option_text(&op["value"], translations) {
@@ -807,10 +857,7 @@ fn annotate_branches(nodes: &mut [Value], translations: &BTreeMap<String, String
             }
         }
     }
-    for node in nodes.iter_mut().filter(|n| n["type"] == "native_branch") {
-        if let Some(editor) = node.get_mut("_editor").and_then(Value::as_object_mut) {
-            editor.remove("native_condition");
-        }
+    let condition_label = |node: &Value| {
         let condition = &node["condition"];
         let (value, result) =
             if condition["kind"] == "binary" && condition["right"]["kind"] == "literal" {
@@ -819,12 +866,15 @@ fn annotate_branches(nodes: &mut [Value], translations: &BTreeMap<String, String
                 (condition, String::new())
             };
         let binding = if value["kind"] == "local" {
-            bindings.get(text(value, "symbol")).unwrap_or(value)
+            bindings
+                .get(text(value, "symbol"))
+                .copied()
+                .unwrap_or(value)
         } else {
             value
         };
         if binding["kind"] != "call" {
-            continue;
+            return None;
         }
         let function = &binding["function"];
         if function["kind"] == "name"
@@ -833,15 +883,24 @@ fn annotate_branches(nodes: &mut [Value], translations: &BTreeMap<String, String
         {
             let table = &binding["args"][0];
             if let Some(labels) = choices.get(&(text(table, "symbol").to_owned(), result.clone())) {
-                node["_editor"]["native_condition"] =
-                    json!({"kind":"choice","index":result,"labels":labels});
+                return Some(json!({"kind":"choice","index":result,"labels":labels}));
             }
         } else if function["kind"] == "member" && function["object"]["name"] == "checkpointmanager"
         {
             let key = binding["args"][0]["value"].as_str().unwrap_or("");
-            node["_editor"]["native_condition"] = json!({"kind":"check","key":key,"result":result});
+            return Some(json!({"kind":"check","key":key,"result":result}));
         }
-    }
+        None
+    };
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node["type"] == "native_branch")
+        .filter_map(|(index, node)| {
+            let next = condition_label(node);
+            (node["_editor"].get("native_condition") != next.as_ref()).then_some((index, next))
+        })
+        .collect()
 }
 
 fn option_text(value: &Value, translations: &BTreeMap<String, String>) -> Option<String> {
@@ -901,27 +960,34 @@ pub fn rebind_copied_locals(copied: &mut [Value], story: &Value) {
             _ => {}
         }
     }
-    let mut used = std::collections::BTreeSet::new();
-    visit(story, &mut |value| {
-        if value["kind"] == "local" {
-            used.insert(text(value, "symbol").to_owned());
-        }
-    });
+    // Most clipboard blocks contain no local declarations at all. Defer
+    // walking the destination (including every imported origin) until needed.
+    let mut used = None;
+    let mut candidates = (1u64..).map(|n| format!("copied_v{n}"));
     let mut mapping = BTreeMap::new();
     for node in copied.iter() {
         visit(node, &mut |value| {
             if value["kind"] == "assign" && value["declare"] == true {
                 let old = text(&value["target"], "symbol");
                 if !mapping.contains_key(old) {
-                    let fresh = (1..)
-                        .map(|n| format!("copied_v{n}"))
-                        .find(|name| !used.contains(name))
-                        .unwrap();
-                    used.insert(fresh.clone());
+                    let used = used.get_or_insert_with(|| {
+                        let mut symbols = BTreeSet::new();
+                        visit(story, &mut |value| {
+                            if value["kind"] == "local" {
+                                symbols.insert(text(value, "symbol").to_owned());
+                            }
+                        });
+                        symbols
+                    });
+                    // The iterator is monotonic across distinct declarations.
+                    let fresh = candidates.find(|name| !used.contains(name)).unwrap();
                     mapping.insert(old.to_owned(), fresh);
                 }
             }
         });
+    }
+    if mapping.is_empty() {
+        return;
     }
     fn rewrite(value: &mut Value, mapping: &BTreeMap<String, String>) {
         if value["kind"] == "local" {

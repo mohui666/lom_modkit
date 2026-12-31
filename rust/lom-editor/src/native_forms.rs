@@ -1545,8 +1545,9 @@ mod tests {
             assert!(!text.contains(hidden), "{text}");
         }
         let views = resource_options("views", None);
-        let (id, label) = views.iter().find(|(id, _)| id == "room_night").unwrap();
-        assert_eq!(id, "room_night");
+        let mut matches = views.iter().filter(|(id, _)| id == "room_night");
+        let (_, label) = matches.next().expect("original room ID");
+        assert!(matches.next().is_none(), "duplicate room ID");
         assert_ne!(label, "room_night");
         assert!(label.contains("夜"));
         let menus = reference_options("menu_dialog").unwrap();

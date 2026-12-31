@@ -56,7 +56,7 @@ fn render_resolution(
     let ctx = egui::Context::default();
     let mut preview = Preview::new(Path::new("."));
     preview.resolution = resolution;
-    preview.mapping = json!({});
+    preview.mapping = std::sync::Arc::new(json!({}));
     let mut image_id = None;
     let output = ctx.run(
         egui::RawInput {
@@ -272,7 +272,7 @@ fn dragging_a_custom_event_picture_moves_its_source_inside_the_left_page_frame()
     let mut story = json!({"id":"main","start":"scaled","nodes":[node.clone(),{"id":"later","type":"wait","seconds":1}]});
     let ctx = egui::Context::default();
     let mut preview = Preview::new(Path::new("."));
-    preview.mapping = json!({});
+    preview.mapping = std::sync::Arc::new(json!({}));
     preview.layout_mode = true;
     preview.layout_snap = false;
     let mut texture_id = None;

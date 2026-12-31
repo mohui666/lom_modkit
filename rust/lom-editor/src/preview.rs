@@ -3,7 +3,7 @@ use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, TextureHandle, Vec
 use lom_core::project::Project;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -14,8 +14,11 @@ mod assets;
 mod combat;
 #[path = "preview/dialogue.rs"]
 pub(crate) mod dialogue;
+mod effect_frames;
 #[path = "preview/inspection.rs"]
 mod inspection;
+#[path = "preview/library.rs"]
+mod library;
 use assets::AssetSource;
 #[path = "preview_effects.rs"]
 pub(crate) mod effects;
@@ -189,6 +192,37 @@ pub(crate) fn route_from(story: &Value, start: &str, target: &str) -> Option<Vec
 }
 pub fn simulate(story: &Value, target: &str) -> Value {
     simulate_until(story, target, true)
+}
+
+/// Walk a read-only chapter once. Route lookup and bounded stage checkpoints
+/// are shared across targets, including branches and unreachable steps.
+pub(crate) fn simulated_steps(story: &Value) -> impl Iterator<Item = (&Value, Value)> {
+    let mut cache = simulation::Cache::default();
+    cache.synchronize_playback(story, 1);
+    story["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(move |node| (node, cache.simulate(story, text(node, "id"), None).after))
+}
+
+#[test]
+fn batched_smoke_states_match_independent_simulation_across_showcase() {
+    let sample: Value =
+        serde_json::from_str(include_str!("../../../samples/showcase3/source.json")).unwrap();
+    let stories = sample["stories"].as_array().unwrap();
+    assert!(!stories.is_empty());
+    for story in stories {
+        let nodes = story["nodes"].as_array().unwrap();
+        let mut count = 0;
+        for (node, state) in simulated_steps(story) {
+            assert_eq!(node, &nodes[count]);
+            let id = text(node, "id");
+            assert_eq!(state, simulate(story, id), "{} / {id}", text(story, "id"));
+            count += 1;
+        }
+        assert_eq!(count, nodes.len());
+    }
 }
 fn portrait_action(node: &Value, selected: Option<usize>) -> Option<usize> {
     let actions = lom_core::parallel::actions(node);
@@ -1698,6 +1732,14 @@ pub(crate) fn character_display_name(project: &Project, id: &str) -> String {
     crate::i18n::term("characters", id, name)
 }
 
+// A short-lived lookup from a request to an already resident library texture.
+// It holds no GPU handle and never authorizes a file read. A miss, eviction
+// or changed library goes back through asset() and path confinement.
+struct Resident {
+    key: String,
+    meta: Arc<Value>,
+    checked: std::time::Instant,
+}
 struct Cached {
     texture: TextureHandle,
     gif: Option<crate::gif_preview::Player>,
@@ -1714,7 +1756,7 @@ fn filtered_pixels(
     if *settings == filters::Settings::default() {
         (None, egui::ImageData::Color(pixels))
     } else {
-        let mut image = filters::FilterImage::new((*pixels).clone());
+        let mut image = filters::FilterImage::new(Arc::unwrap_or_clone(pixels));
         image.update(settings);
         let pixels = egui::ImageData::Color(image.pixels());
         (Some(image), pixels)
@@ -1765,16 +1807,20 @@ pub struct Preview {
     pub(crate) missing_images: std::collections::BTreeSet<String>,
     pub(crate) stage_snapshot: Value,
     pub(crate) stage_time: Option<f64>,
-    pub mapping: Value,
+    pub(crate) mapping: Arc<Value>,
     pub library: PathBuf,
-    positions: Value,
+    positions: Arc<Value>,
     simulation: Option<Simulation>,
     simulation_cache: simulation::Cache,
     cache: BTreeMap<String, Cached>,
+    cache_bytes: usize,
+    resident: BTreeMap<String, Resident>,
     project_images: Option<assets::ProjectImages>,
     asset_revision: u64,
     library_revision: u64,
     image_loader: Option<assets::Loader>,
+    open_images: Option<library::Pending<library::PictureIndex>>,
+    open_effects: Option<library::Pending<Option<Arc<effects::Library>>>>,
     image_loading: bool,
     tick: u64,
     mood_clocks: BTreeMap<String, (String, f64)>,
@@ -1818,7 +1864,9 @@ impl Preview {
     }
 
     pub(crate) fn for_another_project(&self, repo: &Path) -> Self {
-        if let (Some(library), None) = (&self.effect_library, &self.effect_library_error) {
+        let mut next = if self.open_effects.is_some() {
+            Self::with_effect_library(None, None)
+        } else if let (Some(library), None) = (&self.effect_library, &self.effect_library_error) {
             // Frame metadata was already validated by this workspace. Images,
             // playback, simulation and edit state still belong to the new tab.
             Self::with_effect_library(Some(library.clone()), None)
@@ -1826,7 +1874,12 @@ impl Preview {
             // Keep normal loading when no verified snapshot can be shared;
             // repairing a library must not leave a cached failure in new tabs.
             Self::new(repo)
-        }
+        };
+        next.library = self.library.clone();
+        next.mapping = self.mapping.clone();
+        next.open_images = self.open_images.clone();
+        next.open_effects = self.open_effects.clone();
+        next
     }
 
     fn with_effect_library(
@@ -1835,6 +1888,9 @@ impl Preview {
     ) -> Self {
         // Embedded mappings keep a standalone app independent of its build machine.
         // Never touch the compilation-time Documents checkout during app startup.
+        #[cfg(test)]
+        let library = crate::test_profile().join("game-previews");
+        #[cfg(not(test))]
         let library = if let Some(root) = std::env::var_os("LOM_MODKIT_ROOT") {
             PathBuf::from(root).join("data")
         } else if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -1849,11 +1905,18 @@ impl Preview {
                 home.join(".local/share/lom_modkit/game-previews")
             }
         };
-        let mapping: Value = serde_json::from_str(include_str!("../../../data/preview_map.json"))
-            .expect("embedded preview mapping");
-        let positions: Value =
-            serde_json::from_str(include_str!("../../../data/stage_positions.json"))
-                .unwrap_or(json!({}));
+        static MAPPING: std::sync::LazyLock<Arc<Value>> = std::sync::LazyLock::new(|| {
+            Arc::new(
+                serde_json::from_str(include_str!("../../../data/preview_map.json"))
+                    .expect("embedded preview mapping"),
+            )
+        });
+        static POSITIONS: std::sync::LazyLock<Arc<Value>> = std::sync::LazyLock::new(|| {
+            Arc::new(
+                serde_json::from_str(include_str!("../../../data/stage_positions.json"))
+                    .unwrap_or_else(|_| json!({})),
+            )
+        });
         Self {
             resolution: resolution::DEFAULT,
             read_size: 0,
@@ -1862,16 +1925,20 @@ impl Preview {
             missing_images: Default::default(),
             stage_snapshot: Value::Null,
             stage_time: None,
-            mapping,
+            mapping: MAPPING.clone(),
             library,
-            positions,
+            positions: POSITIONS.clone(),
             simulation: None,
             simulation_cache: simulation::Cache::default(),
             cache: BTreeMap::new(),
+            cache_bytes: 0,
+            resident: BTreeMap::new(),
             project_images: None,
             asset_revision: 0,
             library_revision: 0,
             image_loader: None,
+            open_images: None,
+            open_effects: None,
             image_loading: false,
             tick: 0,
             mood_clocks: BTreeMap::new(),
@@ -1908,7 +1975,14 @@ impl Preview {
         })();
         match loaded {
             Ok(library) => {
+                self.open_effects = None;
                 self.effect_library = Some(std::sync::Arc::new(library));
+                if let Some(loader) = &mut self.image_loader {
+                    loader.effects.clear();
+                }
+                self.cache
+                    .retain(|key, _| !key.starts_with("effect-frame:"));
+                self.cache_bytes = self.cache.values().map(|image| image.bytes).sum();
                 self.effect_library_error = None;
                 self.simulation = None;
                 self.simulation_cache = simulation::Cache::default();
@@ -1931,6 +2005,10 @@ impl Preview {
         if self.simulation_cache.update_line(index, node, revision) {
             self.simulation = None;
         }
+    }
+
+    pub(crate) fn note_insertion(&mut self, at: usize, count: usize, revision: u64) {
+        self.simulation_cache.note_insertion(at, count, revision);
     }
 
     pub(crate) fn reset_routes(&mut self) {
@@ -1970,7 +2048,7 @@ impl Preview {
         to: Option<&str>,
     ) {
         self.sync_routes(story, revision);
-        if self.simulation_cache.choose(story, from, to) {
+        if self.simulation_cache.choose(from, to) {
             self.cancel_layout_drag();
             self.simulation = None;
         }
@@ -2019,24 +2097,65 @@ impl Preview {
         &self.simulation.as_ref().unwrap().before
     }
 
-    fn trim_texture_cache(&mut self, additional: usize) {
-        while !self.cache.is_empty()
-            && self
-                .cache
-                .values()
-                .map(|cached| cached.bytes)
-                .sum::<usize>()
-                + additional
-                > TEXTURE_CACHE_BYTES
-        {
-            let oldest = self
-                .cache
-                .iter()
-                .min_by_key(|(_, cached)| cached.touched)
-                .map(|(key, _)| key.clone())
-                .unwrap();
-            self.cache.remove(&oldest);
+    // Account on mutation. Ordinary uploads never walk the cache. At the
+    // limit evict an LRU batch, leaving headroom for the next animation frames.
+    fn trim_texture_cache(&mut self, limit: usize) {
+        const MAX_ENTRIES: usize = 2048;
+        if self.cache_bytes <= limit && self.cache.len() <= MAX_ENTRIES {
+            return;
         }
+        let mut oldest: Vec<_> = self
+            .cache
+            .iter()
+            .map(|(key, value)| (value.touched, key.as_str(), value.bytes))
+            .collect();
+        oldest.sort_unstable();
+        let mut remove = Vec::new();
+        for (_, key, bytes) in oldest {
+            let remaining = self.cache.len() - remove.len();
+            // A single hot texture can exceed the eviction target and still
+            // fit the hard limit. Keep it instead of decoding it every frame.
+            if (remaining == 1 && self.cache_bytes <= limit)
+                || (self.cache_bytes <= limit - limit / 8 && remaining <= MAX_ENTRIES * 7 / 8)
+            {
+                break;
+            }
+            self.cache_bytes -= bytes;
+            remove.push(key.to_owned());
+        }
+        for key in remove {
+            self.cache.remove(&key);
+        }
+    }
+
+    fn store_texture(&mut self, key: String, cached: Cached) {
+        if cached.bytes > TEXTURE_CACHE_BYTES {
+            if let Some(stale) = self.cache.remove(&key) {
+                self.cache_bytes -= stale.bytes;
+            }
+            return; // one-shot texture, never displace the entire working set
+        }
+        self.cache_bytes += cached.bytes;
+        if let Some(previous) = self.cache.insert(key, cached) {
+            self.cache_bytes -= previous.bytes;
+        }
+        self.trim_texture_cache(TEXTURE_CACHE_BYTES);
+    }
+
+    pub(crate) fn suspend_images(&mut self) {
+        self.resident.clear();
+        self.image_loader = None;
+        self.trim_texture_cache(16 * 1024 * 1024);
+    }
+
+    pub(crate) fn reset_images(&mut self) {
+        self.resident.clear();
+        self.cache.clear();
+        self.cache_bytes = 0;
+        if self.image_loader.is_some() {
+            self.image_loader = Some(assets::Loader::default());
+        }
+        self.mood_clocks.clear();
     }
 
     fn cached_texture(&mut self, ctx: &egui::Context, key: &str) -> Option<(TextureHandle, Rect)> {
@@ -2065,10 +2184,10 @@ impl Preview {
                 + cached.filter_image.as_ref().map_or(0, filters::FilterImage::bytes)
                 + cached.gif.as_ref().map_or(0, crate::gif_preview::Player::bytes);
         }
-        let check_budget = cached.bytes > previous_cost || cached.bytes > TEXTURE_CACHE_BYTES;
+        self.cache_bytes = self.cache_bytes - previous_cost + cached.bytes;
         let result = (cached.texture.clone(), cached.opaque);
-        if check_budget {
-            self.trim_texture_cache(0);
+        if self.cache_bytes > TEXTURE_CACHE_BYTES {
+            self.trim_texture_cache(TEXTURE_CACHE_BYTES);
         }
         Some(result)
     }
@@ -2077,21 +2196,31 @@ impl Preview {
         &mut self,
         ctx: &egui::Context,
         key: String,
-        pixels: egui::ColorImage,
-        opaque: Rect,
-        source_size: [usize; 2],
-        mut gif: Option<crate::gif_preview::Player>,
+        decoded: assets::Pixels,
     ) -> TextureHandle {
-        let cost = pixels.pixels.len() * 4;
-        let (filter_image, pixels) = filtered_pixels(&self.camera_filter, Arc::new(pixels));
+        let assets::Pixels {
+            image,
+            filter,
+            opaque,
+            source_size,
+            mut gif,
+        } = decoded;
+        let cost = image.pixels.len() * 4;
+        let (filter_image, pixels) = if let Some(mut filter) = filter {
+            drop(image);
+            filter.update(&self.camera_filter);
+            let pixels = egui::ImageData::Color(filter.pixels());
+            (Some(*filter), pixels)
+        } else {
+            filtered_pixels(&self.camera_filter, image)
+        };
         if let Some(gif) = &mut gif {
             gif.update(ctx);
         }
         let cost = cost + filter_image.as_ref().map_or(0, filters::FilterImage::bytes)
             + gif.as_ref().map_or(0, crate::gif_preview::Player::bytes);
-        self.trim_texture_cache(cost);
         let texture = ctx.load_texture(&key, pixels, egui::TextureOptions::LINEAR);
-        self.cache.insert(
+        self.store_texture(
             key,
             Cached {
                 texture: texture.clone(),
@@ -2106,50 +2235,13 @@ impl Preview {
         texture
     }
 
-    fn effect_texture(
-        &mut self,
-        ctx: &egui::Context,
-        frame: &effects::Frame,
-        expected: [usize; 2],
-    ) -> Option<(TextureHandle, Rect)> {
-        let key = self
-            .camera_filter
-            .cache_key(&format!("effect-frame:{}", frame.file.display()));
-        self.tick += 1;
-        if let Some(cached) = self.cached_texture(ctx, &key) {
-            return Some(cached);
-        }
-        let loaded = (|| -> anyhow::Result<_> {
-            let bytes = std::fs::read(&frame.file)?;
-            let image = image::ImageReader::new(std::io::Cursor::new(bytes))
-                .with_guessed_format()?
-                .decode()?
-                .into_rgba8();
-            let size = [image.width() as usize, image.height() as usize];
-            anyhow::ensure!(
-                size == expected,
-                crate::i18n::key("editor.preview.frame_size_mismatch")
-            );
-            let limit = ctx.input(|input| input.max_texture_side);
-            anyhow::ensure!(
-                size.iter().all(|side| *side <= limit),
-                crate::i18n::key("editor.preview.frame_too_large")
-            );
-            let opaque = effects::visible_bounds(&image);
-            // RGB at alpha=0 carries additive light. Never premultiply again.
-            let pixels = egui::ColorImage::from_rgba_premultiplied(size, image.as_raw());
-            let texture = self.cache_texture(ctx, key, pixels, opaque, size, None);
-            Ok((texture, opaque))
-        })();
-        match loaded {
-            Ok(texture) => Some(texture),
-            Err(error) => {
-                self.effect_library_error = Some(format!("{}: {error:#}", frame.file.display()));
-                None
-            }
-        }
-    }
     pub fn set_library(&mut self, path: &Path) -> anyhow::Result<()> {
+        let (root, mapping) = Self::read_library(path)?;
+        self.use_library(root, mapping);
+        Ok(())
+    }
+
+    fn read_library(path: &Path) -> anyhow::Result<library::PictureIndex> {
         let root = if path.join("preview_map.json").is_file() {
             path.to_path_buf()
         } else {
@@ -2171,15 +2263,7 @@ impl Preview {
                 &[("error", crate::error_ui::capture(error))]
             ))
         })?;
-        self.mapping = mapping;
-        self.library = root;
-        self.library_revision = self.library_revision.wrapping_add(1);
-        self.cache.clear();
-        if let Some(loader) = &mut self.image_loader {
-            loader.clear_failures();
-        }
-        self.mood_clocks.clear();
-        Ok(())
+        Ok((root, Arc::new(mapping)))
     }
     /// Export checks only images actually painted; an unrelated missing image
     /// must not hide the requested frame. asset() still confines every file.
@@ -2194,15 +2278,21 @@ impl Preview {
             mapping["characters"].is_object() && mapping["views"].is_object(),
             "预览素材索引缺少 characters/views"
         );
+        self.use_library(root, Arc::new(mapping));
+        Ok(())
+    }
+
+    // Tabs share the already checked index. A manual refresh replaces its Arc
+    // even at the same path. Every actual file read is still confined in asset().
+    pub(crate) fn use_library(&mut self, root: PathBuf, mapping: Arc<Value>) {
+        if self.library == root && Arc::ptr_eq(&self.mapping, &mapping) {
+            return;
+        }
+        self.open_images = None;
         self.mapping = mapping;
         self.library = root;
         self.library_revision = self.library_revision.wrapping_add(1);
-        self.cache.clear();
-        if let Some(loader) = &mut self.image_loader {
-            loader.clear_failures();
-        }
-        self.mood_clocks.clear();
-        Ok(())
+        self.reset_images();
     }
 
     pub(crate) fn prepare_images(
@@ -2215,20 +2305,18 @@ impl Preview {
             .as_ref()
             .is_none_or(|index| !Arc::ptr_eq(&index.snapshot, snapshot))
         {
+            self.resident.clear();
             self.project_images = Some(assets::ProjectImages::new(snapshot.clone()));
             self.asset_revision = self.asset_revision.wrapping_add(1);
-            self.cache.retain(|key, _| !key.starts_with("project:"));
-            if let Some(loader) = &mut self.image_loader {
-                loader.clear_failures();
-            }
+            self.cache
+                .retain(|key, _| !key.starts_with("project:") && !key.starts_with("detail:"));
+            self.cache_bytes = self.cache.values().map(|image| image.bytes).sum();
+            self.image_loader = None;
         }
         if background {
-            if self.image_loader.is_none() {
-                self.image_loader = assets::Loader::new();
-            }
-            if let Some(loader) = &mut self.image_loader {
-                loader.begin_frame();
-            }
+            self.image_loader
+                .get_or_insert_with(assets::Loader::default)
+                .begin_frame();
         } else {
             self.image_loader = None;
         }
@@ -2269,6 +2357,9 @@ impl Preview {
         }
         if let Some(bytes) = p.assets.get(name) {
             return Some((name.to_owned(), AssetSource::Project(bytes), Arc::default()));
+        }
+        if self.open_images.is_some() {
+            return None;
         }
         let rel = if let Some(key) = name.strip_prefix("@mood:") {
             key
@@ -2324,6 +2415,45 @@ impl Preview {
             Arc::new(meta),
         ))
     }
+    fn library_request(&self, name: &str, face: Option<&str>, thumbnail: bool) -> Option<String> {
+        if self.image_loader.is_none() || name.starts_with("user:") || name.starts_with("@mood:") {
+            return None;
+        }
+        let portrait = face.unwrap_or_default();
+        let filtered = !thumbnail && self.camera_filter != filters::Settings::default();
+        Some(format!(
+            "{thumbnail}:{filtered}:{}:{}:{name}{portrait}",
+            face.is_some(),
+            name.len()
+        ))
+    }
+
+    fn resident_key(&mut self, request: &str) -> Option<(String, Arc<Value>)> {
+        let hit = self.resident.get(request)?;
+        if hit.checked.elapsed() < std::time::Duration::from_millis(250) {
+            Some((hit.key.clone(), hit.meta.clone()))
+        } else {
+            self.resident.remove(request);
+            None
+        }
+    }
+
+    fn remember_library_request(&mut self, request: Option<String>, key: &str, meta: &Arc<Value>) {
+        if let Some(request) = request.filter(|_| key.starts_with("library:")) {
+            if self.resident.len() >= 256 {
+                self.resident.clear();
+            }
+            self.resident.insert(
+                request,
+                Resident {
+                    key: key.to_owned(),
+                    meta: meta.clone(),
+                    checked: std::time::Instant::now(),
+                },
+            );
+        }
+    }
+
     pub(crate) fn thumbnail(
         &mut self,
         ctx: &egui::Context,
@@ -2331,7 +2461,22 @@ impl Preview {
         name: &str,
         face: Option<&str>,
     ) -> Option<(TextureHandle, Rect)> {
-        let (path, source, _) = self.asset(p, name, face.is_some(), face.unwrap_or(""))?;
+        self.tick += 1;
+        let request = self.library_request(name, face, true);
+        if let Some((key, _)) = request.as_deref().and_then(|r| self.resident_key(r)) {
+            if let Some(entry) = self.cache.get_mut(&key) {
+                entry.touched = self.tick;
+                return Some((
+                    entry.texture.clone(),
+                    if face.is_some() { entry.opaque } else { uv() },
+                ));
+            }
+        }
+        let Some((path, source, meta)) = self.asset(p, name, face.is_some(), face.unwrap_or(""))
+        else {
+            self.image_loading = self.open_images.is_some() && !name.starts_with("user:");
+            return None;
+        };
         let key = match &source {
             AssetSource::Project(a) => format!(
                 "project:thumb:{}:{path}:{}",
@@ -2349,7 +2494,7 @@ impl Preview {
                 )
             }
         };
-        self.tick += 1;
+        self.remember_library_request(request, &key, &meta);
         if let Some(entry) = self.cache.get_mut(&key) {
             entry.touched = self.tick;
             return Some((
@@ -2361,14 +2506,13 @@ impl Preview {
             ctx,
             &key,
             source,
-            path,
             if face.is_some() { 320 } else { 560 },
+            None,
         )?;
         let bytes = pixels.image.pixels.len() * 4;
-        self.trim_texture_cache(bytes);
         let texture = ctx.load_texture(&key, pixels.image, egui::TextureOptions::LINEAR);
         let visible = if face.is_some() { pixels.opaque } else { uv() };
-        self.cache.insert(
+        self.store_texture(
             key,
             Cached {
                 texture: texture.clone(),
@@ -2392,7 +2536,10 @@ impl Preview {
     ) -> Option<(TextureHandle, Arc<Value>)> {
         self.image_loading = false;
         let result = self.texture_inner(ctx, p, name, character, portrait);
-        if self.stage_only && result.is_none() && !name.is_empty() {
+        if result.is_none() && self.open_images.is_some() && !name.starts_with("user:") {
+            self.image_loading = true;
+        }
+        if self.stage_only && result.is_none() && !name.is_empty() && !self.image_loading {
             self.missing_images.insert(format!(
                 "{}:{name}:{portrait}",
                 if character { "character" } else { "image" }
@@ -2425,6 +2572,12 @@ impl Preview {
         {
             return Some((cached.0, Arc::default()));
         }
+        let request = self.library_request(name, character.then_some(portrait), false);
+        if let Some((key, meta)) = request.as_deref().and_then(|r| self.resident_key(r)) {
+            if let Some((texture, _)) = self.cached_texture(ctx, &key) {
+                return Some((texture, meta));
+            }
+        }
         let (path, source, meta) = self.asset(p, name, character, portrait)?;
         let source_key = if let Some(key) = mood_key {
             key
@@ -2450,11 +2603,23 @@ impl Preview {
             }
         };
         let key = self.camera_filter.cache_key(&source_key);
+        self.remember_library_request(request, &key, &meta);
         if let Some(cached) = self.cached_texture(ctx, &key) {
             return Some((cached.0, meta));
         }
-        let pixels = self.load_image(ctx, &source_key, source, path, 1600)?;
-        let texture = self.cache_texture(ctx, key, pixels.image, pixels.opaque, pixels.source_size, pixels.gif);
+        let filter = (self.camera_filter != filters::Settings::default())
+            .then(|| self.camera_filter.clone());
+        let Some(pixels) = self.load_image(ctx, &key, source, 1600, filter) else {
+            // Keep the original layer visible during the first frame of a fade.
+            if self.image_loading && key != source_key {
+                if let Some(original) = self.cache.get_mut(&source_key) {
+                    original.touched = self.tick;
+                    return Some((original.texture.clone(), meta));
+                }
+            }
+            return None;
+        };
+        let texture = self.cache_texture(ctx, key, pixels);
         Some((texture, meta))
     }
 
@@ -2463,23 +2628,25 @@ impl Preview {
         ctx: &egui::Context,
         key: &str,
         source: AssetSource<'_>,
-        path: String,
         max_side: u32,
+        filter: Option<filters::Settings>,
     ) -> Option<assets::Pixels> {
-        if let (Some(loader), Some(index)) = (&mut self.image_loader, &self.project_images) {
-            let job_source = match source {
-                AssetSource::Project(_) => {
-                    assets::LoadSource::Project(index.snapshot.clone(), path)
-                }
-                AssetSource::Library(file) => assets::LoadSource::Library(file),
-            };
-            match loader.load(ctx, key, job_source, max_side) {
+        if let Some(loader) = &mut self.image_loader {
+            let job_source = assets::LoadSource::from(source);
+            match loader.load(ctx, key, move || {
+                let pixels = assets::decode(job_source.source(), max_side)
+                    .ok_or_else(|| crate::i18n::key("media_lab.image_invalid"))?;
+                Ok(match filter {
+                    Some(settings) => pixels.filtered(&settings),
+                    None => pixels,
+                })
+            }) {
                 assets::Load::Ready(pixels) => Some(pixels),
                 assets::Load::Pending => {
                     self.image_loading = true;
                     None
                 }
-                assets::Load::Missing => None,
+                assets::Load::Missing(_) => None,
             }
         } else {
             assets::decode(source, max_side)
@@ -2523,7 +2690,22 @@ impl Preview {
                 let mut category = ui
                     .data_mut(|data| data.get_temp::<String>(category_id))
                     .unwrap_or_default();
-                let catalog = crate::forms::picture_catalog();
+                static CATEGORIES: std::sync::LazyLock<BTreeMap<&str, BTreeSet<&str>>> =
+                    std::sync::LazyLock::new(|| {
+                        let mut categories = BTreeMap::<_, BTreeSet<_>>::new();
+                        for row in crate::forms::picture_catalog()["pictures"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                        {
+                            if let (Some(category), Some(key)) =
+                                (row["category"].as_str(), row["key"].as_str())
+                            {
+                                categories.entry(category).or_default().insert(key);
+                            }
+                        }
+                        categories
+                    });
                 if official {
                     ui.horizontal_wrapped(|ui| {
                         ui.selectable_value(
@@ -2551,108 +2733,144 @@ impl Preview {
                     - ui.spacing().item_spacing.x * (columns - 1) as f32)
                     / columns as f32)
                     .max(80.0);
+                let keys = (!category.is_empty() && official)
+                    .then(|| CATEGORIES.get(category.as_str()))
+                    .flatten();
+                let filtered: Vec<_> = options
+                    .iter()
+                    .filter(|(key, name)| {
+                        (!official
+                            || category.is_empty()
+                            || category == "user" && key.starts_with("user:")
+                            || keys.is_some_and(|set| set.contains(key.as_str())))
+                            && (query_lower.is_empty()
+                                || key.to_lowercase().contains(&query_lower)
+                                || name.to_lowercase().contains(&query_lower))
+                    })
+                    .collect();
+                if filtered.is_empty() && !options.is_empty() {
+                    ui.label(crate::i18n::key("editor.preview.image_empty"));
+                }
+                let row_height = 85.0
+                    + 22.0_f32.max(ui.spacing().interact_size.y)
+                    + ui.text_style_height(&egui::TextStyle::Button)
+                    + 2.0 * ui.spacing().item_spacing.y;
                 egui::ScrollArea::vertical()
                     .id_salt("image-browser-scroll")
                     .max_height((ui.ctx().content_rect().height() * 0.45).clamp(180.0, 420.0))
-                    .show(ui, |ui| {
-                        egui::Grid::new("image-browser-grid")
-                            .num_columns(columns)
-                            .show(ui, |ui| {
-                                let mut shown = 0;
-                                for (key, name) in options.iter().filter(|(key, name)| {
-                                    (!official
-                                        || category.is_empty()
-                                        || category == "user" && key.starts_with("user:")
-                                        || catalog["pictures"].as_array().unwrap().iter().any(
-                                            |row| row["key"] == *key && row["category"] == category,
-                                        ))
-                                        && (query_lower.is_empty()
-                                            || key.to_lowercase().contains(&query_lower)
-                                            || name.to_lowercase().contains(&query_lower))
-                                }) {
-                                    ui.push_id(key, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.set_width(width);
-                                            let (rect, response) = ui.allocate_exact_size(
-                                                egui::vec2(width, 85.0),
-                                                egui::Sense::click(),
-                                            );
-                                            let lookup = if official && !key.starts_with("user:") {
-                                                format!("@picture:{key}")
-                                            } else {
-                                                key.clone()
-                                            };
-                                            if ui.is_rect_visible(rect) {
-                                                ui.painter().rect_filled(
-                                                    rect,
-                                                    3.0,
-                                                    Color32::from_rgb(38, 44, 49),
-                                                );
-                                                if let Some((texture, _)) = self.texture(
-                                                    ui.ctx(),
-                                                    project,
-                                                    &lookup,
-                                                    false,
-                                                    "",
-                                                ) {
-                                                    fit_image(
-                                                        ui.painter(),
-                                                        &texture,
-                                                        rect.shrink(3.0),
+                    .show_rows(
+                        ui,
+                        row_height,
+                        filtered.len().div_ceil(columns),
+                        |ui, rows| {
+                            for row in rows {
+                                let start = row * columns;
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(ui.available_width(), row_height),
+                                    egui::Layout::left_to_right(egui::Align::Min),
+                                    |ui| {
+                                        for &(key, name) in
+                                            &filtered[start..(start + columns).min(filtered.len())]
+                                        {
+                                            ui.push_id(key, |ui| {
+                                                ui.vertical(|ui| {
+                                                    ui.set_width(width);
+                                                    let (rect, response) = ui.allocate_exact_size(
+                                                        egui::vec2(width, 85.0),
+                                                        egui::Sense::click(),
                                                     );
-                                                } else if self.image_loading {
-                                                    ui.put(rect, egui::Spinner::new());
-                                                } else {
-                                                    ui.painter().text(
-                                                        rect.center(),
-                                                        egui::Align2::CENTER_CENTER,
-                                                        crate::i18n::key("editor.preview.none"),
-                                                        FontId::proportional(12.0),
-                                                        Color32::GRAY,
-                                                    );
-                                                }
-                                            }
-                                            let label = ui
-                                                .add_sized(
-                                                    [width, 22.0],
-                                                    egui::Button::selectable(selected == key, name)
-                                                        .truncate(),
-                                                )
-                                                .on_hover_text(format!("{name}\n{key}"));
-                                            if response.clicked() || label.clicked() {
-                                                chosen = Some(key.clone());
-                                            }
-                                            if ui
-                                                .small_button(crate::i18n::key(
-                                                    "preview.viewer.open",
-                                                ))
-                                                .on_hover_text(crate::i18n::key(
-                                                    "preview.viewer.view_only",
-                                                ))
-                                                .clicked()
-                                            {
-                                                self.open_image_viewer(
-                                                    ui.ctx(),
-                                                    viewer::Request {
-                                                        lookup,
-                                                        character: false,
-                                                        portrait: String::new(),
-                                                        label: name.clone(),
-                                                    },
-                                                );
-                                            }
-                                        });
-                                    });
-                                    shown += 1;
-                                    if shown % columns == 0 {
-                                        ui.end_row();
-                                    }
-                                }
-                                if shown == 0 && !options.is_empty() {
-                                    ui.label(crate::i18n::key("editor.preview.image_empty"));
-                                }
-                            });
-                    });
+                                                    let lookup =
+                                                        if official && !key.starts_with("user:") {
+                                                            format!("@picture:{key}")
+                                                        } else {
+                                                            key.clone()
+                                                        };
+                                                    if ui.is_rect_visible(rect) {
+                                                        ui.painter().rect_filled(
+                                                            rect,
+                                                            3.0,
+                                                            Color32::from_rgb(38, 44, 49),
+                                                        );
+                                                        self.image_loading = false;
+                                                        let image = if key.starts_with("user:") {
+                                                            // Preserve animated user GIFs in the browser.
+                                                            self.texture(
+                                                                ui.ctx(),
+                                                                project,
+                                                                &lookup,
+                                                                false,
+                                                                "",
+                                                            )
+                                                            .map(|t| t.0)
+                                                        } else {
+                                                            self.thumbnail(
+                                                                ui.ctx(),
+                                                                project,
+                                                                &lookup,
+                                                                None,
+                                                            )
+                                                            .map(|t| t.0)
+                                                        };
+                                                        if let Some(texture) = image {
+                                                            fit_image(
+                                                                ui.painter(),
+                                                                &texture,
+                                                                rect.shrink(3.0),
+                                                            );
+                                                        } else if self.image_loading {
+                                                            ui.put(rect, egui::Spinner::new());
+                                                        } else {
+                                                            ui.painter().text(
+                                                                rect.center(),
+                                                                egui::Align2::CENTER_CENTER,
+                                                                crate::i18n::key(
+                                                                    "editor.preview.none",
+                                                                ),
+                                                                FontId::proportional(12.0),
+                                                                Color32::GRAY,
+                                                            );
+                                                        }
+                                                    }
+                                                    let label = ui
+                                                        .add_sized(
+                                                            [width, 22.0],
+                                                            egui::Button::selectable(
+                                                                selected == key,
+                                                                name,
+                                                            )
+                                                            .truncate(),
+                                                        )
+                                                        .on_hover_text(format!("{name}\n{key}"));
+                                                    if response.clicked() || label.clicked() {
+                                                        chosen = Some(key.clone());
+                                                    }
+                                                    if ui
+                                                        .small_button(crate::i18n::key(
+                                                            "preview.viewer.open",
+                                                        ))
+                                                        .on_hover_text(crate::i18n::key(
+                                                            "preview.viewer.view_only",
+                                                        ))
+                                                        .clicked()
+                                                    {
+                                                        self.open_image_viewer(
+                                                            ui.ctx(),
+                                                            viewer::Request {
+                                                                lookup,
+                                                                character: false,
+                                                                portrait: String::new(),
+                                                                label: name.clone(),
+                                                            },
+                                                        );
+                                                    }
+                                                });
+                                            });
+                                        }
+                                    },
+                                );
+                            }
+                        },
+                    );
                 ui.data_mut(|data| data.insert_temp(id, query));
             });
         self.image_viewer_window(ui.ctx(), project);
@@ -2729,7 +2947,8 @@ impl Preview {
         (x as f32, feet as f32)
     }
     fn portrait_canvas_notice(&mut self, ui: &mut egui::Ui) {
-        if self.mapping["portrait_canvas"] == "sprite_rect"
+        if self.open_images.is_some()
+            || self.mapping["portrait_canvas"] == "sprite_rect"
             || !self.library.join("preview_map.json").is_file()
         {
             return;
@@ -2781,6 +3000,12 @@ impl Preview {
         revision: Option<u64>,
     ) -> Option<String> {
         let ctx = ui.ctx().clone();
+        // Standalone preview panes can be opened before the main view is ready.
+        if self.stage_only {
+            if let Err(message) = self.poll_libraries(&ctx) {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
+        }
         let node = &story["nodes"][index];
         let target = text(node, "id");
         let context = (text(story, "id").to_owned(), target.to_owned());
@@ -2877,7 +3102,7 @@ impl Preview {
                 .effects
                 .sample(time, effect_library.as_deref());
         }
-        if has_effects && !self.stage_only {
+        if has_effects && !self.stage_only && self.open_effects.is_none() {
             let missing = effect_library.is_none()
                 || state["effects"]
                     .as_array()
@@ -3203,6 +3428,7 @@ impl Preview {
                         |frame, size| self.effect_texture(&ctx, frame, size),
                     ));
                 }
+                self.prefetch_effects(&ctx, effect_library.as_deref(), &state["effects"]);
                 for picture in state["official_pictures"]
                     .as_object()
                     .into_iter()
@@ -4759,8 +4985,9 @@ pub fn graph(
     selected: usize,
     revision: u64,
     coverage: Option<&crate::playtest::Coverage>,
+    snapshot: Option<&Arc<crate::workspace::StorySnapshot>>,
 ) -> Option<usize> {
-    flow_graph::show(ui, project, story, selected, revision, coverage)
+    flow_graph::show(ui, project, story, selected, revision, coverage, snapshot)
 }
 #[cfg(test)]
 mod tests {
@@ -6506,7 +6733,7 @@ mod content_tests {
             egui::ColorImage::filled([1, 1], Color32::WHITE),
             Default::default(),
         );
-        active.cache.insert(
+        active.store_texture(
             "first".into(),
             Cached {
                 texture,
@@ -6519,6 +6746,8 @@ mod content_tests {
             },
         );
         let other = active.for_another_project(Path::new("/unused"));
+        assert!(Arc::ptr_eq(&active.mapping, &other.mapping));
+        assert!(Arc::ptr_eq(&active.positions, &other.positions));
         let original = active.effect_library.as_ref().unwrap();
         assert!(std::sync::Arc::ptr_eq(
             original,
@@ -6809,6 +7038,190 @@ mod content_tests {
     }
 
     #[test]
+    fn texture_budget_evicts_cold_entries_and_accounts_for_replacement_and_tab_switch() {
+        let ctx = egui::Context::default();
+        let mut preview = Preview::new(Path::new("."));
+        // Charge artificial costs to tiny textures instead of allocating 256 MiB in CI.
+        let image = |touched, mib: usize| Cached {
+            texture: ctx.load_texture(
+                "budget",
+                egui::ColorImage::filled([1, 1], Color32::WHITE),
+                Default::default(),
+            ),
+            gif: None,
+            filter_image: None,
+            opaque: uv(),
+            source_size: [1, 1],
+            bytes: mib * 1024 * 1024,
+            touched,
+        };
+        preview.store_texture("old".into(), image(1, 120));
+        preview.store_texture("keep".into(), image(2, 120));
+        preview.store_texture("new".into(), image(3, 30));
+        assert!(!preview.cache.contains_key("old"));
+        assert!(preview.cache.contains_key("keep") && preview.cache.contains_key("new"));
+        assert_eq!(preview.cache_bytes, 150 * 1024 * 1024);
+        preview.store_texture("new".into(), image(4, 4));
+        assert_eq!(preview.cache_bytes, 124 * 1024 * 1024);
+        preview.store_texture("oversized".into(), image(5, 257));
+        assert!(!preview.cache.contains_key("oversized"));
+        preview.suspend_images();
+        assert_eq!(preview.cache_bytes, 4 * 1024 * 1024);
+        assert_eq!(preview.cache.keys().collect::<Vec<_>>(), ["new"]);
+        preview.store_texture("large".into(), image(6, 254));
+        assert_eq!(preview.cache.keys().collect::<Vec<_>>(), ["large"]);
+        assert_eq!(preview.cache_bytes, 254 * 1024 * 1024);
+        preview.store_texture("large".into(), image(7, 257));
+        assert!(!preview.cache.contains_key("large"));
+        assert_eq!(preview.cache_bytes, 0);
+        preview.store_texture("again".into(), image(8, 20));
+        preview.reset_images();
+        assert!(preview.cache.is_empty() && preview.cache_bytes == 0);
+    }
+
+    #[test]
+    fn startup_indices_are_shared_and_cannot_replace_a_newer_library_or_texture() {
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let library = |name: &str, width| {
+            let root = dir.path().join(name);
+            std::fs::create_dir_all(root.join("assets")).unwrap();
+            std::fs::write(
+                root.join("preview_map.json"),
+                json!({"characters":{},"views":{"room":"assets/room.png"}}).to_string(),
+            )
+            .unwrap();
+            image::RgbaImage::from_pixel(width, 1, image::Rgba([34, 56, 89, 255]))
+                .save(root.join("assets/room.png"))
+                .unwrap();
+            root
+        };
+        let first = library("A", 2);
+        let second = library("B", 3);
+        let ctx = egui::Context::default();
+        let mut a = Preview::interactive(&ctx, Some(first.clone()));
+        let mut b = a.for_another_project(dir.path());
+        let mut selected = a.for_another_project(dir.path());
+        selected.set_library(&second).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while a.open_images.is_some() || b.open_images.is_some() {
+            a.poll_libraries(&ctx).unwrap();
+            b.poll_libraries(&ctx).unwrap();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        selected.poll_libraries(&ctx).unwrap();
+        assert_eq!(a.library, first);
+        assert!(Arc::ptr_eq(&a.mapping, &b.mapping));
+        assert_eq!(selected.library, second);
+        let p = Project::new();
+        let snapshot = Arc::new(p.assets.clone());
+        let thumbnail = |v: &mut Preview| loop {
+            v.prepare_images(&snapshot, true);
+            if let Some((texture, _)) = v.thumbnail(&ctx, &p, "room", None) {
+                break texture;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let previous = thumbnail(&mut a);
+        assert_eq!(previous.size(), [2, 1]);
+        assert_eq!(thumbnail(&mut a).id(), previous.id());
+        assert!(!a.resident.is_empty());
+        a.use_library(second, selected.mapping.clone());
+        assert!(a.resident.is_empty());
+        assert_eq!(thumbnail(&mut a).size(), [3, 1]);
+        library("B", 12);
+        for hit in a.resident.values_mut() {
+            hit.checked -= Duration::from_secs(1);
+        }
+        assert_eq!(thumbnail(&mut a).size(), [12, 1]);
+        let mut invalid = Preview::interactive(&ctx, Some(dir.path().join("missing")));
+        loop {
+            if let Err(message) = invalid.poll_libraries(&ctx) {
+                assert!(message.contains("missing"));
+                assert!(invalid.open_images.is_none());
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires explicit local preview and effect library paths"]
+    fn measure_installed_preview_cache() {
+        use std::time::{Duration, Instant};
+        let path = PathBuf::from(std::env::var_os("LOM_BENCH_PREVIEW_LIBRARY").unwrap());
+        let effects = PathBuf::from(std::env::var_os("LOM_BENCH_EFFECT_LIBRARY").unwrap());
+        let start = Instant::now();
+        let mut view = Preview::with_effect_library(
+            Some(Arc::new(
+                effects::Library::current_at(&effects).unwrap().unwrap(),
+            )),
+            None,
+        );
+        let effect_ms = start.elapsed().as_secs_f64() * 1e3;
+        let start = Instant::now();
+        view.set_library(&path).unwrap();
+        let image_ms = start.elapsed().as_secs_f64() * 1e3;
+        let start = Instant::now();
+        for _ in 0..10 {
+            let other = view.for_another_project(Path::new("."));
+            assert!(Arc::ptr_eq(&other.mapping, &view.mapping));
+        }
+        let shared_us = start.elapsed().as_secs_f64() * 1e5;
+        let official = view.mapping["pictures"].as_object().unwrap();
+        let keys: Vec<_> = official
+            .keys()
+            .take(12)
+            .map(|k| format!("@picture:{k}"))
+            .collect();
+        assert_eq!(keys.len(), 12);
+        println!("LIBRARY pictures={} effects_ms={effect_ms:.1} images_ms={image_ms:.1} shared_tab_us={shared_us:.1}", official.len());
+        let ctx = egui::Context::default();
+        let project = Project::new();
+        let snapshot = Arc::new(project.assets.clone());
+        let mut times = Vec::new();
+        let start = Instant::now();
+        let mut first = None;
+        while times.len() < 100 {
+            let now = Instant::now();
+            view.prepare_images(&snapshot, true);
+            let ids = keys
+                .iter()
+                .filter_map(|key| {
+                    view.thumbnail(&ctx, &project, key, None)
+                        .map(|(t, _)| t.id())
+                })
+                .collect::<Vec<_>>();
+            let elapsed = now.elapsed().as_secs_f64() * 1e6;
+            if let Some(loaded) = &first {
+                assert_eq!(&ids, loaded);
+                times.push(elapsed);
+            } else if ids.len() == keys.len() {
+                first = Some(ids);
+                println!(
+                    "THUMBNAILS cold_ms={:.2} cached_bytes={}",
+                    start.elapsed().as_secs_f64() * 1e3,
+                    view.cache_bytes
+                );
+            } else {
+                assert!(
+                    start.elapsed() < Duration::from_secs(15),
+                    "thumbnail decode stalled"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "THUMBNAILS warm_median_us={:.1} p95_us={:.1}",
+            times[50], times[95]
+        );
+    }
+
+    #[test]
     fn background_image_results_follow_the_current_asset_snapshot() {
         let png = |width| {
             let matrix = image::RgbaImage::from_pixel(width, 1, image::Rgba([90, 2, 4, 255]));
@@ -6855,6 +7268,66 @@ mod content_tests {
                 .id(),
             texture.id()
         );
+    }
+
+    #[test]
+    fn worker_filter_keeps_the_original_visible_and_uses_latest_weight_on_arrival() {
+        let color = [79, 150, 207, 255];
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(2, 1, image::Rgba(color))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let name = "assets/actor.png";
+        let mut project = Project::new();
+        project.assets.insert(name.into(), png.into_inner());
+        let ctx = egui::Context::default();
+        let mut view = Preview::new(Path::new("."));
+        let snapshot = Arc::new(project.assets.clone());
+        view.prepare_images(&snapshot, false);
+        let original = view.texture(&ctx, &project, name, false, "").unwrap().0;
+        let settings = |weight| {
+            filters::Settings::from_state(&json!({
+                "camera_filters":{"stage-memory":true},
+                "camera_filter_weights":{"stage-memory":weight}
+            }))
+        };
+        view.prepare_images(&snapshot, true);
+        view.camera_filter = settings(0.2);
+        assert_eq!(
+            view.texture(&ctx, &project, name, false, "")
+                .unwrap()
+                .0
+                .id(),
+            original.id()
+        );
+        assert!(view.image_loading);
+        view.camera_filter = settings(0.8);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let filtered = loop {
+            view.prepare_images(&snapshot, true);
+            let image = view.texture(&ctx, &project, name, false, "").unwrap().0;
+            if image.id() != original.id() {
+                break image;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        let mut expected = filters::FilterImage::new(egui::ColorImage::from_rgba_unmultiplied(
+            [2, 1],
+            &color.repeat(2),
+        ));
+        expected.update(&settings(0.8));
+        let entry = view
+            .cache
+            .values()
+            .find(|e| e.texture.id() == filtered.id())
+            .unwrap();
+        assert_eq!(
+            entry.filter_image.as_ref().unwrap().pixels(),
+            expected.pixels()
+        );
+        assert_eq!(view.cache.len(), 2);
+        assert_eq!(view.cache_bytes, expected.bytes() + 2 * 2 * 4);
     }
 
     #[test]
@@ -6917,7 +7390,7 @@ mod content_tests {
         );
         assert!(preview.extract_requested);
         assert_eq!(project.stories, before);
-        preview.mapping["portrait_canvas"] = json!("sprite_rect");
+        Arc::make_mut(&mut preview.mapping)["portrait_canvas"] = json!("sprite_rect");
         let output = draw(&mut preview, vec![]);
         assert!(!output
             .platform_output
@@ -7163,19 +7636,18 @@ mod card_tests {
         );
         assert_eq!(c.image, "assets/characters/demo.hero/intro.png");
         let data = lom_core::validate::editor_data();
-        if let Some(official) = data["characters"]
+        let official = data["characters"]
             .as_array()
             .unwrap()
             .iter()
             .find(|v| v["intro"].as_str().is_some_and(|s| !s.is_empty()))
-        {
-            let c = card_data(
-                &p,
-                &json!({"type":"intro","intro_source":"official","character":official["id"]}),
-            )
-            .unwrap();
-            assert_eq!(c.body, official["intro"].as_str().unwrap());
-        }
+            .expect("the embedded catalog must include an official biography");
+        let c = card_data(
+            &p,
+            &json!({"type":"intro","intro_source":"official","character":official["id"]}),
+        )
+        .unwrap();
+        assert_eq!(c.body, official["intro"].as_str().unwrap());
     }
 }
 
@@ -7297,6 +7769,12 @@ mod filter_performance_tests {
                         peak_cache.max(preview.cache.values().map(|c| c.bytes).sum::<usize>());
                     frame_times.push(frame_started.elapsed().as_secs_f64() * 1000.0);
                 }
+                assert_eq!(preview.cache.len(), 3, "one texture per layer");
+                assert_eq!(
+                    preview.cache_bytes,
+                    preview.cache.values().map(|c| c.bytes).sum::<usize>()
+                );
+                assert!(peak_cache <= TEXTURE_CACHE_BYTES);
                 println!("FILTER_PERF preset={preset} frames={frames} ms={:.3} cold_ms={:.3} warm_ms={:.3} uploads={uploads} textures={} upload_mib={:.3} cache_entries={} peak_cache_mib={:.3}",
                     started.elapsed().as_secs_f64()*1000.0,
                     frame_times[0], frame_times[1..].iter().sum::<f64>() / (frames - 1) as f64,

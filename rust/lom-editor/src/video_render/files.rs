@@ -8,12 +8,19 @@ fn busy(error: &io::Error) -> bool {
     cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
 }
 
-fn retry<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn retry<T>(operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry_with(operation, std::thread::sleep)
+}
+
+fn retry_with<T>(
+    mut operation: impl FnMut() -> io::Result<T>,
+    mut wait: impl FnMut(Duration),
+) -> io::Result<T> {
     let mut delays = [15, 30, 60, 120, 240, 300, 300, 300, 300, 300, 300].into_iter();
     loop {
         match operation() {
             Err(e) if busy(&e) => match delays.next() {
-                Some(ms) => std::thread::sleep(Duration::from_millis(ms)),
+                Some(ms) => wait(Duration::from_millis(ms)),
                 None => return Err(e),
             },
             other => return other,
@@ -54,9 +61,15 @@ pub(super) fn open(path: &Path) -> io::Result<fs::File> {
 /// before replacing either file. No writes or truncation during this check.
 #[cfg(windows)]
 pub(super) fn check_replacement(output: &Path) -> Result<()> {
+    check_replacement_with(output, std::thread::sleep)
+}
+
+#[cfg(windows)]
+fn check_replacement_with(output: &Path, mut wait: impl FnMut(Duration)) -> Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     for path in [output, &timeline::sidecar(output)] {
-        match retry(|| fs::OpenOptions::new().access_mode(0x0001_0000).open(path)) {
+        let probe = || fs::OpenOptions::new().access_mode(0x0001_0000).open(path);
+        match retry_with(probe, &mut wait) {
             Ok(_) => (),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => {
@@ -155,7 +168,11 @@ mod tests {
             .share_mode(1)
             .open(&side)
             .unwrap();
-        let err = check_replacement(&path).unwrap_err();
+        // The real lock remains held through every retry. Record the full
+        // schedule without sleeping for an error that cannot resolve.
+        let mut delays = Vec::new();
+        let err = check_replacement_with(&path, |d| delays.push(d.as_millis())).unwrap_err();
+        assert_eq!(delays, [15, 30, 60, 120, 240, 300, 300, 300, 300, 300, 300]);
         assert!(err.to_string().contains("prior.lomvideo.json"));
         drop(lock);
         check_replacement(&path).unwrap();

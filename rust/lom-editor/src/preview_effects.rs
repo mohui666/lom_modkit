@@ -5,6 +5,12 @@ use anyhow::{ensure, Context, Result};
 pub const WORLD_WIDTH: f64 = 19.2;
 pub const WORLD_HEIGHT: f64 = 10.8;
 
+#[cfg(test)]
+pub fn root() -> PathBuf {
+    crate::test_profile().join("effect-previews")
+}
+
+#[cfg(not(test))]
 pub fn root() -> PathBuf {
     lom_core::content::default_repository_root()
         .parent()
@@ -66,7 +72,13 @@ fn seconds(value: &Value, label: &str) -> Result<f64> {
         .filter(|v| v.is_finite() && *v >= 0.0)
         .with_context(|| format!("原版特效缓存的{label}必须是非负有限秒数"))
 }
-fn frames(root: &Path, raw: &Value, duration: f64, label: &str) -> Result<Vec<Frame>> {
+fn frames(
+    base: &lom_core::package::ConfinedRoot,
+    root: &Path,
+    raw: &Value,
+    duration: f64,
+    label: &str,
+) -> Result<Vec<Frame>> {
     let rows = raw
         .as_array()
         .with_context(|| format!("原版特效缓存缺少{label}"))?;
@@ -81,8 +93,7 @@ fn frames(root: &Path, raw: &Value, duration: f64, label: &str) -> Result<Vec<Fr
             previous = time;
             let file = row["file"].as_str().context("原版特效缓存帧缺少文件路径")?;
             lom_core::package::canonical_archive_name(file)?;
-            let file = lom_core::package::resolve_confined_file(root, &root.join(file))?;
-            ensure!(file.is_file(), "原版特效缓存帧不是文件");
+            let file = base.resolve(&root.join(file))?;
             Ok(Frame { file, time })
         })
         .collect()
@@ -177,6 +188,7 @@ impl Library {
                 && (height as f32).is_finite(),
             "原版特效缓存舞台尺寸无效"
         );
+        let base = lom_core::package::ConfinedRoot::new(root)?;
         let mut clips = BTreeMap::new();
         for (name, entry) in raw["effects"]
             .as_object()
@@ -198,7 +210,7 @@ impl Library {
                 !looping || loop_start < duration,
                 "原版特效缓存循环范围无效"
             );
-            let play_frames = frames(root, &entry["frames"], duration, "播放帧")?;
+            let play_frames = frames(&base, root, &entry["frames"], duration, "播放帧")?;
             ensure!(!play_frames.is_empty(), "原版特效缓存播放帧为空");
             let preview_time = seconds(&entry["preview_time"], "定位代表帧时刻")?;
             ensure!(
@@ -214,7 +226,13 @@ impl Library {
             let tail_frames = if entry["tail_frames"].is_null() {
                 Vec::new()
             } else {
-                frames(root, &entry["tail_frames"], tail_duration, "停止尾段帧")?
+                frames(
+                    &base,
+                    root,
+                    &entry["tail_frames"],
+                    tail_duration,
+                    "停止尾段帧",
+                )?
             };
             let tail_sample_time = if entry["tail_sample_time"].is_null() {
                 None
@@ -244,6 +262,29 @@ impl Library {
             clips,
         })
     }
+    /// Follow the recorded timestamps, including tail frames and nonzero loop
+    /// starts. Seeking and layout views still sample the requested frame directly.
+    pub(super) fn next_frame(&self, item: &Value) -> Option<&Frame> {
+        let name = text(item, "name");
+        let clip = self.clips.get(name)?;
+        let (frame, frames, duration, looping) =
+            match self.sample(name, number(item, "age", 0.0), item["stopped_age"].as_f64()) {
+                Sample::Play(frame) => (frame, &clip.frames, clip.duration, clip.looping),
+                Sample::Tail(frame) => (frame, &clip.tail_frames, clip.tail_duration, false),
+                _ => return None,
+            };
+        let next = frames.get(frames.partition_point(|f| f.time <= frame.time));
+        let next = if let Some(next) = next.filter(|f| f.time < duration) {
+            // Multiple frames may share a timestamp. Sampling takes the last.
+            frames[..frames.partition_point(|f| f.time <= next.time)].last()?
+        } else if looping {
+            frames[..frames.partition_point(|f| f.time <= clip.loop_start)].last()?
+        } else {
+            return None;
+        };
+        (next.file != frame.file).then_some(next)
+    }
+
     fn sample(&self, name: &str, age: f64, stopped_age: Option<f64>) -> Sample<'_> {
         let Some(clip) = self.clips.get(name) else {
             return Sample::Missing;
@@ -260,11 +301,9 @@ impl Library {
                     Sample::TailTruncated
                 };
             }
-            return clip
-                .tail_frames
-                .iter()
-                .rev()
-                .find(|frame| frame.time <= time)
+            return clip.tail_frames
+                [..clip.tail_frames.partition_point(|frame| frame.time <= time)]
+                .last()
                 .map_or(Sample::MissingTail, Sample::Tail);
         }
         if !clip.looping && age >= clip.duration && clip.complete {
@@ -278,10 +317,8 @@ impl Library {
         } else {
             age
         };
-        clip.frames
-            .iter()
-            .rev()
-            .find(|frame| frame.time <= time)
+        clip.frames[..clip.frames.partition_point(|frame| frame.time <= time)]
+            .last()
             .map_or(Sample::Missing, Sample::Play)
     }
 }
@@ -775,6 +812,10 @@ impl Default for Clock {
     }
 }
 impl Clock {
+    pub(super) fn paused(&self) -> bool {
+        self.paused
+    }
+
     pub fn sync(
         &mut self,
         project: &Project,
@@ -1066,6 +1107,24 @@ mod tests {
                 .collect(),
         }
     }
+    #[test]
+    fn prefetch_respects_irregular_times_loop_start_and_stop_tail() {
+        let mut source = clip(true, false);
+        source.frames[1].time = 0.25;
+        let lib = library(source);
+        let next = |age: f64, stop: Option<f64>| {
+            lib.next_frame(&json!({"name":"Rain_001","age":age,"stopped_age":stop}))
+                .map(|frame| frame.file.to_str().unwrap())
+        };
+        assert_eq!(next(0.2, None), Some("play-0.5.png"));
+        assert_eq!(next(0.25, None), Some("play-1.png"));
+        assert_eq!(next(1.8, None), Some("play-1.png"));
+        assert_eq!(next(2.2, None), Some("play-1.5.png"));
+        assert_eq!(next(5.1, Some(5.0)), Some("tail-0.5.png"));
+        assert_eq!(next(5.9, Some(5.0)), None);
+        assert_eq!(next(6.1, Some(5.0)), None);
+    }
+
     fn sample_file(sample: Sample<'_>) -> PathBuf {
         match sample {
             Sample::Play(frame) | Sample::Tail(frame) => frame.file.clone(),

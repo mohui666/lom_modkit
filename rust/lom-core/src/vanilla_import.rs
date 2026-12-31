@@ -118,16 +118,18 @@ pub fn resume_index(story: &Value, from: usize) -> Option<usize> {
                 .position(|node| node["id"] == target);
         }
     }
+    let nodes = story["nodes"].as_array()?;
+    // Every structured import ends with an implicit resume. No later origin
+    // can be claimed there. Explicit resume_node links above can point back.
+    if from.saturating_add(1) >= nodes.len() {
+        return None;
+    }
     let count = story["vanilla_import"]["origins"].as_array()?.len();
     let mut claimed = BTreeSet::new();
-    story["nodes"]
-        .as_array()?
-        .iter()
-        .enumerate()
-        .find_map(|(index, node)| {
-            let origin = origin_index(node).filter(|origin| *origin < count)?;
-            (claimed.insert(origin) && index > from).then_some(index)
-        })
+    nodes.iter().enumerate().find_map(|(index, node)| {
+        let origin = origin_index(node).filter(|origin| *origin < count)?;
+        (claimed.insert(origin) && index > from).then_some(index)
+    })
 }
 
 impl Imported {

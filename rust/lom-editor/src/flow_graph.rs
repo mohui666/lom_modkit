@@ -1,10 +1,12 @@
 //! Layout and drawing for the editor's actual intra-chapter control-flow edges.
 use super::{character_display_name, edges, text};
 use crate::i18n::{key, message};
+use crate::spatial::Index;
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use lom_core::project::Project;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{Arc, Mutex};
 
 const CARD: Vec2 = Vec2::new(192.0, 72.0);
 const COLUMN: f32 = 236.0;
@@ -25,6 +27,20 @@ fn layered_positions(ranks: &[usize], forward: &[Vec<usize>]) -> LayeredPosition
     let mut rows = vec![Vec::new(); ranks.iter().max().copied().unwrap_or(0) + 1];
     for (node, &rank) in ranks.iter().enumerate() {
         rows[rank].push(node);
+    }
+    // Single-chain chapters have no crossings or horizontal constraints.
+    if rows.len() == count
+        && rows.iter().all(|r| r.len() == 1)
+        && forward
+            .iter()
+            .enumerate()
+            .all(|(i, targets)| targets.iter().all(|&j| ranks[j] <= ranks[i] + 1))
+    {
+        return LayeredPositions {
+            x: vec![CARD.x / 2.; count],
+            width: CARD.x,
+            channels: BTreeMap::new(),
+        };
     }
     let mut incoming = vec![Vec::new(); count];
     let mut outgoing = vec![Vec::new(); count];
@@ -47,7 +63,9 @@ fn layered_positions(ranks: &[usize], forward: &[Vec<usize>]) -> LayeredPosition
             }
             outgoing[previous].push(to);
             incoming[to].push(previous);
-            channels.insert((from, to), via);
+            if !via.is_empty() {
+                channels.insert((from, to), via);
+            }
         }
     }
     let mut order = vec![0.0; incoming.len()];
@@ -85,8 +103,11 @@ fn layered_positions(ranks: &[usize], forward: &[Vec<usize>]) -> LayeredPosition
     update_order(&rows, &mut order);
     let mut best = rows.clone();
     let mut best_crossings = crossings(&rows, &order);
-    for _ in 0..4 {
+    'sweep: for _ in 0..4 {
         for down in [true, false] {
+            if best_crossings == 0 {
+                break 'sweep;
+            }
             let neighbours = if down { &incoming } else { &outgoing };
             let indices: Vec<_> = if down {
                 (0..rows.len()).collect()
@@ -94,6 +115,9 @@ fn layered_positions(ranks: &[usize], forward: &[Vec<usize>]) -> LayeredPosition
                 (0..rows.len()).rev().collect()
             };
             for row in indices {
+                if rows[row].len() < 2 {
+                    continue;
+                }
                 let barycenter = |node: usize| {
                     let adjacent = &neighbours[node];
                     if adjacent.is_empty() {
@@ -142,7 +166,12 @@ fn layered_positions(ranks: &[usize], forward: &[Vec<usize>]) -> LayeredPosition
             };
             for rank in indices {
                 let row = &rows[rank];
-                let mut offsets = Vec::new();
+                // A full-width row has no slack, so every valid isotonic
+                // projection yields the initial coordinates.
+                if row.len() == 1 && width == node_width(row[0]) {
+                    continue;
+                }
+                let mut offsets = Vec::with_capacity(row.len());
                 let mut offset = 0.0;
                 let mut blocks: Vec<(usize, usize, f32)> = Vec::new();
                 for (i, &node) in row.iter().enumerate() {
@@ -395,13 +424,17 @@ fn layout_graph(nodes: &[&str], start: &str, raw: Vec<(String, String, String)>)
                     .filter(|&parent| ranks[parent] < ranks[b])
                     .collect();
                 let exit_x = |child| {
-                    positions.channels[&(a, child)]
-                        .first()
+                    positions
+                        .channels
+                        .get(&(a, child))
+                        .and_then(|points| points.first())
                         .map_or(cards[child].center().x, |point| left + point.x)
                 };
                 let entry_x = |parent| {
-                    positions.channels[&(parent, b)]
-                        .last()
+                    positions
+                        .channels
+                        .get(&(parent, b))
+                        .and_then(|points| points.last())
                         .map_or(cards[parent].center().x, |point| left + point.x)
                 };
                 exits.sort_by(|&a, &b| exit_x(a).total_cmp(&exit_x(b)));
@@ -526,13 +559,64 @@ struct ViewState {
     full: bool,
     selected: Option<String>,
     revision: u64,
-    layout: Option<std::sync::Arc<CachedLayout>>,
+    layout: Option<Arc<CachedLayout>>,
+    pending: Option<Arc<PendingLayout>>,
+}
+struct PendingLayout {
+    revision: u64,
+    selected: usize,
+    full: bool,
+    fit: bool,
+    locate: bool,
+    task: Mutex<crate::workers::Task<CachedLayout>>,
 }
 struct CachedLayout {
-    selected: Option<String>,
-    full: bool,
+    overview: Option<Arc<Overview>>,
+    split: Option<usize>,
     members: Vec<Vec<usize>>,
+    owners: Vec<usize>,
+    cards: Index,
+    links: Index,
+    missing: String,
     layout: Layout,
+}
+impl CachedLayout {
+    fn matches(&self, selected: usize, full: bool) -> bool {
+        match &self.overview {
+            None => full,
+            Some(model) => !full && self.split == model.split_at(selected),
+        }
+    }
+
+    fn new(
+        overview: Option<Arc<Overview>>,
+        split: Option<usize>,
+        members: Vec<Vec<usize>>,
+        owners: Vec<usize>,
+        layout: Layout,
+    ) -> Self {
+        let cards = Index::new(layout.cards.iter().copied());
+        let links = Index::new(layout.links.iter().map(|link| link.bounds));
+        let missing = layout
+            .links
+            .iter()
+            .filter(|l| l.to.is_none())
+            .map(|l| l.target.as_str())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join(", ");
+        Self {
+            overview,
+            split,
+            members,
+            owners,
+            cards,
+            links,
+            missing,
+            layout,
+        }
+    }
 }
 impl Default for ViewState {
     fn default() -> Self {
@@ -543,6 +627,7 @@ impl Default for ViewState {
             selected: None,
             revision: 0,
             layout: None,
+            pending: None,
         }
     }
 }
@@ -566,153 +651,218 @@ fn native_decision(node: &Value) -> bool {
 }
 
 fn display_layout(story: &Value, selected: usize, full: bool) -> CachedLayout {
-    let nodes = story["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let selected_id = nodes.get(selected).map(|node| text(node, "id").to_owned());
     if full {
-        return CachedLayout {
-            selected: selected_id,
-            full,
-            members: (0..nodes.len()).map(|index| vec![index]).collect(),
-            layout: layout(story),
-        };
+        let count = story["nodes"].as_array().map_or(0, Vec::len);
+        return CachedLayout::new(
+            None,
+            None,
+            (0..count).map(|index| vec![index]).collect(),
+            (0..count).collect(),
+            layout(story),
+        );
     }
-    let raw = edges(story);
-    let indices: BTreeMap<_, _> = nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| (text(node, "id"), index))
-        .collect();
-    let mut forward = vec![Vec::new(); nodes.len()];
-    let mut reverse = vec![Vec::new(); nodes.len()];
-    let mut missing = vec![false; nodes.len()];
-    for (from, target, _) in &raw {
-        if let Some(&from) = indices.get(from.as_str()) {
-            if let Some(&target) = indices.get(target.as_str()) {
-                forward[from].push(target);
-                reverse[target].push(from);
-            } else {
-                missing[from] = true;
-            }
-        }
-    }
-    let checks = &lom_core::validate::node_schema()["check_types"];
-    let mut boundary: Vec<_> = nodes
-        .iter()
-        .enumerate()
-        .map(|(index, node)| {
-            let kind = text(node, "type");
-            index == selected
-                || native_decision(node)
-                || text(node, "id") == text(story, "start")
-                || missing[index]
-                || reverse[index].len() > 1
-                || forward[index].len() != 1
-                || matches!(
-                    kind,
-                    "choice"
-                        | "branch"
-                        | "native_branch"
-                        | "dice"
-                        | "end"
-                        | "goto_scene"
-                        | "death"
-                        | "combat"
-                        | "battle"
-                        | "battle_result"
-                        | "raw"
-                )
-                || checks
-                    .as_array()
-                    .is_some_and(|types| types.iter().any(|value| value == kind))
-                || node["operations"].as_array().is_some_and(|operations| {
-                    operations
-                        .iter()
-                        .any(|operation| operation["kind"] == "return")
-                })
-        })
-        .collect();
-    let mut colors = vec![0; nodes.len()];
-    let mut back_edges = BTreeSet::new();
-    for index in 0..nodes.len() {
-        if colors[index] == 0 {
-            find_back_edges(index, &forward, &mut colors, &mut back_edges);
-        }
-    }
-    for (from, target) in back_edges {
-        boundary[from] = true;
-        boundary[target] = true;
-    }
-    let mut owners = vec![usize::MAX; nodes.len()];
-    let mut members = Vec::new();
-    for index in 0..nodes.len() {
-        if owners[index] != usize::MAX {
-            continue;
-        }
-        let mut first = index;
-        if !boundary[first] {
-            while reverse[first].len() == 1 {
-                let previous = reverse[first][0];
-                if boundary[previous] || owners[previous] != usize::MAX {
-                    break;
+    Arc::new(Overview::read(story)).project(selected)
+}
+
+// Independent of selection and presentation. Retain only IDs, successor
+// indices and labels, never the chapter's text, assets or original sources.
+struct Overview {
+    nodes: Vec<OverviewNode>,
+    links: Vec<(usize, Destination, String)>,
+    start: Option<usize>,
+}
+struct OverviewNode {
+    id: String,
+    boundary: bool,
+    previous: Option<usize>,
+    next: Option<usize>,
+}
+enum Destination {
+    Node(usize),
+    Missing(String),
+}
+
+impl Overview {
+    fn read(story: &Value) -> Self {
+        let nodes = story["nodes"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        let raw = edges(story);
+        let indices: BTreeMap<_, _> = nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (text(node, "id"), index))
+            .collect();
+        let mut forward = vec![Vec::new(); nodes.len()];
+        let mut reverse = vec![Vec::new(); nodes.len()];
+        let mut missing = vec![false; nodes.len()];
+        for (from, target, _) in &raw {
+            if let Some(&from) = indices.get(from.as_str()) {
+                if let Some(&target) = indices.get(target.as_str()) {
+                    forward[from].push(target);
+                    reverse[target].push(from);
+                } else {
+                    missing[from] = true;
                 }
-                first = previous;
             }
         }
-        let group = members.len();
-        let mut chain = Vec::new();
-        let mut current = first;
-        loop {
-            owners[current] = group;
-            chain.push(current);
-            if boundary[current] || forward[current].len() != 1 {
-                break;
+        let checks = &lom_core::validate::node_schema()["check_types"];
+        let mut boundary: Vec<_> = nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                let kind = text(node, "type");
+                native_decision(node)
+                    || text(node, "id") == text(story, "start")
+                    || missing[index]
+                    || reverse[index].len() > 1
+                    || forward[index].len() != 1
+                    || matches!(
+                        kind,
+                        "choice"
+                            | "branch"
+                            | "native_branch"
+                            | "dice"
+                            | "end"
+                            | "goto_scene"
+                            | "death"
+                            | "combat"
+                            | "battle"
+                            | "battle_result"
+                            | "raw"
+                    )
+                    || checks
+                        .as_array()
+                        .is_some_and(|types| types.iter().any(|value| value == kind))
+                    || node["operations"].as_array().is_some_and(|operations| {
+                        operations
+                            .iter()
+                            .any(|operation| operation["kind"] == "return")
+                    })
+            })
+            .collect();
+        let mut colors = vec![0; nodes.len()];
+        let mut back_edges = BTreeSet::new();
+        for index in 0..nodes.len() {
+            if colors[index] == 0 {
+                find_back_edges(index, &forward, &mut colors, &mut back_edges);
             }
-            let next = forward[current][0];
-            if boundary[next] || owners[next] != usize::MAX {
-                break;
-            }
-            current = next;
         }
-        members.push(chain);
+        for (from, target) in back_edges {
+            boundary[from] = true;
+            boundary[target] = true;
+        }
+        let links = raw
+            .into_iter()
+            .map(|(from, target, label)| {
+                let dest = match indices.get(target.as_str()) {
+                    Some(&index) => Destination::Node(index),
+                    None => Destination::Missing(target),
+                };
+                (indices[from.as_str()], dest, label)
+            })
+            .collect();
+        let start = indices.get(text(story, "start")).copied();
+        let nodes = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| OverviewNode {
+                id: text(node, "id").to_owned(),
+                boundary: boundary[i],
+                previous: reverse[i].first().copied(),
+                next: forward[i].first().copied(),
+            })
+            .collect();
+        Self {
+            nodes,
+            links,
+            start,
+        }
     }
-    let representatives: Vec<_> = members
-        .iter()
-        .map(|members| text(&nodes[members[0]], "id"))
-        .collect();
-    let mut projected: BTreeMap<(usize, String), Vec<String>> = BTreeMap::new();
-    for (from, target, label) in raw {
-        let original_from = indices[from.as_str()];
-        let from = owners[original_from];
-        let target = if let Some(&target) = indices.get(target.as_str()) {
-            let group = owners[target];
-            if from == group && original_from != target {
+
+    // Branches, merge points and terminal instructions already occupy their
+    // own cards. Moving between them does not require a different projection.
+    fn split_at(&self, selected: usize) -> Option<usize> {
+        self.nodes
+            .get(selected)
+            .filter(|n| !n.boundary)
+            .map(|_| selected)
+    }
+
+    fn project(self: &Arc<Self>, selected: usize) -> CachedLayout {
+        let nodes = &self.nodes;
+        let split = self.split_at(selected);
+        let boundary = |i: usize| nodes[i].boundary || split == Some(i);
+        let mut owners = vec![usize::MAX; nodes.len()];
+        let mut members = Vec::new();
+        for index in 0..nodes.len() {
+            if owners[index] != usize::MAX {
                 continue;
             }
-            representatives[group].to_owned()
-        } else {
-            target
-        };
-        let labels = projected.entry((from, target)).or_default();
-        if !labels.contains(&label) {
-            labels.push(label);
+            let mut first = index;
+            if !boundary(first) {
+                while let Some(previous) = nodes[first].previous {
+                    if boundary(previous) || owners[previous] != usize::MAX {
+                        break;
+                    }
+                    first = previous;
+                }
+            }
+            let group = members.len();
+            let mut chain = Vec::new();
+            let mut current = first;
+            loop {
+                owners[current] = group;
+                chain.push(current);
+                if boundary(current) {
+                    break;
+                }
+                let Some(next) = nodes[current].next else {
+                    break;
+                };
+                if boundary(next) || owners[next] != usize::MAX {
+                    break;
+                }
+                current = next;
+            }
+            members.push(chain);
         }
-    }
-    let links = projected
-        .into_iter()
-        .map(|((from, target), labels)| {
-            (representatives[from].to_owned(), target, labels.join(" / "))
-        })
-        .collect();
-    let start = indices
-        .get(text(story, "start"))
-        .map(|&index| representatives[owners[index]])
-        .unwrap_or("");
-    let layout = layout_graph(&representatives, start, links);
-    CachedLayout {
-        selected: selected_id,
-        full,
-        members,
-        layout,
+        let representatives: Vec<_> = members
+            .iter()
+            .map(|members| nodes[members[0]].id.as_str())
+            .collect();
+        let mut projected: BTreeMap<(usize, &str), Vec<&str>> = BTreeMap::new();
+        for (source, dest, label) in &self.links {
+            let from = owners[*source];
+            let target = match dest {
+                Destination::Node(target) => {
+                    let group = owners[*target];
+                    if from == group && source != target {
+                        continue;
+                    }
+                    representatives[group]
+                }
+                Destination::Missing(id) => id.as_str(),
+            };
+            let labels = projected.entry((from, target)).or_default();
+            if !labels.contains(&label.as_str()) {
+                labels.push(label);
+            }
+        }
+        let links = projected
+            .into_iter()
+            .map(|((from, target), labels)| {
+                (
+                    representatives[from].to_owned(),
+                    target.to_owned(),
+                    labels.join(" / "),
+                )
+            })
+            .collect();
+        let start = self
+            .start
+            .map(|index| representatives[owners[index]])
+            .unwrap_or("");
+        let layout = layout_graph(&representatives, start, links);
+        CachedLayout::new(Some(Arc::clone(self)), split, members, owners, layout)
     }
 }
 
@@ -987,6 +1137,7 @@ pub(super) fn show(
     selected: usize,
     revision: u64,
     coverage: Option<&crate::playtest::Coverage>,
+    snapshot: Option<&Arc<crate::workspace::StorySnapshot>>,
 ) -> Option<usize> {
     let nodes = story["nodes"].as_array()?;
     let campaign = text(&project.manifest, "campaign_id");
@@ -1060,22 +1211,85 @@ pub(super) fn show(
     } else {
         None
     };
-    if state.layout.as_ref().is_none_or(|cached| {
-        state.revision != revision
-            || cached.full != state.full
-            || !state.full && cached.selected != selected_id
-    }) {
-        state.layout = Some(std::sync::Arc::new(display_layout(
-            story, selected, state.full,
-        )));
+    if state
+        .layout
+        .as_ref()
+        .is_none_or(|cached| state.revision != revision || !cached.matches(selected, state.full))
+    {
+        // The workspace supplies immutable shared blocks. Headless captures
+        // and small graphs finish synchronously for deterministic first paint.
+        let full = state.full;
+        let overview = state
+            .layout
+            .as_ref()
+            .filter(|_| !full && state.revision == revision)
+            .and_then(|cached| cached.overview.clone());
+        let mut ready = None;
+        if let Some(source) = snapshot.filter(|_| nodes.len() >= 1024) {
+            if let Some(pending) = state.pending.take().filter(|p| {
+                p.revision == revision && p.full == full && (full || p.selected == selected)
+            }) {
+                fit |= pending.fit;
+                locate |= pending.locate;
+                let result = pending
+                    .task
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .try_recv();
+                match result {
+                    Ok(layout) => ready = Some(layout),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        state.pending = Some(pending);
+                        ui.spinner();
+                        ui.data_mut(|data| data.insert_temp(state_id, state));
+                        return choose;
+                    }
+                    Err(_) => log::warn!("graph worker stopped, computing layout locally"),
+                }
+            } else {
+                let source = Arc::clone(source);
+                match crate::workers::Lane::Analysis.submit(ui.ctx(), move || match overview {
+                    Some(model) => model.project(selected),
+                    None => display_layout(&source.to_value(), selected, full),
+                }) {
+                    Ok(task) => {
+                        state.pending = task.map(|task| {
+                            Arc::new(PendingLayout {
+                                revision,
+                                selected,
+                                full,
+                                fit,
+                                locate,
+                                task: Mutex::new(task),
+                            })
+                        });
+                        ui.spinner();
+                        ui.data_mut(|data| data.insert_temp(state_id, state));
+                        return choose;
+                    }
+                    Err(error) => log::warn!("graph worker unavailable: {error}"),
+                }
+            }
+        }
+        let layout = ready.unwrap_or_else(|| {
+            if !full && state.revision == revision {
+                if let Some(model) = state
+                    .layout
+                    .as_ref()
+                    .and_then(|cached| cached.overview.as_ref())
+                {
+                    return model.project(selected);
+                }
+            }
+            display_layout(story, selected, full)
+        });
+        state.layout = Some(Arc::new(layout));
         state.revision = revision;
     }
-    let cached = state.layout.clone().unwrap();
+    state.pending = None;
+    let cached = state.layout.clone()?;
     let layout = &cached.layout;
-    let selected_card = cached
-        .members
-        .iter()
-        .position(|members| members.contains(&selected));
+    let selected_card = cached.owners.get(selected).copied();
     if fit {
         state.zoom = (ui.max_rect().width() / layout.size.x).clamp(0.35, 1.2);
     }
@@ -1138,13 +1352,7 @@ pub(super) fn show(
         state.focused = None;
     }
     let classic = ui.visuals().panel_fill == Color32::TRANSPARENT;
-    if layout.links.iter().any(|link| link.to.is_none()) {
-        let missing: BTreeSet<_> = layout
-            .links
-            .iter()
-            .filter(|link| link.to.is_none())
-            .map(|link| link.target.as_str())
-            .collect();
+    if !cached.missing.is_empty() {
         ui.colored_label(
             if classic {
                 Color32::DARK_RED
@@ -1153,10 +1361,7 @@ pub(super) fn show(
             },
             message(
                 "flow_graph.missing_targets",
-                &[(
-                    "targets",
-                    missing.into_iter().collect::<Vec<_>>().join(", "),
-                )],
+                &[("targets", cached.missing.clone())],
             ),
         );
     }
@@ -1184,10 +1389,11 @@ pub(super) fn show(
                 ((clip.min - canvas.min) / zoom).to_pos2(),
                 ((clip.max - canvas.min) / zoom).to_pos2(),
             );
-            let mut links: Vec<_> = layout
+            let mut links: Vec<_> = cached
                 .links
-                .iter()
-                .filter(|link| link.bounds.intersects(visible))
+                .query(visible)
+                .into_iter()
+                .map(|i| &layout.links[i])
                 .collect();
             let hotspot = state_id.with("plus");
             let mut plus = ui.data_mut(|d| d.remove_temp::<(Pos2,(String,String))>(hotspot))
@@ -1270,7 +1476,10 @@ pub(super) fn show(
                     labels.push((link, label, detail, color));
                 }
             }
-            for (index, members) in cached.members.iter().enumerate() {
+            // Include offscreen cards within reach of displaced labels.
+            let nearby = cached.cards.query(visible.expand(256.));
+            for &index in &nearby {
+                let members = &cached.members[index];
                 let original = members[0];
                 let node = &nodes[original];
                 let card = rect(index);
@@ -1390,10 +1599,11 @@ pub(super) fn show(
                     available,
                     color,
                 );
+                let summary = card_summary(project, nodes, members);
                 paint_text(
                     &painter,
                     card.min + Vec2::new(padding, 30.0 * zoom),
-                    card_summary(project, nodes, members),
+                    summary.clone(),
                     (12.0 * zoom).max(8.0),
                     available,
                     color,
@@ -1422,7 +1632,7 @@ pub(super) fn show(
                         "{}\n{}\n{}",
                         text(node, "id"),
                         text(node, "type"),
-                        card_summary(project, nodes, members)
+                        summary
                     ))
                     .clicked()
                 {
@@ -1432,10 +1642,14 @@ pub(super) fn show(
             // All lines are already drawn. Label backgrounds use the actual
             // galley size so later edges cannot cut through text at any zoom.
             let mut placed = Vec::<Rect>::new();
-            let cards: Vec<_> = (0..layout.cards.len()).map(rect).collect();
+            let cards: Vec<_> = if labels.is_empty() {
+                Vec::new()
+            } else {
+                nearby.into_iter().map(rect).collect()
+            };
             for (link, label, detail, color) in labels {
                 let mut job = egui::text::LayoutJob::simple(
-                    label.clone(),
+                    label,
                     FontId::proportional((11.0 * zoom).max(8.0)),
                     color,
                     link.label_width * zoom,
@@ -1486,6 +1700,13 @@ pub(super) fn show(
                 }
             }
         });
+    #[cfg(test)]
+    ui.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new("rendered-flow-graph"),
+            (revision, nodes.len()),
+        )
+    });
     state.selected = selected_id;
     ui.data_mut(|data| data.insert_temp(state_id, state));
     choose
@@ -1499,6 +1720,156 @@ mod tests {
     fn long_story(count: usize) -> Value {
         let nodes: Vec<_> = (0..count).map(|index| json!({"id":format!("n{index}"),"type":if index + 1 == count {"end"} else {"say"},"text":format!("第{index}句")})).collect();
         json!({"id":"main","start":"n0","nodes":nodes})
+    }
+
+    #[test]
+    #[ignore = "same-input full graph egui CPU benchmark"]
+    fn measure_engine_full_graph() {
+        let ctx = egui::Context::default();
+        let project = Project::new();
+        for count in [2_000, 20_000] {
+            let story = long_story(count);
+            let mut times = Vec::new();
+            for frame in 0..104 {
+                let now = std::time::Instant::now();
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1120., 800.))),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            if frame == 0 {
+                                let id = ui.id().with((
+                                    "flow-view",
+                                    text(&project.manifest, "campaign_id"),
+                                    "main",
+                                ));
+                                ui.data_mut(|d| {
+                                    d.insert_temp(
+                                        id,
+                                        ViewState {
+                                            full: true,
+                                            ..Default::default()
+                                        },
+                                    )
+                                });
+                            }
+                            show(ui, &project, &story, count / 2, count as u64, None, None);
+                            let id = ui.id().with((
+                                "flow-view",
+                                text(&project.manifest, "campaign_id"),
+                                "main",
+                            ));
+                            let layout = ui
+                                .data_mut(|d| d.get_temp::<ViewState>(id))
+                                .unwrap()
+                                .layout
+                                .unwrap();
+                            assert_eq!(layout.layout.cards.len(), count);
+                        });
+                    },
+                );
+                let us = now.elapsed().as_secs_f64() * 1e6;
+                if frame == 0 {
+                    println!("GRAPH count={count} cold_us={us:.1}");
+                } else if frame >= 4 {
+                    times.push(us);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            println!(
+                "GRAPH count={count} median_us={:.1} p95_us={:.1}",
+                times[50], times[95]
+            );
+        }
+    }
+
+    #[test]
+    fn async_layout_uses_latest_revision_and_selected_step_and_reuses_completed_layout() {
+        let ctx = egui::Context::default();
+        let project = Project::new();
+        let story = long_story(2500);
+        let source = Arc::new(crate::workspace::StorySnapshot::capture(&story, None));
+        let draw = |revision, selected| {
+            let mut state = ViewState::default();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    show(
+                        ui,
+                        &project,
+                        &story,
+                        selected,
+                        revision,
+                        None,
+                        Some(&source),
+                    );
+                    let id =
+                        ui.id()
+                            .with(("flow-view", text(&project.manifest, "campaign_id"), "main"));
+                    state = ui.data_mut(|data| data.get_temp(id)).unwrap();
+                });
+            });
+            state
+        };
+        let _ = draw(10, 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let ready = loop {
+            let state = draw(11, 2371);
+            if let Some(layout) = state.layout.filter(|_| state.revision == 11) {
+                break layout;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert_eq!(ready.members[ready.owners[2371]], [2371]);
+        assert_eq!(ready.split, Some(2371));
+        assert!(Arc::ptr_eq(&ready, &draw(11, 2371).layout.unwrap()));
+        let changed = loop {
+            let state = draw(11, 0);
+            if let Some(layout) = state.layout.filter(|layout| layout.split.is_none()) {
+                break layout;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        assert!(Arc::ptr_eq(
+            ready.overview.as_ref().unwrap(),
+            changed.overview.as_ref().unwrap()
+        ));
+        assert_eq!(changed.members[changed.owners[2371]].len(), 2498);
+        assert!(Arc::ptr_eq(&changed, &draw(11, 2499).layout.unwrap()));
+    }
+
+    #[test]
+    #[ignore = "same selections with fresh and cached topology"]
+    fn measure_engine_overview_selection() {
+        let story = long_story(20_000);
+        let model = Arc::new(Overview::read(&story));
+        let mut times = [vec![], vec![]];
+        for i in 1..=30 {
+            let selected = i * 7919 % 20_000;
+            for k in [i % 2, 1 - i % 2] {
+                let now = std::time::Instant::now();
+                let graph = if k == 0 {
+                    display_layout(&story, selected, false)
+                } else {
+                    model.project(selected)
+                };
+                times[k].push(now.elapsed().as_secs_f64() * 1e6);
+                assert_eq!(graph.members[graph.owners[selected]], [selected]);
+                assert_eq!(graph.layout.links.len(), 4);
+            }
+        }
+        for (k, row) in times.iter_mut().enumerate() {
+            row.sort_by(f64::total_cmp);
+            println!(
+                "OVERVIEW cached={} median_us={:.1} p95_us={:.1}",
+                k == 1,
+                row[15],
+                row[28]
+            );
+        }
     }
 
     #[test]
@@ -1758,7 +2129,7 @@ mod tests {
                 },
                 |context| {
                     egui::CentralPanel::default().show(context, |ui| {
-                        chosen = show(ui, &project, &story, selected, 0, None);
+                        chosen = show(ui, &project, &story, selected, 0, None, None);
                         full = ui
                             .data_mut(|data| {
                                 data.get_temp::<ViewState>(ui.id().with(("flow-view", text(&project.manifest, "campaign_id"), "main")))
@@ -1848,6 +2219,7 @@ mod tests {
             .iter()
             .find(|link| link.from == 0 && link.to == Some(3))
             .unwrap();
+        assert!(skip.points.len() >= 2, "missing route to the last card");
         for segment in skip.points.windows(2) {
             assert!(segment[0].x == segment[1].x || segment[0].y == segment[1].y);
             for card in &graph.cards[1..3] {
@@ -2040,7 +2412,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        chosen = show(ui, &project, &story, 56, 0, None);
+                        chosen = show(ui, &project, &story, 56, 0, None, None);
                     });
                 },
             );

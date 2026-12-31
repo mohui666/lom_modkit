@@ -188,12 +188,21 @@ fn stage_flow_and_reports_track_actions_but_navigate_to_group() {
         ])),
     );
     let issues = release::run_preflight(&p, release::Profile::Editing, "1.2.0");
-    assert!(issues
-        .iter()
-        .filter(|i| i.code == "missing_content")
-        .all(|i| i.node_id == "together"));
-    assert!(issues.iter().any(|i| i.message.contains("missing.hero")));
-    assert!(issues.iter().any(|i| i.message.contains("missing.room")));
+    for (code, resource) in [
+        ("impossible_content_reference", "user:missing.hero"),
+        ("missing_image", "user:missing.room"),
+    ] {
+        let mut matching = issues
+            .iter()
+            .filter(|i| i.code == code && i.message.contains(resource));
+        let issue = matching
+            .next()
+            .unwrap_or_else(|| panic!("missing {code} for {resource}: {issues:?}"));
+        assert_eq!(issue.severity, "error");
+        assert_eq!(issue.story_id, "main");
+        assert_eq!(issue.node_id, "together");
+        assert!(matching.next().is_none(), "duplicate {code} for {resource}");
+    }
 }
 
 #[test]

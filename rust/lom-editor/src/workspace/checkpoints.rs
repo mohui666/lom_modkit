@@ -262,7 +262,7 @@ impl App {
         self.flush();
         let checkpoint = snapshot(&project);
         if checkpoint != self.last {
-            self.pending_history = Some(self.last.clone());
+            self.pending_history = Some(history::Entry::Document(Box::new(self.last.clone())));
             self.flush();
             self.redo.clear();
             self.restore(checkpoint);
