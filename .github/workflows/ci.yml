@@ -10,7 +10,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -32,10 +32,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          number="${GITHUB_REF#refs/pull/}"
-          gh api "repos/$GITHUB_REPOSITORY/pulls/${number%%/*}" --jq '.body // ""' |
-            python3 -I scripts/check_pr_model.py
+          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""')
+          python3 -I scripts/check_pr_model.py <<< "$body"
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v6
