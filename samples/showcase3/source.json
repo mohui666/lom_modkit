@@ -871,6 +871,14 @@
           "character": "user:showcase.lin_deng"
         },
         {
+          "id": "custom_intro_image",
+          "type": "intro",
+          "intro_source": "custom",
+          "name": "提灯人",
+          "text": "驿站门前悬着一盏灯。有人赶夜路，便有人守着它。",
+          "image": "user:showcase.lantern_overlay"
+        },
+        {
           "id": "camera1",
           "type": "camera",
           "name": "stage-memory",

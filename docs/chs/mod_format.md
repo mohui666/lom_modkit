@@ -1,6 +1,6 @@
 # 活侠传 Mod 包格式（v3 契约）
 
-1.9.7 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
+1.9.8 沿用 v3。决斗节点 `combat` 的 `character` 指定敌方，可选字段 `player_character` 指定我方。省略、空字符串或 `player` 保留原版赵活流程和旧版 Lua 输出。其他有效人物会将作品所需最低 Host 提升到至少 1.9.1。
 
 物品的「用途」与说明合并保存在 [`description`](user_content.md#修改行囊里的物品用途)。编辑器的暂存、禁用和复测备注保存在 `_editor` 中。详见[开发者工具](developer.md)与[增量编辑协议](developer_api.md)。
 
@@ -226,7 +226,7 @@ Host 从包内 Story 构建来源缓存，每次加载作品后首次进入该�
 | `choice` | `options`: `[{"text","goto"}]`（2~4 项）；可选 `dialog`(默认"Options"，皮肤见 §3.3) | 选项菜单 `choose()`，普通选项支持逐项[解锁条件](#选项解锁条件) |
 | `shock` | `character`；可选 `duration`(默认0.5) | 人物震动并等待该时长。单独的官方角色步骤沿用 common `shock`，同时执行组内使用 Host 独立人物震动；`user:` 角色也走独立立绘，结束后恢复位置。1.5.20 起支持同组不同原版人物分别震动。 |
 | `mask` | `show`(bool) | 手动控制独白遮罩 `os_mask.Show`。同一章节内，独白结束后仍保留手动开启的遮罩，直到执行关闭遮罩的步骤。 |
-| `intro` | 可选 `intro_source`(`official` 默认/`custom`)。official 必填 `character`；custom 必填 `name`,`text`，可选 `title`,`image`（包内 `assets/` PNG/JPG）、`image_scale`(正数百分比，默认100)、`image_x`/`image_y`(-30~30，默认0) | official 调用原版 `runwait(intropanel.Show(character))`；custom 调用 `mod_prepare_character_intro(title,name,text,image,scale,x,y)`。1.4.3 起 image_scale 无 40～160 限制；x 正数向右、y 正数向上，无图时隐藏头像区域 |
+| `intro` | 可选 `intro_source`（默认 `official`，另可选 `character` 或 `custom`）。official 填原版人物 ID，character 填有介绍卡的自定义人物引用，两者均使用 `character` 字段；custom 必填 `name`,`text`，可选 `title`,`image`（`user:` 图片引用或包内 `assets/` 下的 PNG/JPEG/GIF）、`image_scale`(正数百分比，默认100)、`image_x`/`image_y`(-30~30，默认0) | official 调用原版 `runwait(intropanel.Show(character))`；custom 调用 `mod_prepare_character_intro(title,name,text,image,scale,x,y)`。1.4.3 起 image_scale 无 40～160 限制；x 正数向右、y 正数向上，无图时隐藏头像区域 |
 | `effect` | `name`；可选 `x/y`、横纵倍数 `a/b`(默认1)、实例 `c`(1复用，其他值叠加)、`play`(bool默认true)；1.4.5 新增 `space`(`world`/`screen`)、`rotation`(默认0度)、`speed`(默认1，≥0)、`stop_after`(≥0秒)、`clear/restart`(bool默认false)、`tag`(字符串) | 详见下方特效控制。新建步骤默认为 screen、50/50；缺省 space 的旧数据保持 world、0/0。位置／缩放／角度支持有限小数，a/b 允许负数与0；所有数值须可表示为 Unity float。后台停止不等待，`wait_after` 控制步骤停留。新字段需 Host ≥1.4.5 |
 | `transition` | `phase`("in"/"out")；可选 `dir`(默认"lr"，lr/rl/tb/bt) | 黑场转场 `runwait(transitionblack.TransitionIn/Out(dir))`。**必须成对使用**：TransitionIn 隐藏剧情 UI 并盖满黑幕，TransitionOut 才恢复；有 in 无 out 时编译器警告（画面会一直黑屏） |
 | `camera` | `name`, `active`(bool)，可选 `duration`、`exclude_characters` | 镜头滤镜，如 stage-memory/stage-dream/stage-fire/stage-blurdim；`stage-gray-100` 是游戏自带的黑白（全灰度）滤镜。`duration` 为非负渐入／渐出秒数，0 或省略为立即切换；`exclude_characters` 是「滤镜后渲染的人物（保持原彩）」ID 数组，支持原版与 `user:` 人物。所选人物及气泡在场景后处理之后、对白和黑幕之前绘制，其他舞台人物继续在滤镜前渲染；对应滤镜淡出结束后恢复原顺序。扩展字段需要 Host 1.5.10 |
@@ -647,7 +647,7 @@ luamanager.ChangeScene("GameOver", "910021", "Title")
 9. **mod_hide_mood**：注册全局 Lua 函数 `mod_hide_mood()`（无参），隐藏全场角色圆形情绪面板（CharacterMoodPanel）；编译器按 story.mood 开关在 show/say 处发射（见 §4）。
 10. **mod_set_mood**：注册全局 Lua 函数 `mod_set_mood(bool)`，按脚本头部声明硬控官方心情面板开关（ShowMood），每个 mod 脚本入口发射一次，链式脚本逐脚本切换生效。
 11. **UpdateTranslations 防 wipe**：官方文本刷新会清掉插件注册的 mod 文本，必须 hook 并在刷新后重放 texts.json 注册（加载时缓存全部注册项），保证 mod key 永不失效。
-12. **人物介绍卡**：官方人物保持原始 `CharacterIntroPanel.Show(key)` 行为；自定义人物在特殊 key 上由 Harmony 接管，复用官方面板版式，写入自定义称号/姓名/正文。可选 `image` 从当前 `.lommod` 的 `assets/` 解码放入独立安全布局：默认中心屏幕 `(31%,50%)`，最大宽/高屏幕 `(30%,62%)`，保持比例；`image_scale` 在自动适配尺寸上缩放，`image_x/image_y` 按屏幕百分比微调。关闭时销毁临时纹理并完整恢复原版控件；无图时隐藏头像区域，不修改官方本地化表或关系数据。
+12. **人物介绍卡**：官方人物保持原始 `CharacterIntroPanel.Show(key)` 行为；自定义人物在特殊 key 上由 Harmony 接管，复用官方面板版式，写入自定义称号/姓名/正文。手填介绍卡（`intro_source="custom"`）的 `image` 可留空、选择图片素材（如 `user:showcase.lantern_overlay`）或填写包内 `assets/` 图片路径。工程保留素材引用，编译时按素材的 `files.main` 生成包内路径。图片从当前 `.lommod` 的 `assets/` 解码放入独立安全布局：默认中心屏幕 `(31%,50%)`，最大宽/高屏幕 `(30%,62%)`，保持比例；`image_scale` 在自动适配尺寸上缩放，`image_x/image_y` 按屏幕百分比微调。关闭时销毁临时纹理并完整恢复原版控件；无图时隐藏头像区域，不修改官方本地化表或关系数据。
 13. **结局/死亡卡片绘制**：注册两个全局 Lua 函数（见 §3.1/§4）：
     - `mod_set_death_text(title, desc)`：缓存死亡标题/描述；Harmony postfix `GameOverController` 把两段文本写入官方 `_titleText`/`_descTextPrefab` 控制器，官方布局显示在死亡画面中央。单参调用按旧契约当 desc、标题留空（旧包兼容）。
     - `mod_set_ending_text(title, desc[, image])` 缓存结局标题、描述与插图。图片解析到当前作品内的图片素材或旧版包内路径。Harmony 包装 `EndGamePanel.Open`，在首次渐显前写入 `_titleText/_descText` 和左页 `_picImage`。缺省图片使用结局 20047 的 Picture 占位。本局已有自定义传奇条目时，自定义结局会启用原版保存传奇界面，其中玩家可选空档位或已有的 MOD 传奇档位。

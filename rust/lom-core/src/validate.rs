@@ -1879,7 +1879,9 @@ fn extra(n: &Value, ntype: &str, catalog: &Value, check_effect_names: bool) -> R
             _ => {
                 ensure!(nonblank(&n["name"]), "使用自定义人物资料时人物姓名不能为空");
                 ensure!(nonblank(&n["text"]), "使用自定义人物资料时人物介绍不能为空");
-                if nonempty(&n["image"]) {
+                if user(&n["image"]) {
+                    user_ref(&n["image"], "人物介绍卡 image")?;
+                } else if nonempty(&n["image"]) {
                     asset_image(&n["image"], false)?;
                 }
                 if has(n, "image_scale") {

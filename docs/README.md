@@ -1,6 +1,8 @@
 # lom_modkit 文档
 
-当前发布版为 **1.9.7**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.7/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.7)
+当前发布版为 **1.9.8**，编辑器和编译器使用 Rust，C# Host 提供游戏接入并内置 Rust 计算组件。仓库维护当前操作与接口文档，历史更新正文保留在 GitHub Release。 [国内入口（跳转 GitHub）](https://toolbox.mahui.site/downloads/lom-modkit/v1.9.8/lom-editor.exe) · [GitHub Release](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.8)
+
+**人物介绍卡选图。** 资料来源选「本步骤手写资料」，在「人物图片」里选择已导入的图片。旧工程若曾提示图片必须位于 `assets/`，保留原选择，重新导出即可。[操作示例](chs/software_usage.md#人物介绍卡选图)
 
 **长章节编辑。** 改稿后用[画面预览和流程图](chs/software_usage.md#长章节编辑与预览)核对路线。需要更换图形后端时，见 [Windows 启动参数](chs/windows_quick_start.md#选择渲染后端)。开发者可按[性能复测说明](chs/rust.md#编辑器性能复测)复现实测。
 
@@ -8,7 +10,7 @@
 
 **在大地图上排路线。** 在「图片/标题显示 → 大地图行军」里点「在地图上点选路线」，依次选唐门、江陵、襄阳。开启自动寻路后，可在途中经过的六道峡插入骰子检定，让成功和失败接到不同剧情。[行军与途中检定](chs/author_tools.md#在大地图上排路线和插入掷骰事件)
 
-**跨章判断自定义旗标。** 战役或决斗结束后，直接回到同一作品预定的章节会保留战前的旗标。测试时从写入前按一次 F5，连续玩到判断处。重新 F5 只还原所选章的路线。请将游戏 Host 更新至 1.9.7。[旗标设置与排查](chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
+**跨章判断自定义旗标。** 战役或决斗结束后，直接回到同一作品预定的章节会保留战前的旗标。测试时从写入前按一次 F5，连续玩到判断处。重新 F5 只还原所选章的路线。请将游戏 Host 更新至 1.9.8。[旗标设置与排查](chs/software_usage.md#自定义旗标) · [原版剧情续接与 Binarizer](chs/events_and_tasks.md#原版剧情续接与整章覆盖)
 
 **让原版剧情接上作品章节。** 在「设置下一章节」或「结束剧情」中打开[章节跳转设置](chs/software_usage.md#原版剧情编辑与路线图)，选择作品章节和「立即跳转」。遇到卡住或菜单无响应时，从「帮助」[导出最近两小时的脱敏日志](chs/software_usage.md#导出最近的编辑器日志)。
 
