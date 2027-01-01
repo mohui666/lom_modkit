@@ -224,11 +224,11 @@ pub(crate) enum CompileContent<'a> {
 }
 
 impl CompileContent<'_> {
-    fn character(self, id: &str) -> Result<Value> {
+    fn metadata(self, kind: &str, id: &str) -> Result<Value> {
         match self {
-            Self::Directory(root) => crate::content::resolve_content(root, "character", id).map(|(meta, _)| meta),
-            Self::Project(assets) => crate::content::resolve_project_metadata(assets, "character", id),
-            Self::Archive(entries, _, media) => crate::content::resolve_archive_metadata(entries, media, "character", id),
+            Self::Directory(root) => crate::content::resolve_content(root, kind, id).map(|(meta, _)| meta),
+            Self::Project(assets) => crate::content::resolve_project_metadata(assets, kind, id),
+            Self::Archive(entries, _, media) => crate::content::resolve_archive_metadata(entries, media, kind, id),
         }
     }
 }
@@ -1210,7 +1210,7 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                     let id = crate::content::parse_content_ref(s(node, "character"))?.ok_or_else(
                         || anyhow::anyhow!("intro 的 character 必须是 user: 角色引用"),
                     )?;
-                    let meta = ctx.content_root.character(&id)?;
+                    let meta = ctx.content_root.metadata("character", &id)?;
                     if !meta["intro"].is_object() {
                         bail!(
                             "自定义角色 user:{id} 还没有介绍卡。请先在用户内容库的角色「介绍卡」页填写。"
@@ -1226,6 +1226,16 @@ fn emit(node: &Value, ctx: &Context<'_>) -> Result<Vec<String>> {
                             s(&x, "image")
                         )
                     });
+                    intro = x;
+                } else if let Some(id) = crate::content::parse_content_ref(s(node, "image"))? {
+                    // CharacterIntroSupport.TryLoadImage looks up the exact archive key.
+                    let meta = ctx.content_root.metadata("image", &id)?;
+                    let mut x = node.clone();
+                    x["image"] = json!(format!(
+                        "{}/{}",
+                        crate::content::package_content_dir("image", &id)?,
+                        s(&meta["files"], "main")
+                    ));
                     intro = x;
                 } else {
                     intro = node.clone();

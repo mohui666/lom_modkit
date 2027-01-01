@@ -1,6 +1,6 @@
 # 当前能力与边界
 
-本文介绍 **1.9.7** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.9.7 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.7) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
+本文介绍 **1.9.8** 的功能。改稿、决斗构图、路线试玩和视频校对等操作见[创作工具](author_tools.md)和[可选字段](mod_format.md#35-演出选择和检定的可选字段)。Rust 编辑器与编译器提供结构化节点，C# `MortalModHost` 接入游戏，包／剧情／内容契约为 **3 / 2 / 1**。 [1.9.8 发布页](https://github.com/mohui666/lom_modkit/releases/tag/v1.9.8) · [测试矩阵](test_matrix.md) · [软件使用](software_usage.md)
 
 编辑器支持[长章节增量编辑与预览](software_usage.md#长章节编辑与预览)。普通对白编辑、撤销和路线预览复用未变更部分，大型流程图与图片解码交给后台线程。图形后端可在启动时选择 Glow 或 wgpu。导出沿用 v3 格式。
 
